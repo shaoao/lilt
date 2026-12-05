@@ -41,6 +41,8 @@ func (a *App) startReview() {
 // question.
 func (a *App) sessionStarted(now time.Time) {
 	a.lessonScroll = ui.ScrollState{}
+	a.run = 0
+	a.matchAt = time.Time{}
 	a.xpAtStart = a.Prog.XP
 	a.newAtStart = nil
 	for _, id := range a.sess.Words() {
@@ -80,7 +82,14 @@ func (a *App) submit() {
 	if s == nil || s.Phase != domain.PhaseAnswer || !s.CanSubmit() {
 		return
 	}
+	// Judging a board ends its hold; the next one starts from nothing.
+	a.matchAt = time.Time{}
 	ans, _ := s.Submit(time.Now())
+	if ans.Correct {
+		a.run++
+	} else {
+		a.run = 0
+	}
 	a.Prog.RecordAnswer(ans, ans.At)
 	a.saveEvery++
 	if a.saveEvery >= 8 {
@@ -177,6 +186,13 @@ func (a *App) lessonBar(c *ui.Context, tk design.Palette, s *domain.Session) {
 		ui.Box(c).Grow(1).Children(func() {
 			bar(c, tk, s.Progress(), "lesson")
 		})
+		// Three in a row is worth saying out loud; two is a coincidence.
+		// The pill is keyed by the count, so each new one lands with the
+		// same small nod instead of the text just changing.
+		if a.run >= 3 {
+			p := pill(c, tk, "连对 "+itoa(a.run), lucide.Zap(), tk.Warm, tk.WarmTint)
+			design.Enter(c, p, "run·"+itoa(a.run), ui.Pose{Y: -6, Scale: 0.9, Fade: 1}, design.Thrown)
+		}
 		text(c, itoa(s.Done)+"/"+itoa(s.Total), design.SizeCaption, 500, tk.Muted)
 	})
 }
@@ -221,8 +237,13 @@ func (a *App) question(c *ui.Context, tk design.Palette) {
 }
 
 // headword is a word shown large, with its sound and a way to hear it.
+//
+// Each new word arrives a little smaller and a little lower and settles: the
+// word is the one thing worth a physical entrance, because it is what the
+// question is about.
 func (a *App) headword(c *ui.Context, tk design.Palette, word, ipa, say string) {
-	ui.Column(c).Gap(6).Children(func() {
+	col := ui.Column(c).Gap(6)
+	col.Children(func() {
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			text(c, word, design.SizeDisplay, 700, tk.Text).LineHeight(1.05)
 			if say != "" {
@@ -235,6 +256,7 @@ func (a *App) headword(c *ui.Context, tk design.Palette, word, ipa, say string) 
 			text(c, ipa, design.SizeCallout, 400, tk.Muted)
 		}
 	})
+	design.Enter(c, col, "head·"+word, ui.Pose{Y: 8, Scale: 0.985, Fade: 1}, design.Thrown)
 }
 
 // say reads a line, or stops what is being read when it is the same line.
@@ -248,6 +270,9 @@ func (a *App) say(s string) {
 // hit targets are the whole half, not the text.
 func (a *App) options(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 	s := a.sess
+	// The choices arrive in reading order, a beat apart.
+	run := uint64(s.Done)*100 + 1
+	n := 0
 	ui.Column(c).Gap(10).Children(func() {
 		for i := 0; i < len(ex.Options); i += 2 {
 			ui.Row(c).FillWidth().Gap(10).Children(func() {
@@ -255,6 +280,8 @@ func (a *App) options(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 					st := optionState(s, ex, j)
 					tile, clicked := option(c, tk, j, ex.Options[j].Text, ex.Options[j].Sub, st, 62)
 					tile.Grow(1).Basis(0)
+					stagger(tile, run, n)
+					n++
 					if clicked && s.Phase == domain.PhaseAnswer {
 						s.Pick(j)
 					}
@@ -335,69 +362,127 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 	text(c, ex.Head, design.SizeTitle, 700, tk.Text).LineHeight(1.28)
 
 	// The line being built. It keeps its height when empty so the bank
-	// below does not jump as the first piece lands.
-	line := ui.Row(c).Wrap().FillWidth().MinHeight(52).Gap(8).Padding(10).
-		AlignContent(ui.Start).AlignItems(ui.Start)
-	line.BorderWidth(0, 0, 1.5, 0).BorderColor(tk.BorderStrong).
+	// below does not jump as the first piece lands: a slot you can see
+	// waiting is an invitation, a gap that grows is a page moving under
+	// your hand.
+	line := ui.Row(c).Wrap().FillWidth().MinHeight(64).Gap(8).Padding(12).
+		AlignContent(ui.Start).AlignItems(ui.Center).Radius(12)
+	line.BorderWidth(1.5, 1.5, 1.5, 1.5).BorderColor(tk.Border).
 		BorderStyle(ui.BorderDashed)
 	line.Children(func() {
-		for _, i := range s.Built {
-			_, clicked := tokenChip(c, tk, ex.Tokens[i], false)
+		for k, i := range s.Built {
+			chip, clicked := tokenChip(c, tk, ex.Tokens[i], false)
+			// The piece that just landed gets one small nod, which is
+			// what tells the eye where it went.
+			if k == len(s.Built)-1 {
+				pop := chip.Keyframes("land", []ui.Keyframe{
+					{Value: 0.92},
+					{At: 200 * time.Millisecond, Value: 1, Ease: ui.EaseOut},
+				}, ui.KeyframeOptions{Run: uint64(len(s.Built))})
+				chip.Scale(pop, pop)
+			}
 			if clicked && s.Phase == domain.PhaseAnswer {
 				s.ToggleToken(i)
 			}
 		}
 		if len(s.Built) == 0 {
-			text(c, "依次点击下面的词", design.SizeCallout, 400, tk.Faint)
+			text(c, "依次点击下面的词，排成一句话", design.SizeCallout, 400, tk.Faint)
 		}
 	})
 
-	bank := ui.Row(c).Wrap().FillWidth().Gap(8).PaddingTop(4)
-	bank.Children(func() {
-		for i, tok := range ex.Tokens {
-			if s.Appended(i) {
-				continue
+	ui.Column(c).Gap(8).Children(func() {
+		text(c, "词片", design.SizeMicro, 600, tk.Faint).LetterSpacing(1)
+		bank := ui.Row(c).Wrap().FillWidth().Gap(8).PaddingTop(2)
+		bank.Children(func() {
+			n := 0
+			for i, tok := range ex.Tokens {
+				if s.Appended(i) {
+					continue
+				}
+				chip, clicked := tokenChip(c, tk, tok, true)
+				stagger(chip, uint64(s.Done)*100+2, n)
+				n++
+				if clicked && s.Phase == domain.PhaseAnswer {
+					s.ToggleToken(i)
+				}
 			}
-			_, clicked := tokenChip(c, tk, tok, true)
-			if clicked && s.Phase == domain.PhaseAnswer {
-				s.ToggleToken(i)
-			}
-		}
+		})
 	})
 }
 
 // shMatch asks for four words and four meanings to be paired.
 func (a *App) shMatch(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 	s := a.sess
-	ui.Row(c).FillWidth().Gap(12).Children(func() {
-		left := ui.Column(c).Grow(1).Basis(0).Gap(8)
-		right := ui.Column(c).Grow(1).Basis(0).Gap(8)
-		left.Children(func() {
-			for i := range ex.Pairs {
-				_, clicked := option(c, tk, "l"+itoa(i), ex.Pairs[i].Left, "", matchState(c, s, ex, 0, i), 54)
-				if clicked && s.Phase == domain.PhaseAnswer {
-					s.MatchPick(0, i)
-					a.checkMatch()
-				}
+	found := 0
+	for _, ok := range s.Matched {
+		if ok {
+			found++
+		}
+	}
+	total := len(ex.Pairs)
+	complete := found >= total && s.Phase == domain.PhaseAnswer
+
+	// A finished board is held for a beat rather than judged on the spot:
+	// the last pair has to be seen turning green, and the board has to say
+	// it is done, or the work of pairing four words ends in a cut.
+	if complete {
+		if a.matchAt.IsZero() {
+			a.matchAt = time.Now()
+		}
+		if time.Since(a.matchAt) < matchHold {
+			c.AnimationFrame()
+		} else {
+			a.matchAt = time.Time{}
+			a.submit()
+		}
+	}
+
+	ui.Column(c).FillWidth().Gap(14).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			text(c, itoa(found)+" / "+itoa(total)+" 已配对", design.SizeCaption, 500,
+				pick(tk.Muted, tk.Success, complete))
+			ui.Spacer(c).Grow(1)
+			if complete {
+				p := pill(c, tk, "全部配对", lucide.Check(), tk.Success, tk.SuccessTint)
+				design.Enter(c, p, "matched", ui.Pose{Y: 8, Fade: 1, Scale: 0.9}, design.Snap)
 			}
 		})
-		right.Children(func() {
-			for i := range ex.Pairs {
-				_, clicked := option(c, tk, "r"+itoa(i), ex.Pairs[domain.PairAt(ex, 1, i)].Right, "", matchState(c, s, ex, 1, i), 54)
-				if clicked && s.Phase == domain.PhaseAnswer {
-					s.MatchPick(1, i)
-					a.checkMatch()
+
+		board := ui.Row(c).FillWidth().Gap(12)
+		design.Enter(c, board, "board", ui.Pose{Y: 10, Fade: 1}, design.Settle)
+		board.Children(func() {
+			left := ui.Column(c).Grow(1).Basis(0).Gap(8)
+			right := ui.Column(c).Grow(1).Basis(0).Gap(8)
+			left.Children(func() {
+				for i := range ex.Pairs {
+					_, clicked := option(c, tk, "l"+itoa(i), ex.Pairs[i].Left, "", matchState(c, s, ex, 0, i), 54)
+					if clicked && s.Phase == domain.PhaseAnswer {
+						s.MatchPick(0, i)
+						a.checkMatch()
+					}
 				}
-			}
+			})
+			right.Children(func() {
+				for i := range ex.Pairs {
+					_, clicked := option(c, tk, "r"+itoa(i), ex.Pairs[domain.PairAt(ex, 1, i)].Right, "", matchState(c, s, ex, 1, i), 54)
+					if clicked && s.Phase == domain.PhaseAnswer {
+						s.MatchPick(1, i)
+						a.checkMatch()
+					}
+				}
+			})
 		})
 	})
 }
 
-// checkMatch submits a matching exercise as soon as every pair is found,
-// because a fully paired board has nothing left to ask.
+// checkMatch is kept for callers that want the board judged the moment it
+// is finished; the matching screen itself holds the board for a beat first,
+// so the last pair can be seen landing.
 func (a *App) checkMatch() {
 	if a.sess != nil && a.sess.MatchComplete() && a.sess.Phase == domain.PhaseAnswer {
-		a.submit()
+		if a.matchAt.IsZero() {
+			a.matchAt = time.Now()
+		}
 	}
 }
 
@@ -447,7 +532,14 @@ func (a *App) foot(c *ui.Context, tk design.Palette) {
 			if ex.Kind == domain.KindIntro {
 				label = "认识它了"
 			}
-			_, clicked := primary(c, tk, label, s.CanSubmit())
+			enabled := s.CanSubmit()
+			// A finished board judges itself, so its button says what is
+			// happening rather than offering a press that would do
+			// nothing the board is not already doing.
+			if ex.Kind == domain.KindMatch && s.MatchComplete() {
+				label, enabled = "已全部配对", false
+			}
+			_, clicked := primary(c, tk, label, enabled)
 			if clicked {
 				if ex.Kind == domain.KindIntro {
 					s.Skip(time.Now())
@@ -574,7 +666,7 @@ func optionState(s *domain.Session, ex domain.Exercise, i int) TileState {
 // was wrong says so at once instead of doing nothing.
 func matchState(c *ui.Context, s *domain.Session, ex domain.Exercise, side, i int) TileState {
 	if s.Matched[domain.PairAt(ex, side, i)] {
-		return TileMuted
+		return TileMatched
 	}
 	if s.MatchBadSide == side && s.MatchBad == i && time.Since(s.MatchBadAt) < 380*time.Millisecond {
 		c.AnimationFrame()

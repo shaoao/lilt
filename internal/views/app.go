@@ -21,6 +21,10 @@ const (
 	ScreenStats
 	ScreenProfile
 	ScreenSettings
+	// ScreenUnit is one unit's own page: the second level of the course.
+	ScreenUnit
+	// ScreenBooks chooses which word list the path shows.
+	ScreenBooks
 )
 
 // Result is what a finished session came to.
@@ -75,6 +79,12 @@ type App struct {
 	statsScroll    ui.ScrollState
 	settingsScroll ui.ScrollState
 	lessonScroll   ui.ScrollState
+	unitScroll     ui.ScrollState
+	booksScroll    ui.ScrollState
+
+	// unitOpen is the unit whose page is showing, and going back returns to
+	// the path where the learner left it.
+	unitOpen int
 
 	// appearance is "system", "light" or "dark", mirrored from the
 	// settings so the top bar can flip it without a page turn.
@@ -109,7 +119,22 @@ type App struct {
 	// the session there would leave the rest of that frame drawing from
 	// nothing.
 	leaving bool
+
+	// matchAt is when the last pair of a matching board was made. The
+	// board is held for a beat after it, so the four pairs are seen
+	// turning green together instead of being judged the instant the last
+	// meaning lands.
+	matchAt time.Time
+
+	// run is how many answers in a row have been right in this sitting.
+	// It is not a record, it is a pulse: it says the lesson is going well
+	// while it is going well, and says nothing at all otherwise.
+	run int
 }
+
+// matchHold is how long a finished matching board stays on screen before it
+// is judged.
+const matchHold = 480 * time.Millisecond
 
 // New builds the app around a learner's history.
 func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.Speaker) *App {
@@ -184,6 +209,10 @@ func (a *App) chrome(c *ui.Context, tk design.Palette) {
 				a.stats(c, tk)
 			case ScreenProfile:
 				a.profile(c, tk)
+			case ScreenUnit:
+				a.unitPage(c, tk)
+			case ScreenBooks:
+				a.booksPage(c, tk)
 			case ScreenSettings:
 				a.settingsPage(c, tk)
 			}
@@ -206,8 +235,6 @@ func (a *App) topBar(c *ui.Context, tk design.Palette) {
 		a.navItem(c, tk, "学习", ScreenHome, 0)
 		a.navItem(c, tk, "复习", ScreenReview, a.Prog.DueCount(time.Now()))
 		a.navItem(c, tk, "统计", ScreenStats, 0)
-		a.navItem(c, tk, "我的", ScreenProfile, 0)
-		a.navItem(c, tk, "设置", ScreenSettings, 0)
 	})
 
 	ui.Spacer(c).Grow(1)
@@ -220,13 +247,67 @@ func (a *App) topBar(c *ui.Context, tk design.Palette) {
 		if _, ok := iconButton(c, tk, appearanceIcon(tk.Dark), 16, 34, tk.Muted); ok {
 			a.flipAppearance()
 		}
+		a.avatarButton(c, tk)
+		a.gearButton(c, tk)
 	})
+}
+
+// avatarButton is the way into the profile: the learner's own monogram, in
+// the page's ink, at the far right where a person looks for themselves. A
+// ring marks the page while it is open, so the two ends of the window agree
+// on where the learner is.
+func (a *App) avatarButton(c *ui.Context, tk design.Palette) {
+	active := a.screen == ScreenProfile
+	b := ui.ButtonBase(c).Key("avatar").Size(32, 32).Radius(16).Center().
+		Cursor(ui.CursorPointer)
+	b.Background(tk.Ink)
+	if active {
+		b.Border(2, tk.BorderStrong)
+	}
+	b.Tooltip("我的")
+	b.Label("我的")
+	pressPose(b)
+	b.Children(func() {
+		text(c, initial(a.Prog.Settings.Name), 14, 700, tk.InkText)
+	})
+	if b.Clicked() {
+		a.goTo(ScreenProfile)
+	}
+}
+
+// gearButton is the way into settings, one step right of the profile, and
+// the only piece of chrome that never changes shape: it turns a quarter on
+// hover, which is the whole animation it gets.
+func (a *App) gearButton(c *ui.Context, tk design.Palette) {
+	active := a.screen == ScreenSettings
+	b := ui.ButtonBase(c).Key("gear").Size(32, 32).Radius(16).Center().
+		Cursor(ui.CursorPointer)
+	b.Background(ui.Transparent)
+	if active {
+		b.Background(b.AnimateColor("bg", tk.Raised, design.Cross))
+	} else if b.Hovered() {
+		b.Background(b.AnimateColor("bg", tk.Surface, design.Cross))
+	}
+	b.Tooltip("设置")
+	b.Label("设置")
+	pressPose(b)
+	b.Children(func() {
+		g := ui.Icon(c, lucide.Settings()).FontSize(16).TextColor(tk.Muted)
+		turn := float32(0)
+		if b.Hovered() {
+			turn = 30
+		}
+		g.Rotate(g.AnimateTo("turn", turn, design.Snap))
+	})
+	if b.Clicked() {
+		a.goTo(ScreenSettings)
+	}
 }
 
 // navItem is one page's name. The chosen one is ink and heavier, with a
 // small dot beneath it; the rest are quiet.
 func (a *App) navItem(c *ui.Context, tk design.Palette, label string, s Screen, badge int) {
-	active := a.screen == s
+	active := a.navActive(s)
 	b := ui.ButtonBase(c).Key(s).Height(34).PaddingX(14).Radius(10).
 		Row().AlignItems(ui.Center).Justify(ui.Center).Gap(6).
 		Cursor(ui.CursorPointer)
@@ -251,6 +332,19 @@ func (a *App) navItem(c *ui.Context, tk design.Palette, label string, s Screen, 
 	if b.Clicked() {
 		a.goTo(s)
 	}
+}
+
+// navActive reports whether a nav item is the page the learner is on. The
+// two levels below the path belong to it, so a learner who opened a unit
+// still sees 学习 as the place they are.
+func (a *App) navActive(s Screen) bool {
+	if a.screen == s {
+		return true
+	}
+	if s == ScreenHome {
+		return a.screen == ScreenUnit || a.screen == ScreenBooks
+	}
+	return false
 }
 
 // flipAppearance toggles between the two looks, and records the choice so
@@ -321,6 +415,13 @@ func appearanceIcon(dark bool) *ui.SVG {
 // Save writes the learner's history now, for the app's quit hook.
 func (a *App) Save() { a.save() }
 
+// DebugBook switches the path to a word list, for the screenshot harness.
+func (a *App) DebugBook(id string) {
+	if _, ok := domain.BookByID(id); ok {
+		a.Prog.Settings.Book = id
+	}
+}
+
 // DebugShow jumps to a page by name, for the screenshot harness.
 func (a *App) DebugShow(name string) {
 	switch name {
@@ -332,6 +433,15 @@ func (a *App) DebugShow(name string) {
 		a.screen = ScreenStats
 	case "profile":
 		a.screen = ScreenProfile
+	case "books":
+		a.screen = ScreenBooks
+	case "unit":
+		if id := a.Prog.NextLessonID(); id != "" {
+			if l, ok := domain.LessonByID(id); ok {
+				a.unitOpen = l.Unit
+				a.screen = ScreenUnit
+			}
+		}
 	case "settings":
 		a.screen = ScreenSettings
 	case "lesson":
@@ -478,6 +588,52 @@ func (a *App) DebugMatchMiss() {
 	}
 	a.sess.MatchPick(0, left)
 	a.sess.MatchPick(1, cell)
+}
+
+// DebugMatchOne makes one correct pairing, so the harness can look at a
+// board the learner has started rather than an untouched one.
+func (a *App) DebugMatchOne() {
+	if a.sess == nil || a.sess.Phase != domain.PhaseAnswer {
+		return
+	}
+	ex, ok := a.sess.Current()
+	if !ok || ex.Kind != domain.KindMatch {
+		return
+	}
+	left := -1
+	for i := range ex.Pairs {
+		if !a.sess.Matched[i] {
+			left = i
+			break
+		}
+	}
+	if left < 0 {
+		return
+	}
+	cell := -1
+	for k := range ex.Shuffle {
+		if domain.PairAt(ex, 1, k) == left {
+			cell = k
+		}
+	}
+	if cell < 0 {
+		return
+	}
+	a.sess.MatchPick(0, left)
+	a.sess.MatchPick(1, cell)
+}
+
+// DebugMatchAll finishes a matching board, so the harness can look at the
+// moment every pair is green and before the board is judged.
+func (a *App) DebugMatchAll() {
+	if a.sess == nil || a.sess.Phase != domain.PhaseAnswer {
+		return
+	}
+	ex, ok := a.sess.Current()
+	if !ok || ex.Kind != domain.KindMatch {
+		return
+	}
+	a.sess.SolveMatch()
 }
 
 // DebugSeedHistory gives the app a plausible three weeks of practice, so a

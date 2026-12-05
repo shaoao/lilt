@@ -94,6 +94,9 @@ func debug(win *mygo.Window, app *views.App) {
 	if os.Getenv("LILT_KNOWN") != "" {
 		app.DebugKnowEverything()
 	}
+	if b := os.Getenv("LILT_BOOK"); b != "" {
+		app.DebugBook(b)
+	}
 	if ap := os.Getenv("LILT_APPEARANCE"); ap != "" {
 		app.DebugAppearance(ap)
 	}
@@ -109,6 +112,12 @@ func debug(win *mygo.Window, app *views.App) {
 	}
 	if os.Getenv("LILT_MATCHMISS") != "" {
 		app.DebugMatchMiss()
+	}
+	if os.Getenv("LILT_MATCHONE") != "" {
+		app.DebugMatchOne()
+	}
+	if os.Getenv("LILT_MATCHALL") != "" {
+		app.DebugMatchAll()
 	}
 	out := os.Getenv("LILT_CAPTURE")
 	if out == "" {

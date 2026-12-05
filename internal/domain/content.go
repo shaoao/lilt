@@ -45,7 +45,24 @@ type Unit struct {
 	Title    string
 	Subtitle string
 	Level    int
-	Lessons  []Lesson
+	// Book is the word list this unit belongs to.
+	Book    string
+	Lessons []Lesson
+}
+
+// A Book is one word list: the hand-written opening, or one exam band. The
+// course is all of them laid end to end; choosing a book decides which part
+// of that road the path shows, and costs nothing in the record, because a
+// lesson keeps its id whichever book is open.
+type Book struct {
+	ID    string
+	Title string
+	Sub   string
+	Level int
+
+	Units   []int
+	Words   int
+	Lessons int
 }
 
 // words is the core vocabulary, ordered from the most needed to the least.
@@ -272,15 +289,22 @@ var byLesson = map[string]*Lesson{}
 // frame and the course is long enough that rebuilding it would show.
 var allLessons []Lesson
 
+// books is every word list, built once beside the course.
+var books []Book
+
 func init() {
 	mergeVocab()
 	for i := range words {
 		w := &words[i]
 		byID[w.EN] = w
 	}
+	mergeIntro()
 	buildPath()
 	for u := range Units {
 		unit := &Units[u]
+		if unit.Book == "" {
+			unit.Book = BookIntro
+		}
 		for l := range unit.Lessons {
 			lesson := &unit.Lessons[l]
 			lesson.Unit = unit.Index
@@ -289,6 +313,113 @@ func init() {
 		}
 		allLessons = append(allLessons, unit.Lessons...)
 	}
+	books = buildBooks()
+}
+
+// The two kinds of book: the opening the app writes itself, and one per exam
+// band of the dictionary core.
+const (
+	BookIntro = "intro"
+	// BookAll is every word at once, for a learner who would rather not
+	// choose.
+	BookAll = "all"
+)
+
+// buildBooks groups the units by the book they belong to, in path order.
+func buildBooks() []Book {
+	out := []Book{{
+		ID:    BookIntro,
+		Title: "起步",
+		Sub:   "手写的开口课：打招呼、日常、城市、想法",
+		Level: 1,
+	}}
+	index := map[string]int{BookIntro: 0}
+	for _, u := range Units {
+		i, ok := index[u.Book]
+		if !ok {
+			out = append(out, Book{
+				ID:    u.Book,
+				Title: bookTitle(u.Book),
+				Sub:   bookSubtitle(u.Book),
+				Level: u.Level,
+			})
+			i = len(out) - 1
+			index[u.Book] = i
+		}
+		out[i].Units = append(out[i].Units, u.Index)
+		out[i].Lessons += len(u.Lessons)
+		for _, l := range u.Lessons {
+			out[i].Words += len(l.Words)
+		}
+	}
+	return out
+}
+
+func bookTitle(id string) string {
+	if name, ok := bandNames[bandOf(id)]; ok {
+		return name
+	}
+	return "词库"
+}
+
+func bookSubtitle(id string) string {
+	switch bandOf(id) {
+	case 1:
+		return "最常用的词，够说清一天的事"
+	case 2:
+		return "读新闻、看剧时的主干词汇"
+	case 3:
+		return "四级真题里反复出现的那一批"
+	case 4:
+		return "六级与长文阅读的门槛"
+	case 5:
+		return "考研阅读的常客"
+	default:
+		return "余下的进阶词，收尾用"
+	}
+}
+
+// bandOf reads the exam band out of a book id.
+func bandOf(id string) int {
+	if len(id) >= 2 && id[0] == 'b' {
+		n := 0
+		for _, r := range id[1:] {
+			if r < '0' || r > '9' {
+				return 0
+			}
+			n = n*10 + int(r-'0')
+		}
+		return n
+	}
+	return 0
+}
+
+// WordCount is how many words the course teaches, which is the one number
+// worth putting on a word list.
+func WordCount() int { return len(words) }
+
+// Books lists every word list the learner can choose from, the opening
+// first, then the exam bands in the order they are taught.
+func Books() []Book { return books }
+
+// BookByID returns one word list by id.
+func BookByID(id string) (Book, bool) {
+	for _, b := range Books() {
+		if b.ID == id {
+			return b, true
+		}
+	}
+	return Book{}, false
+}
+
+// UnitByIndex returns one unit of the path.
+func UnitByIndex(i int) (Unit, bool) {
+	for _, u := range Units {
+		if u.Index == i {
+			return u, true
+		}
+	}
+	return Unit{}, false
 }
 
 // mergeVocab adds the dictionary core behind the hand-written words. The
@@ -312,17 +443,49 @@ func mergeVocab() {
 	}
 }
 
+// mergeIntro regroups the hand-written opening into units of twelve lessons,
+// the same size as every other unit. The opening is written as six small
+// situations, which is how it was written, not how it is walked: a unit is
+// what a week of evenings adds up to.
+func mergeIntro() {
+	const per = 12
+	var all []Lesson
+	for _, u := range Units {
+		all = append(all, u.Lessons...)
+	}
+	titles := []string{"开口与日常", "城市与想法"}
+	subs := []string{"打招呼、我与你、身边物、动作、时间、家里", "出行、买卖、联系、身边的人、记得、情绪、连接、形容"}
+	Units = nil
+	for i := 0; i*per < len(all); i++ {
+		end := min((i+1)*per, len(all))
+		k := min(i, len(titles)-1)
+		u := Unit{
+			Index: i + 1,
+			Title: titles[k],
+			Level: 1,
+			Book:  BookIntro,
+		}
+		u.Lessons = all[i*per : end]
+		u.Subtitle = "第 " + itoaDomain(i*per+1) + "–" + itoaDomain(end) + " 课 · " +
+			itoaDomain(len(u.Lessons)) + " 节 · " + subs[k]
+		Units = append(Units, u)
+	}
+}
+
 // buildPath appends the generated lessons after the hand-written opening.
 //
-// A lesson is five words, taken in order: bands first, because a learner
-// should finish 中考 before meeting 四级, and inside a band the words people
-// actually use soonest. Five lessons make a unit, and a band that ends
-// part-way through a unit gets a last short one.
+// A lesson is four to seven words, never the same length twice in a row:
+// a fixed five makes every sitting feel the same size, and the point of a
+// lesson is that it fits the minute the learner actually has. Words are
+// taken in order — bands first, because a learner should finish 中考 before
+// meeting 四级, and inside a band the words people actually use soonest.
+// Twelve lessons make a unit, so a unit lasts a week rather than an
+// afternoon.
 func buildPath() {
-	const (
-		perLesson = 5
-		perUnit   = 5
-	)
+	const perUnit = 12
+	// The lengths lessons cycle through. Five is the resting size; the
+	// short ones are for a tired evening, the long ones for a free hour.
+	sizes := []int{4, 5, 6, 5, 7, 4, 6, 5, 5, 6, 4, 7}
 
 	// Only words the opening has not already taught.
 	taught := make(map[string]bool, len(words))
@@ -358,18 +521,34 @@ func buildPath() {
 	for _, lv := range order {
 		list := bands[lv]
 		var unit *Unit
-		for i := 0; i < len(list); i += perLesson {
-			end := min(i+perLesson, len(list))
-			chunk := list[i:end]
-			if len(chunk) < perLesson {
-				break // a band's tail would make a two-word lesson
+		step := 0
+		// Units of one band would otherwise all be called after the band,
+		// which reads as fifteen identical cards on the path.
+		part := 0
+		for i := 0; i < len(list); {
+			size := sizes[step%len(sizes)]
+			if i+size > len(list) {
+				size = len(list) - i
 			}
+			// A last lesson of one or two words is not a lesson; it
+			// joins the one before it instead.
+			if size < 4 {
+				if unit != nil && len(unit.Lessons) > 0 {
+					last := &unit.Lessons[len(unit.Lessons)-1]
+					last.Words = append(last.Words, list[i:]...)
+					last.Sub = strings.Join(last.Words[:min(3, len(last.Words))], " · ")
+				}
+				break
+			}
+			chunk := list[i : i+size]
 			if unit == nil || len(unit.Lessons) >= perUnit {
 				unitIndex++
+				part++
 				Units = append(Units, Unit{
 					Index: unitIndex,
-					Title: bandNames[lv],
+					Title: bandNames[lv] + " · 第 " + itoaDomain(part) + " 段",
 					Level: lv,
+					Book:  "b" + itoaDomain(lv),
 				})
 				unit = &Units[len(Units)-1]
 			}
@@ -383,7 +562,11 @@ func buildPath() {
 			// The range is written from what the unit holds, so a short
 			// last unit does not promise a lesson it does not have.
 			first := n - len(unit.Lessons) + 1
-			unit.Subtitle = "第 " + itoaDomain(first) + "–" + itoaDomain(n) + " 课"
+			unit.Subtitle = "第 " + itoaDomain(first) + "–" + itoaDomain(n) + " 课 · " +
+				itoaDomain(len(unit.Lessons)) + " 节"
+			unit.Book = "b" + itoaDomain(lv)
+			i += size
+			step++
 		}
 	}
 }

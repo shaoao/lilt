@@ -330,9 +330,149 @@ func TestClosingALessonComesHomeSafely(t *testing.T) {
 	}
 }
 
-// TestProfileShowsTheWork builds the profile page and checks the four things
-// it exists to say: who is learning, what rank they hold, what today asks of
-// them, and what the badges are counting.
+// TestResultBackToPathIsSafe clicks the quiet way out of the result screen.
+// The row used to read the result it had just cleared, which took the window
+// down the moment anyone went back to the path.
+func TestResultBackToPathIsSafe(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.DebugShow("result")
+	tt.Frame()
+	if err := tt.Click("回到路径"); err != nil {
+		t.Fatalf("click back: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if a.result != nil {
+		t.Fatal("the result is still showing")
+	}
+	if !tt.HasText("学习路径") {
+		t.Error("going back did not land on the path")
+	}
+}
+
+// TestCompletedBoardHoldsBeforeJudging checks the matching board is not
+// judged on the frame its last pair lands: the four pairs have to be visible
+// as green before the lesson moves on.
+func TestCompletedBoardHoldsBeforeJudging(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.DebugShow("lesson")
+	a.DebugExercise("match")
+	tt.Frame()
+	ex, ok := a.sess.Current()
+	if !ok || ex.Kind != domain.KindMatch {
+		t.Fatal("not a matching exercise")
+	}
+	for pair, pr := range ex.Pairs {
+		if err := tt.Click(pr.Left); err != nil {
+			t.Fatalf("click %q: %v", pr.Left, err)
+		}
+		tt.Frame()
+		if err := tt.Click(pr.Right); err != nil {
+			t.Fatalf("click %q: %v", pr.Right, err)
+		}
+		tt.Frame()
+		_ = pair
+	}
+	if a.sess.Phase != domain.PhaseAnswer {
+		t.Fatalf("the board was judged at once: phase %v", a.sess.Phase)
+	}
+	if !tt.HasText("全部配对") {
+		t.Error("a finished board does not say it is finished")
+	}
+	// Then, a beat later, it is judged.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && a.sess != nil && a.sess.Phase == domain.PhaseAnswer {
+		time.Sleep(40 * time.Millisecond)
+		tt.Frame()
+	}
+	if a.sess == nil || a.sess.Phase != domain.PhaseFeedback {
+		t.Error("a finished board was never judged")
+	}
+}
+
+// TestUnitPageIsTheSecondLevel opens a unit from the path and checks its page
+// holds the whole unit: twelve lessons, not a fold in a long list.
+func TestUnitPageIsTheSecondLevel(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.Prog.Settings.Book = domain.BookIntro
+	a.screen = ScreenHome
+	tt.Frame()
+	if !tt.HasText("学习路径") {
+		t.Fatal("the path is not showing")
+	}
+	if err := tt.Click("第 1 单元"); err != nil {
+		t.Fatalf("click the first unit: %v", err)
+	}
+	tt.Frame()
+	if a.screen != ScreenUnit {
+		t.Fatalf("the unit did not open: screen %d", a.screen)
+	}
+	u, _ := domain.UnitByIndex(a.unitOpen)
+	if len(u.Lessons) < 10 {
+		t.Errorf("the unit holds %d lessons, which is not a week", len(u.Lessons))
+	}
+	if !tt.HasText("第 1 单元") {
+		t.Error("the unit page does not say which unit it is")
+	}
+	// Going back lands on the path again.
+	if err := tt.Click("学习路径"); err != nil {
+		t.Fatalf("click back: %v", err)
+	}
+	tt.Frame()
+	if a.screen != ScreenHome {
+		t.Error("going back did not return to the path")
+	}
+}
+
+// TestChoosingABookChangesThePath checks the choice is real: the path shows
+// the units of the chosen book and nothing else.
+func TestChoosingABookChangesThePath(t *testing.T) {
+	a, tt := newTestApp(t)
+	if a.Prog.Settings.Book != domain.BookIntro {
+		t.Fatalf("a new learner starts on %q", a.Prog.Settings.Book)
+	}
+	a.screen = ScreenBooks
+	tt.Frame()
+	if !tt.HasText("选择词书") {
+		t.Fatal("the books page is not showing")
+	}
+	if !tt.HasText("中考核心") {
+		t.Error("the exam bands are not offered")
+	}
+	if err := tt.Click("中考核心"); err != nil {
+		t.Fatalf("choose a book: %v", err)
+	}
+	tt.Frame()
+	if a.Prog.Settings.Book != "b1" {
+		t.Errorf("the book is %q after choosing b1", a.Prog.Settings.Book)
+	}
+	if a.screen != ScreenHome {
+		t.Error("choosing a book did not come back to the path")
+	}
+	// The path now starts in that book's first unit, which has twelve
+	// lessons of its own.
+	next, _ := domain.LessonByID(a.Prog.NextLessonID())
+	if u, ok := domain.UnitByIndex(next.Unit); !ok || u.Book != "b1" {
+		t.Errorf("the path offers lesson %q in unit %d", next.ID, next.Unit)
+	}
+}
+
+// TestLessonLengthsVary checks lessons are not all the same size: a fixed
+// five made every sitting feel like the same sitting.
+func TestLessonLengthsVary(t *testing.T) {
+	sizes := map[int]bool{}
+	for _, l := range domain.AllLessons() {
+		sizes[len(l.Words)] = true
+	}
+	if len(sizes) < 3 {
+		t.Errorf("lessons come in %d sizes", len(sizes))
+	}
+	for size := range sizes {
+		if size < 3 || size > 8 {
+			t.Errorf("a lesson of %d words is not a sitting", size)
+		}
+	}
+}
 func TestProfileShowsTheWork(t *testing.T) {
 	a, tt := newTestApp(t)
 	a.Prog.Settings.Name = "小主"

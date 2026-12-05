@@ -28,11 +28,16 @@ type Settings struct {
 	Goal int `json:"goal"`
 	// Name is what the profile calls the learner.
 	Name string `json:"name"`
+	// Book is the word list the path is showing.
+	Book string `json:"book"`
 }
 
 // DefaultSettings is what a new learner starts with.
 func DefaultSettings() Settings {
-	return Settings{Appearance: "system", Rate: 150, SpeakOnOpen: true, Sound: true, Goal: 20, Name: "学习者"}
+	return Settings{
+		Appearance: "system", Rate: 150, SpeakOnOpen: true, Sound: true,
+		Goal: 20, Name: "学习者", Book: BookIntro,
+	}
 }
 
 // DayStat is what one day of practice did.
@@ -212,15 +217,45 @@ func (p *Progress) DoneCount() int {
 	return n
 }
 
-// NextLessonID is the first lesson not yet finished, which is where the
-// path offers to continue. An empty id means the course is complete.
+// NextLessonID is the first lesson of the chosen book not yet finished,
+// which is where the path offers to continue. An empty id means that book
+// is complete.
 func (p *Progress) NextLessonID() string {
+	return p.NextLessonIn(p.Settings.Book)
+}
+
+// NextLessonIn is the next lesson in one book, or in the whole course when
+// the book is BookAll.
+func (p *Progress) NextLessonIn(book string) string {
 	for _, l := range AllLessons() {
+		if book != "" && book != BookAll {
+			u, ok := UnitByIndex(l.Unit)
+			if !ok || u.Book != book {
+				continue
+			}
+		}
 		if !p.LessonDone(l.ID) {
 			return l.ID
 		}
 	}
 	return ""
+}
+
+// BookProgress counts what a book still has ahead of it.
+func (p *Progress) BookProgress(book Book) (done, total int, words int) {
+	for _, idx := range book.Units {
+		u, ok := UnitByIndex(idx)
+		if !ok {
+			continue
+		}
+		for _, l := range u.Lessons {
+			total++
+			if p.LessonDone(l.ID) {
+				done++
+			}
+		}
+	}
+	return done, total, book.Words
 }
 
 // DueIDs lists the items due at now, most overdue first, up to limit.

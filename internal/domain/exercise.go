@@ -280,6 +280,12 @@ func plan(words []string, prog *Progress, now time.Time, seed int, withIntro boo
 			kinds = []Kind{KindChooseEN, KindFill}
 		case 2:
 			kinds = []Kind{KindFill, KindTypeEN}
+			// A word with a sentence can also be put back together: the
+			// whole sentence, not just the gap in it. Words whose entry
+			// carries no sentence simply skip the kind.
+			if w.Example != "" {
+				kinds = append(kinds, KindBuild)
+			}
 		default:
 			kinds = []Kind{KindTypeEN, KindBuild}
 		}

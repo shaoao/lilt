@@ -102,13 +102,20 @@ func (a *App) statCell(c *ui.Context, tk design.Palette, value, label string) {
 // resultActions offers the next lesson first, because that is what a
 // learner who just finished one is most likely to want.
 func (a *App) resultActions(c *ui.Context, tk design.Palette) {
-	next, hasNext := domain.NextLesson(a.result.LessonID)
+	// The row is built from a copy: leaving the screen clears a.result
+	// halfway through this function, and reading it afterwards used to
+	// take the window down with it.
+	r := a.result
+	if r == nil {
+		return
+	}
+	next, hasNext := domain.NextLesson(r.LessonID)
 	ui.Row(c).FillWidth().Gap(10).Children(func() {
 		if _, ok := quiet(c, tk, "回到路径"); ok {
 			a.result = nil
 			a.screen = ScreenHome
 		}
-		if hasNext && a.result.LessonID != "review" {
+		if hasNext && r.LessonID != "review" {
 			btn, clicked := primary(c, tk, "下一课 · "+next.Title, true)
 			btn.Grow(1)
 			if clicked {

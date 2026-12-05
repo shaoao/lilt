@@ -218,6 +218,20 @@ func scrollPage(c *ui.Context, st *ui.ScrollState, maxWidth float32) ui.Element 
 	return scroll
 }
 
+// stagger brings a row of things in one after another, a few frames apart.
+// A list that arrives all at once reads as a page; a list dealt out reads as
+// something being handed to you, and the eye follows the order.
+//
+// run changes when the question does, which is what makes the sequence play
+// again on the next question rather than only on the first.
+func stagger(e ui.Element, run uint64, i int) {
+	v := e.Keyframes("deal", []ui.Keyframe{
+		{Value: 0},
+		{At: 240 * time.Millisecond, Value: 1, Ease: ui.EaseOut},
+	}, ui.KeyframeOptions{Run: run, Delay: time.Duration(i*45) * time.Millisecond})
+	e.Opacity(v).Translate(0, (1-v)*10)
+}
+
 // gap is a spacer of a number of grid units.
 func gap(c *ui.Context, units float32) ui.Element {
 	return ui.Box(c).Height(design.Unit * units).Shrink(0)
@@ -238,6 +252,9 @@ const (
 	TileWrong
 	// TileMuted is an option that is neither.
 	TileMuted
+	// TileMatched is a pair that has just been made: the one state in a
+	// matching board that means yes rather than no.
+	TileMatched
 )
 
 // option is one answer in a multiple choice, and in a match's columns.
@@ -264,6 +281,8 @@ func option(c *ui.Context, tk design.Palette, key any, label, sub string, st Til
 		mark = tk.Error
 	case TileMuted:
 		fg = tk.Muted
+	case TileMatched:
+		bg, bd, fg = tk.SuccessTint, tk.Success, tk.Success
 	}
 
 	t.Border(1, tk.Border)
@@ -284,6 +303,20 @@ func option(c *ui.Context, tk design.Palette, key any, label, sub string, st Til
 		t.Translate(x, 0)
 	}
 
+	// A pair landing overshoots by six percent and settles back: a small
+	// physical nod, the same gesture whether the tile was tapped first or
+	// second. It plays once, on the frame the pair is made.
+	if st == TileMatched {
+		pop := t.Keyframes("land", []ui.Keyframe{
+			{Value: 1},
+			{At: 110 * time.Millisecond, Value: 1.055, Ease: ui.EaseOut},
+			{At: 300 * time.Millisecond, Value: 1, Ease: ui.EaseInOut},
+		}, ui.KeyframeOptions{})
+		t.Scale(pop, pop)
+		mark = tk.Success
+		t.Disabled(true)
+	}
+
 	t.Children(func() {
 		ui.Column(c).Gap(2).AlignItems(ui.Center).Children(func() {
 			text(c, label, design.SizeBody, 500, fg).TextAlign(ui.Center)
@@ -293,7 +326,7 @@ func option(c *ui.Context, tk design.Palette, key any, label, sub string, st Til
 		})
 		if mark != (ui.Color{}) {
 			ui.Row(c).Absolute().Right(14).Top((height - 20) / 2).Children(func() {
-				if st == TileCorrect {
+				if st == TileCorrect || st == TileMatched {
 					check(c, tk, 20, true, mark)
 				} else {
 					ui.Icon(c, lucide.X()).FontSize(17).TextColor(mark)

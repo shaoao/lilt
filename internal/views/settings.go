@@ -25,7 +25,9 @@ func (a *App) settingsPage(c *ui.Context, tk design.Palette) {
 			a.setAppearance(c, tk)
 			a.setVoice(c, tk)
 			a.setStudy(c, tk)
+			a.setBook(c, tk)
 			a.setData(c, tk)
+			a.setAbout(c, tk)
 		})
 	})
 }
@@ -149,6 +151,38 @@ func (a *App) setStudy(c *ui.Context, tk design.Palette) {
 	})
 }
 
+// setBook is the word list the path is walking. Choosing one is a learning
+// decision rather than a preference, so it sits here as a door rather than
+// as a dropdown: the choice deserves a page of its own.
+func (a *App) setBook(c *ui.Context, tk design.Palette) {
+	group(c, tk, "词书", func() {
+		cur, ok := domain.BookByID(a.Prog.Settings.Book)
+		if !ok {
+			cur, _ = domain.BookByID(domain.BookIntro)
+		}
+		done, total, words := a.Prog.BookProgress(cur)
+		row := ui.ButtonBase(c).Key("settings-book").FillWidth().Padding(12).Radius(12).
+			Row().AlignItems(ui.Center).Gap(12).Cursor(ui.CursorPointer)
+		if row.Hovered() {
+			row.Background(row.AnimateColor("bg", tk.Well, design.Cross))
+		}
+		row.Label("更换词书")
+		row.Children(func() {
+			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
+				text(c, cur.Title, design.SizeBody, 600, tk.Text)
+				text(c, itoa(words)+" 词 · "+itoa(done)+"/"+itoa(total)+" 课已学",
+					design.SizeCaption, 400, tk.Muted)
+			})
+			ui.Icon(c, lucide.ChevronRight()).FontSize(15).TextColor(tk.Faint)
+		})
+		if row.Clicked() {
+			a.screen = ScreenBooks
+		}
+		text(c, "换一本不会丢进度：每节课都有自己的编号，换回来还在原来的位置。",
+			design.SizeMicro, 400, tk.Faint)
+	})
+}
+
 // setData shows where the record lives and offers to throw it away, behind
 // a second press, because that is the one thing here that cannot be undone.
 func (a *App) setData(c *ui.Context, tk design.Palette) {
@@ -187,5 +221,34 @@ func (a *App) setData(c *ui.Context, tk design.Palette) {
 				text(c, a.note, design.SizeCaption, 400, tk.Success)
 			})
 		}
+	})
+}
+
+// setAbout is the one place the app talks about itself: what it is built
+// from, and what changed in the build the learner is holding. A changelog in
+// the app, not only in the repository, because the app is what a learner
+// actually opens.
+func (a *App) setAbout(c *ui.Context, tk design.Palette) {
+	group(c, tk, "关于", func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			text(c, "Lilt", design.SizeBody, 600, tk.Text)
+			ui.Spacer(c).Grow(1)
+			text(c, domain.Version, design.SizeCaption, 500, tk.Faint)
+		})
+		text(c, "纯 Go 写成的英语课程：MyGo 画在 GPU 上，没有网页。",
+			design.SizeCaption, 400, tk.Muted)
+		text(c, "词表来自 ECDICT（MIT），例句来自 Tatoeba 中英对照（CC-BY 2.0 FR）。",
+			design.SizeMicro, 400, tk.Faint)
+
+		rel := domain.Latest()
+		ui.Column(c).FillWidth().Gap(6).PaddingTop(4).Children(func() {
+			text(c, "更新内容 · "+rel.Title, design.SizeCaption, 600, tk.Muted)
+			for _, line := range rel.Lines {
+				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
+					ui.Box(c).Size(5, 5).Radius(3).Background(tk.Faint).Top(7).Shrink(0)
+					text(c, line, design.SizeCaption, 400, tk.Text)
+				})
+			}
+		})
 	})
 }

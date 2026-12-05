@@ -28,11 +28,13 @@ type vocabFile struct {
 
 // rawWord is one dictionary entry as the generator writes it.
 type rawWord struct {
-	EN  string `json:"en"`
-	IPA string `json:"ipa"`
-	ZH  string `json:"zh"`
-	POS string `json:"pos"`
-	LV  int    `json:"lv"`
+	EN   string `json:"en"`
+	IPA  string `json:"ipa"`
+	ZH   string `json:"zh"`
+	POS  string `json:"pos"`
+	LV   int    `json:"lv"`
+	EX   string `json:"ex"`
+	EXZH string `json:"exzh"`
 }
 
 // bandNames are what a unit is called in each exam band: the one piece of
@@ -67,11 +69,13 @@ func loadVocab() []Word {
 			lv = 6
 		}
 		out = append(out, Word{
-			EN:    r.EN,
-			IPA:   r.IPA,
-			ZH:    r.ZH,
-			POS:   r.POS,
-			Level: lv,
+			EN:        r.EN,
+			IPA:       r.IPA,
+			ZH:        r.ZH,
+			POS:       r.POS,
+			Level:     lv,
+			Example:   r.EX,
+			ExampleZH: r.EXZH,
 		})
 	}
 	return out

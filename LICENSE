@@ -26,3 +26,9 @@ The dictionary data in internal/domain/vocab.json is derived from ECDICT,
 which is distributed under the MIT License, Copyright (c) 2025 Linwei,
 https://github.com/skywind3000/ECDICT. The same permission notice above
 applies to that derived data.
+
+The example sentences in internal/domain/vocab.json come from Tatoeba
+(https://tatoeba.org), licensed CC-BY 2.0 FR, via the English–Chinese
+sentence pairs mirrored at manythings.org (cmn-eng.zip). Each sentence was
+selected, length-limited and converted to simplified Chinese by
+scripts/vocab/sentences.py; the sentences themselves are unchanged.

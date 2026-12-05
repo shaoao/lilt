@@ -45,7 +45,7 @@ func (a *App) today(c *ui.Context, tk design.Palette) {
 					lesson, _ := domain.LessonByID(nextID)
 					unit := unitOf(lesson)
 					text(c, lesson.Title, design.SizeHeadline, 700, tk.Text)
-					text(c, "第 "+itoa(unit.Index)+" 单元 · "+unit.Title+" · "+itoa(len(lesson.Words))+" 个词",
+					text(c, unit.Title+" · "+itoa(len(lesson.Words))+" 个词",
 						design.SizeCallout, 400, tk.Muted)
 				}
 				// The row only exists once there is something to say. A
@@ -110,100 +110,114 @@ func (a *App) todayActions(c *ui.Context, tk design.Palette, nextID string, due 
 	})
 }
 
-// The path is built from rows of two fixed heights, so a long course costs
-// the same to draw as a short one: only the unit that is open shows rows.
-const (
-	unitHeaderH = 96
-	lessonRowH  = 62
-	unitGapH    = 1.5
-)
+// The path is built from rows of fixed heights, so a long course costs the
+// same to draw as a short one.
+const unitCardH = 92
 
-// path is the course, drawn as a timeline: one spine, one station a unit.
-//
-// The course is long — near a hundred units — so a unit shows its lessons
-// only while it is open, and the one the learner is working through is open
-// by default. That keeps the whole road visible without drawing every stone
-// of it on every frame, and it makes the path something to walk rather than
-// something to scroll past.
+// path is the course at its first level: one card a unit, each a door into
+// its own page. A unit is twelve lessons, which is a week of practice, so
+// the top level stays short enough to read at a glance and the lessons live
+// one level down where they belong.
 func (a *App) path(c *ui.Context, tk design.Palette) {
+	book, _ := domain.BookByID(a.Prog.Settings.Book)
+	if book.ID == "" {
+		book, _ = domain.BookByID(domain.BookIntro)
+	}
 	nextID := a.Prog.NextLessonID()
-	reached := false
-
 	current := 0
 	if l, ok := domain.LessonByID(nextID); ok {
 		current = l.Unit
 	}
-	open := a.openUnit
-	if open == 0 {
-		open = current
-	}
 
-	spine := ui.Column(c).FillWidth().Gap(0).PaddingLeft(4)
-	design.RiseIn(c, spine)
+	ui.Column(c).FillWidth().Gap(10).Children(func() {
+		// The book line: which word list the path is walking, and the way
+		// to change it. It is the only control at this level, so it sits
+		// above the units rather than inside any one of them.
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			text(c, "学习路径", design.SizeCaption, 600, tk.Faint).LetterSpacing(0.6)
+			ui.Spacer(c).Grow(1)
+			b := ui.ButtonBase(c).Key("books").Height(30).PaddingX(10).Radius(9).
+				Row().AlignItems(ui.Center).Gap(6).Cursor(ui.CursorPointer)
+			if b.Hovered() {
+				b.Background(b.AnimateColor("bg", tk.Surface, design.Cross))
+			}
+			b.Tooltip("选择词书")
+			b.Label("选择词书")
+			b.Children(func() {
+				text(c, book.Title, design.SizeCaption, 600, tk.Muted)
+				ui.Icon(c, lucide.ChevronRight()).FontSize(13).TextColor(tk.Faint)
+			})
+			if b.Clicked() {
+				a.goTo(ScreenBooks)
+			}
+		})
 
-	spine.Draw(func(p *ui.Painter, r ui.Rect) {
-		// The spine is dashed, so it reads as a direction rather than a
-		// border: something to walk, not something to cross.
-		x := r.X + 26
-		for y := r.Y + 34; y < r.Y+r.H-24; y += 14 {
-			p.Line(x, y, x, min(y+7, r.Y+r.H-24), 2, tk.Border)
-		}
-	})
-
-	spine.Children(func() {
-		// The path opens where the learner stands, not where the course
-		// began: a hundred units of history above the next lesson is a
-		// hundred units of scrolling to reach it. What is behind folds
-		// into one line that opens it back up.
-		if !a.showHistory && current > 1 {
-			a.historyRow(c, tk, current-1)
-		}
 		for _, u := range domain.Units {
-			if !a.showHistory && u.Index < current {
+			if u.Book != "" && book.ID != domain.BookAll && u.Book != book.ID {
 				continue
 			}
 			done, total := a.unitProgress(u)
-			if unitHeader(c, tk, u, done, total, u.Index == open) {
-				if u.Index == open {
-					a.openUnit = -1
-				} else {
-					a.openUnit = u.Index
-				}
+			if a.unitCard(c, tk, u, done, total, u.Index == current) {
+				a.unitOpen = u.Index
+				a.goTo(ScreenUnit)
 			}
-			if u.Index == open {
-				for _, l := range u.Lessons {
-					if l.ID == nextID {
-						reached = true
-					}
-					unlocked := reached || a.Prog.LessonDone(l.ID)
-					a.lessonRow(c, tk, l, a.Prog.LessonDone(l.ID), l.ID == nextID, unlocked)
-				}
-			} else if u.Index == current {
-				// A closed unit still has to say where the next lesson
-				// is, or the path hides the one thing worth finding.
-				reached = true
-			}
-			gap(c, unitGapH)
 		}
 	})
 }
 
-// historyRow is everything behind the learner, folded into one line.
-func (a *App) historyRow(c *ui.Context, tk design.Palette, units int) {
-	row := ui.ButtonBase(c).Key("history").FillWidth().Height(44).PaddingX(12).
-		Radius(12).Row().AlignItems(ui.Center).Gap(8).Cursor(ui.CursorPointer)
+// unitCard is one unit at the top level: what it is, how much of it is done,
+// and whether it is where the learner stands.
+func (a *App) unitCard(c *ui.Context, tk design.Palette, u domain.Unit, done, total int, current bool) bool {
+	row := ui.ButtonBase(c).Key("unit" + itoa(u.Index)).FillWidth().Height(unitCardH).
+		Padding(16).Radius(design.RadiusCard).Row().AlignItems(ui.Center).Gap(16).
+		Cursor(ui.CursorPointer)
+	// The card's name for anything that has to find it without eyes.
+	row.Label("第 " + itoa(unitPart(u)) + " 单元")
+	row.Border(1, tk.Border)
+	bg := tk.Surface
+	if current {
+		bg = tk.Raised
+	}
+	row.Background(row.AnimateColor("bg", bg, design.Cross))
 	if row.Hovered() {
-		row.Background(row.AnimateColor("bg", tk.Surface, design.Cross))
+		row.Background(row.AnimateColor("bg", tk.Raised, design.Cross))
 	}
+	pressPose(row)
+
 	row.Children(func() {
-		ui.Icon(c, lucide.ChevronUp()).FontSize(14).TextColor(tk.Faint)
-		text(c, "前面还有 "+itoa(units)+" 个单元", design.SizeCaption, 500, tk.Faint)
-		ui.Spacer(c).Grow(1)
-		text(c, "展开", design.SizeCaption, 500, tk.Muted)
+		// The number, or a check when the unit is behind the learner.
+		badge := ui.Box(c).Size(40, 40).Radius(12).Center().Shrink(0)
+		if done == total && total > 0 {
+			badge.Background(tk.Well)
+			badge.Children(func() {
+				check(c, tk, 18, true, tk.Success)
+			})
+		} else if current {
+			badge.Background(tk.Ink)
+			badge.Children(func() {
+				ui.Icon(c, lucide.Play()).FontSize(14).TextColor(tk.InkText)
+			})
+		} else {
+			badge.Background(tk.Well)
+			badge.Children(func() {
+				text(c, itoa(unitPart(u)), 15, 600, tk.Muted)
+			})
+		}
+
+		ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
+			text(c, u.Title, design.SizeBody, 600, tk.Text).SingleLine().NoWrap()
+			text(c, u.Subtitle, design.SizeCaption, 400, tk.Muted).SingleLine().NoWrap()
+			if total > 0 {
+				bar(c, tk, float32(done)/float32(total), "unit"+itoa(u.Index))
+			}
+		})
+
+		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(8).Children(func() {
+			text(c, itoa(done)+"/"+itoa(total), design.SizeCaption, 500, tk.Faint)
+			ui.Icon(c, lucide.ChevronRight()).FontSize(15).TextColor(tk.Faint)
+		})
 	})
-	if row.Clicked() {
-		a.showHistory = true
-	}
+	return row.Clicked()
 }
 
 // unitProgress counts the lessons of a unit the learner has finished.
@@ -214,118 +228,6 @@ func (a *App) unitProgress(u domain.Unit) (done, total int) {
 		}
 	}
 	return done, len(u.Lessons)
-}
-
-// lessonRow is one lesson on the path.
-func (a *App) lessonRow(c *ui.Context, tk design.Palette, l domain.Lesson, done, current, unlocked bool) {
-	row := ui.ButtonBase(c).Key(l.ID).FillWidth().Height(lessonRowH).
-		PaddingY(9).PaddingX(4).Radius(14).Row().AlignItems(ui.Center).Gap(16)
-	if unlocked {
-		row.Cursor(ui.CursorPointer)
-	}
-	if row.Hovered() && unlocked {
-		row.Background(row.AnimateColor("bg", tk.Surface, design.Cross))
-	}
-
-	row.Children(func() {
-		// The node.
-		ui.Box(c).Size(44, 44).Shrink(0).Center().Children(func() {
-			circle := ui.Box(c).Size(44, 44).Radius(22)
-			switch {
-			case done:
-				circle.Background(tk.Raised)
-				circle.Children(func() {
-					ui.Box(c).Fill().Center().Children(func() {
-						check(c, tk, 20, true, tk.Muted)
-					})
-				})
-			case current:
-				circle.Background(tk.Ink)
-				circle.Children(func() {
-					ui.Box(c).Fill().Center().Children(func() {
-						ui.Icon(c, lucide.Play()).FontSize(15).TextColor(tk.InkText)
-					})
-				})
-			default:
-				circle.Background(ui.Transparent).Border(1.5, tk.Border)
-				circle.Children(func() {
-					ui.Box(c).Fill().Center().Children(func() {
-						ui.Icon(c, lucide.Lock()).FontSize(13).TextColor(tk.Faint)
-					})
-				})
-			}
-		})
-
-		ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
-			title := tk.Text
-			weight := 500
-			if !unlocked {
-				title, weight = tk.Faint, 400
-			}
-			if current {
-				weight = 600
-			}
-			text(c, l.Title, design.SizeBody, weight, title)
-			sub := tk.Faint
-			if current {
-				sub = tk.Muted
-			}
-			text(c, l.Sub, design.SizeCaption, 400, sub)
-		})
-
-		if current {
-			ui.Row(c).Shrink(0).Children(func() {
-				pill(c, tk, "继续", nil, tk.InkText, tk.Ink)
-			})
-		} else if done {
-			rec := a.Prog.Lessons[l.ID]
-			// A hundred percent is a perfect run said in a longer word,
-			// so the check stands for both and the number is only ever
-			// the shortfall worth knowing about.
-			if rec.Perfect || rec.Best >= 0.999 {
-				ui.Icon(c, lucide.Check()).FontSize(14).TextColor(tk.Success)
-			} else {
-				text(c, itoa(int(rec.Best*100))+"%", design.SizeCaption, 500, tk.Faint)
-			}
-		}
-	})
-
-	if unlocked && row.Clicked() {
-		a.startLesson(l.ID)
-	}
-}
-
-// unitHeader opens a unit on the path.
-// unitHeader opens a unit on the path, and is the door into its lessons.
-// It reports whether it was clicked.
-func unitHeader(c *ui.Context, tk design.Palette, u domain.Unit, done, total int, open bool) bool {
-	row := ui.ButtonBase(c).Key("unit" + itoa(u.Index)).FillWidth().Height(unitHeaderH).
-		PaddingTop(22).PaddingBottom(10).PaddingX(4).Radius(14).
-		AlignItems(ui.Center).Row().Gap(10).Cursor(ui.CursorPointer)
-	if row.Hovered() {
-		row.Background(row.AnimateColor("bg", tk.Surface, design.Cross))
-	}
-	row.Children(func() {
-		ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
-			text(c, "第 "+itoa(u.Index)+" 单元", design.SizeMicro, 600, tk.Faint).LetterSpacing(1)
-			text(c, u.Title, 20, 700, tk.Text)
-			text(c, u.Subtitle, design.SizeCaption, 400, tk.Muted)
-		})
-		// How much of the unit is behind the learner, so a folded unit
-		// still says where it stands.
-		text(c, itoa(done)+"/"+itoa(total), design.SizeCaption, 500, tk.Faint).Shrink(0)
-		chevron := ui.Icon(c, lucide.ChevronDown()).FontSize(15).TextColor(tk.Faint)
-		rotate := float32(0)
-		if open {
-			rotate = 180
-		}
-		chevron.Rotate(chevron.AnimateTo("open", rotate, design.Settle))
-	})
-
-	if row.Clicked() && !open {
-		return true
-	}
-	return false
 }
 
 // stackRing draws a ring with a number in its middle.
