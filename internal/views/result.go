@@ -1,0 +1,194 @@
+package views
+
+import (
+	"math"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
+
+	"lilt/internal/design"
+	"lilt/internal/domain"
+)
+
+// The end of a run: one number that matters, three that explain it, and the
+// way on.
+
+// resultView is the screen a finished session lands on.
+func (a *App) resultView(c *ui.Context, tk design.Palette) {
+	r := a.result
+	ui.Column(c).Fill().Background(tk.Bg).Children(func() {
+		ink(c, tk, r.At)
+
+		ui.Box(c).Grow(1).Basis(0).Center().Children(func() {
+			col := ui.Column(c).MaxWidth(560).PaddingX(24).Gap(26).AlignItems(ui.Center)
+			design.RiseIn(c, col)
+			col.Children(func() {
+				ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					text(c, "课时完成", design.SizeCaption, 600, tk.Faint).LetterSpacing(1.2)
+					text(c, r.Title, design.SizeTitle, 700, tk.Text).TextAlign(ui.Center)
+					if r.Perfect {
+						pill(c, tk, "全对", lucide.Check(), tk.Success, tk.SuccessTint)
+					}
+				})
+
+				// The one number: how much of it was right.
+				stackRing(c, tk, r.Accuracy, 132, 8,
+					itoa(int(math.Round(float64(r.Accuracy*100))))+"%")
+
+				// A rank earned is the only thing on this screen worth
+				// interrupting the eye for, so it arrives a beat later
+				// and from a little lower, as a card rather than a line.
+				if r.Level > r.PrevLevel {
+					a.levelUp(c, tk, r)
+				} else {
+					text(c, itoa(r.Level)+" 级 · "+itoa(max(0, r.Need-r.Into))+" 经验到下一级",
+						design.SizeCaption, 400, tk.Faint)
+				}
+
+				ui.Row(c).FillWidth().Gap(10).Children(func() {
+					a.statCell(c, tk, itoa(r.Correct)+"/"+itoa(r.Total), "正确")
+					a.statCell(c, tk, "+"+itoa(r.XP), "经验")
+					a.statCell(c, tk, clock(r.Spent), "用时")
+				})
+
+				if len(r.NewWords) > 0 {
+					ui.Column(c).FillWidth().Gap(8).Padding(16).Radius(design.RadiusCard).
+						Background(tk.Surface).Border(1, tk.Border).Children(func() {
+						text(c, "今天新学的 "+itoa(len(r.NewWords))+" 个词", design.SizeCaption, 500, tk.Muted)
+						ui.Row(c).Wrap().Gap(6).Children(func() {
+							for _, id := range r.NewWords {
+								w := domain.MustWord(id)
+								ui.Row(c).Height(28).PaddingX(10).Radius(8).
+									AlignItems(ui.Center).Gap(6).Background(tk.Well).
+									Children(func() {
+										text(c, w.EN, design.SizeCaption, 600, tk.Text)
+										text(c, w.ZH, design.SizeCaption, 400, tk.Faint)
+									})
+							}
+						})
+					})
+				}
+
+				a.resultActions(c, tk)
+			})
+		})
+	})
+}
+
+// levelUp announces a new rank: the one moment the game layer is allowed to
+// take over the screen.
+func (a *App) levelUp(c *ui.Context, tk design.Palette, r *Result) {
+	band := ui.Row(c).FillWidth().Padding(14).Radius(14).Gap(10).
+		AlignItems(ui.Center).Justify(ui.Center).Background(tk.SuccessTint)
+	design.Enter(c, band, "levelup", ui.Pose{Y: 18, Fade: 1, Scale: 0.96}, design.Thrown)
+	band.Children(func() {
+		ui.Icon(c, lucide.TrendingUp()).FontSize(17).TextColor(tk.Success)
+		text(c, "升到 "+itoa(r.Level)+" 级 · "+domain.LevelName(r.Level),
+			design.SizeCallout, 600, tk.Success)
+	})
+}
+
+// statCell is one of the three numbers under the ring.
+func (a *App) statCell(c *ui.Context, tk design.Palette, value, label string) {
+	ui.Column(c).Grow(1).Basis(0).PaddingY(14).Radius(design.RadiusCard).
+		Background(tk.Surface).Border(1, tk.Border).Gap(2).AlignItems(ui.Center).
+		Children(func() {
+			text(c, value, 20, 700, tk.Text)
+			text(c, label, design.SizeMicro, 500, tk.Faint)
+		})
+}
+
+// resultActions offers the next lesson first, because that is what a
+// learner who just finished one is most likely to want.
+func (a *App) resultActions(c *ui.Context, tk design.Palette) {
+	next, hasNext := domain.NextLesson(a.result.LessonID)
+	ui.Row(c).FillWidth().Gap(10).Children(func() {
+		if _, ok := quiet(c, tk, "回到路径"); ok {
+			a.result = nil
+			a.screen = ScreenHome
+		}
+		if hasNext && a.result.LessonID != "review" {
+			btn, clicked := primary(c, tk, "下一课 · "+next.Title, true)
+			btn.Grow(1)
+			if clicked {
+				a.result = nil
+				a.startLesson(next.ID)
+			}
+		} else {
+			btn, clicked := primary(c, tk, "回到路径", true)
+			btn.Grow(1)
+			if clicked {
+				a.result = nil
+				a.screen = ScreenHome
+			}
+		}
+	})
+}
+
+// clock writes a duration as a length of time a person reads at a glance.
+func clock(d time.Duration) string {
+	s := int(d.Seconds())
+	if s < 60 {
+		return itoa(s) + "s"
+	}
+	return itoa(s/60) + ":" + pad(s%60)
+}
+
+func pad(n int) string {
+	if n < 10 {
+		return "0" + itoa(n)
+	}
+	return itoa(n)
+}
+
+// ink is the celebration: a burst of small paper in the page's own ink, not
+// in rainbow colours. It reads as the page itself breaking into pieces for
+// a moment, which suits a page with no colour to spare, and it costs one
+// keyframe per piece rather than a frame from the view.
+func ink(c *ui.Context, tk design.Palette, started time.Time) {
+	elapsed := time.Since(started)
+	if elapsed > 1400*time.Millisecond {
+		return
+	}
+	layer := ui.Column(c).Absolute().Fill().PassThrough()
+	layer.Children(func() {
+		for i := 0; i < 54; i++ {
+			piece := ui.Box(c).Key(i).Absolute().Size(pieceW(i), pieceH(i)).Radius(1.5)
+			if i%7 == 0 {
+				piece.Background(tk.Faint)
+			} else {
+				piece.Background(tk.Text)
+			}
+			piece.LeftPercent(50).TopPercent(34)
+
+			prog := piece.Keyframes("burst", []ui.Keyframe{
+				{Value: 0},
+				{At: 1000 * time.Millisecond, Value: 1, Ease: ui.EaseOut},
+			}, ui.KeyframeOptions{})
+
+			angle := (-90 + (float32(i%13)-6)*12.5) * math.Pi / 180
+			dist := 190 + float32((i*37)%150)
+			dx := float32(math.Cos(float64(angle))) * dist * prog
+			dy := float32(math.Sin(float64(angle)))*dist*prog + 260*prog*prog
+
+			piece.Translate(dx, dy).
+				Rotate(float32((i*53)%360) + prog*float32(220+(i*71)%260)).
+				Opacity(1 - prog*prog)
+		}
+	})
+}
+
+func pieceW(i int) float32 {
+	if i%3 == 0 {
+		return 5
+	}
+	return 4
+}
+
+func pieceH(i int) float32 {
+	if i%5 == 0 {
+		return 4
+	}
+	return 9
+}

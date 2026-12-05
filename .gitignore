@@ -1,0 +1,6 @@
+# Built app bundles and their staging binaries.
+dist/
+
+# Screenshots from the capture harness.
+shot*.png
+*.aiff

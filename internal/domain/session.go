@@ -1,0 +1,396 @@
+package domain
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+// NewLessonSession builds a run through one lesson.
+//
+// The first sitting on a lesson introduces its words before asking about
+// them; a lesson repeated, or a lesson whose words are already known, skips
+// straight to the questions. That is the only difference between "new
+// lesson" and "practice", and it is what lets the same lesson serve both.
+func NewLessonSession(l Lesson, prog *Progress, now time.Time, seed int) *Session {
+	first := true
+	for _, id := range l.Words {
+		if prog.Card(id).State != StateNew {
+			first = false
+			break
+		}
+	}
+	queue := plan(l.Words, prog, now, seed, first)
+
+	// A matching round after the third question works as a breather and
+	// revisits words already met in this sitting.
+	if ex, ok := planMatch(l.Words, seed); ok {
+		at := min(3, len(queue))
+		queue = slices.Insert(queue, at, ex)
+	}
+
+	s := &Session{
+		ID:         fmt.Sprintf("L%d", now.UnixNano()),
+		LessonID:   l.ID,
+		Title:      l.Title,
+		Subtitle:   l.Sub,
+		Queue:      queue,
+		Total:      len(queue),
+		Started:    now,
+		ShownAt:    now,
+		Picked:     -1,
+		MatchOpen:  -1,
+		MatchOther: -1,
+		MatchBad:   -1,
+		Matched:    map[int]bool{},
+		retries:    map[string]int{},
+		expected:   map[string]bool{},
+	}
+	return s
+}
+
+// NewReviewSession builds a run over items the scheduler says are due.
+func NewReviewSession(ids []string, prog *Progress, now time.Time, seed int, title string) *Session {
+	queue := plan(ids, prog, now, seed, false)
+	s := &Session{
+		ID:         fmt.Sprintf("R%d", now.UnixNano()),
+		LessonID:   "review",
+		Title:      title,
+		Subtitle:   fmt.Sprintf("%d 个待复习的词", len(ids)),
+		Review:     true,
+		Queue:      queue,
+		Total:      len(queue),
+		Started:    now,
+		ShownAt:    now,
+		Picked:     -1,
+		MatchOpen:  -1,
+		MatchOther: -1,
+		MatchBad:   -1,
+		Matched:    map[int]bool{},
+		retries:    map[string]int{},
+		expected:   map[string]bool{},
+	}
+	return s
+}
+
+// Pick chooses an option in the current exercise.
+func (s *Session) Pick(i int) {
+	ex, ok := s.Current()
+	if !ok || s.Phase != PhaseAnswer {
+		return
+	}
+	if i < 0 || i >= len(ex.Options) {
+		return
+	}
+	if ex.Kind == KindIntro {
+		return
+	}
+	s.Picked = i
+}
+
+// ToggleToken adds or removes a piece of a sentence being built. A token
+// can be used once, as a word bank does, so pressing one already placed
+// takes it back to the bank.
+func (s *Session) ToggleToken(i int) {
+	ex, ok := s.Current()
+	if !ok || s.Phase != PhaseAnswer || ex.Kind != KindBuild {
+		return
+	}
+	if i < 0 || i >= len(ex.Tokens) {
+		return
+	}
+	if at := slices.Index(s.Built, i); at >= 0 {
+		s.Built = slices.Delete(s.Built, at, at+1)
+		return
+	}
+	s.Built = append(s.Built, i)
+}
+
+// Appended reports whether a bank token has been placed.
+func (s *Session) Appended(i int) bool { return slices.Contains(s.Built, i) }
+
+// BuiltSentence is the sentence as it reads so far.
+func (s *Session) BuiltSentence() string {
+	ex, ok := s.Current()
+	if !ok {
+		return ""
+	}
+	parts := make([]string, 0, len(s.Built))
+	for _, i := range s.Built {
+		if i >= 0 && i < len(ex.Tokens) {
+			parts = append(parts, ex.Tokens[i])
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// MatchPick plays one cell of a matching exercise. Side 0 is the left
+// column of words and side 1 the right column of meanings; cell numbers are
+// rows on screen, and either column may be clicked first — the second pick
+// resolves the pairing.
+//
+// A row on the right is only a position: the pair it carries is
+// Shuffle[cell]. Pairing compares pair numbers, never rows.
+func (s *Session) MatchPick(side, cell int) {
+	ex, ok := s.Current()
+	if !ok || s.Phase != PhaseAnswer || ex.Kind != KindMatch {
+		return
+	}
+	pair := cell
+	if side == 1 {
+		if cell < 0 || cell >= len(ex.Shuffle) {
+			return
+		}
+		pair = ex.Shuffle[cell]
+	}
+	if pair < 0 || pair >= len(ex.Pairs) || s.Matched[pair] {
+		return
+	}
+
+	if side == 0 {
+		if s.MatchOpen == pair {
+			s.MatchOpen = -1
+			return
+		}
+		s.MatchOpen = pair
+	} else {
+		if s.MatchOther == pair {
+			s.MatchOther = -1
+			return
+		}
+		s.MatchOther = pair
+	}
+
+	// Nothing to compare until one cell from each column is chosen.
+	if s.MatchOpen < 0 || s.MatchOther < 0 {
+		return
+	}
+
+	if s.MatchOpen == s.MatchOther {
+		s.Matched[s.MatchOpen] = true
+		s.MatchFound++
+		s.MatchOpen, s.MatchOther = -1, -1
+		return
+	}
+
+	// A miss. The cell picked first stays chosen and the one just picked
+	// is released, so trying again costs one click instead of two.
+	s.MatchMiss++
+	s.MatchBad, s.MatchBadSide, s.MatchBadAt = cell, side, time.Now()
+	if side == 0 {
+		s.MatchOpen = -1
+	} else {
+		s.MatchOther = -1
+	}
+}
+
+// MatchComplete reports whether every pair has been found.
+func (s *Session) MatchComplete() bool {
+	ex, ok := s.Current()
+	if !ok || ex.Kind != KindMatch {
+		return false
+	}
+	return s.MatchFound >= len(ex.Pairs)
+}
+
+// PairAt is the pair a cell of a board shows, -1 for a cell off the board.
+// The left column shows pair i at row i; the right column shows whatever
+// Shuffle put there.
+func PairAt(ex Exercise, side, cell int) int {
+	if side == 0 {
+		if cell < 0 || cell >= len(ex.Pairs) {
+			return -1
+		}
+		return cell
+	}
+	if cell < 0 || cell >= len(ex.Shuffle) {
+		return -1
+	}
+	return ex.Shuffle[cell]
+}
+
+// SolveMatch clears the board the one way it can be cleared. A matching
+// exercise has exactly one solution, which makes it the one kind of question
+// a test — or the screenshot harness — can answer without knowing anything
+// about the learner.
+func (s *Session) SolveMatch() {
+	ex, ok := s.Current()
+	if !ok || ex.Kind != KindMatch {
+		return
+	}
+	for i := range ex.Pairs {
+		if s.Matched[i] {
+			continue
+		}
+		s.MatchPick(0, i)
+		for k := range ex.Shuffle {
+			if PairAt(ex, 1, k) == i {
+				s.MatchPick(1, k)
+				break
+			}
+		}
+	}
+}
+
+// CanSubmit reports whether the current answer is ready to be judged.
+func (s *Session) CanSubmit() bool {
+	ex, ok := s.Current()
+	if !ok || s.Phase != PhaseAnswer {
+		return false
+	}
+	switch ex.Kind {
+	case KindIntro:
+		return true
+	case KindTypeEN:
+		return strings.TrimSpace(s.Typed) != ""
+	case KindBuild:
+		return len(s.Built) > 0
+	case KindMatch:
+		return s.MatchComplete()
+	default:
+		return s.Picked >= 0
+	}
+}
+
+// CorrectNow judges the current answer without recording it, so the view
+// can show which option was right as soon as the learner commits.
+func (s *Session) CorrectNow() bool {
+	ex, ok := s.Current()
+	if !ok {
+		return false
+	}
+	switch ex.Kind {
+	case KindIntro:
+		return true
+	case KindTypeEN:
+		return norm(s.Typed) == norm(ex.AnswerText)
+	case KindBuild:
+		return norm(s.BuiltSentence()) == norm(strings.Join(ex.Solution, " "))
+	case KindMatch:
+		return s.MatchMiss == 0
+	default:
+		return s.Picked == ex.Answer
+	}
+}
+
+// Submit records the answer and moves the session into feedback.
+//
+// A miss costs more than a correct answer earns, in the only currency that
+// matters here: time. The missed item is put back into the queue a few
+// questions later, and the progress bar grows to show the extra work, so
+// the learner sees that the lesson got longer rather than being told it did
+// not.
+func (s *Session) Submit(now time.Time) (Answer, bool) {
+	ex, ok := s.Current()
+	if !ok || s.Phase != PhaseAnswer {
+		return Answer{}, false
+	}
+	correct := s.CorrectNow()
+	elapsed := now.Sub(s.ShownAt)
+	first := !ex.Retry && !s.expected[ex.WordID]
+	rating := GradeFor(correct, elapsed, ex.Kind.Expected(), first)
+
+	a := Answer{
+		ExerciseID: ex.ID,
+		WordID:     ex.WordID,
+		Kind:       ex.Kind,
+		Correct:    correct,
+		FirstTry:   first,
+		Elapsed:    elapsed,
+		Rating:     rating,
+		At:         now,
+	}
+	s.Answers = append(s.Answers, a)
+	s.Done++
+	if correct {
+		s.Correct++
+	} else {
+		s.Wrong++
+		if ex.Kind != KindIntro && s.retries[ex.WordID] < 2 {
+			s.retries[ex.WordID]++
+			retry := ex
+			retry.ID = ex.ID + "·again"
+			retry.Retry = true
+			s.requeue(retry)
+		}
+	}
+	s.Phase = PhaseFeedback
+	return a, correct
+}
+
+// requeue puts an exercise a few places further on, which is close enough
+// that the right answer is still warm and far enough that it takes a fresh
+// retrieval rather than a parroted one.
+func (s *Session) requeue(ex Exercise) {
+	at := s.At + 4
+	if at > len(s.Queue) {
+		at = len(s.Queue)
+	}
+	s.Queue = slices.Insert(s.Queue, at, ex)
+	s.Total++
+	s.expected[ex.WordID] = true
+}
+
+// Skip leaves an introduction card without answering it. A card that asks
+// nothing must not put a rating into the schedule, or a word would be
+// counted as remembered before the learner has ever been asked about it.
+func (s *Session) Skip(now time.Time) {
+	ex, ok := s.Current()
+	if !ok || s.Phase != PhaseAnswer {
+		return
+	}
+	if ex.Kind != KindIntro {
+		s.Submit(now)
+		s.Advance(now)
+		return
+	}
+	s.Done++
+	s.next(now)
+}
+
+// next moves to the exercise after the current one, or finishes.
+func (s *Session) next(now time.Time) {
+	s.At++
+	s.Picked = -1
+	s.Built = nil
+	s.Typed = ""
+	s.MatchOpen = -1
+	s.MatchOther = -1
+	s.Matched = map[int]bool{}
+	s.MatchFound = 0
+	s.MatchMiss = 0
+	s.MatchBad = -1
+	s.MatchBadSide = -1
+	s.ShownAt = now
+	if s.At >= len(s.Queue) {
+		s.Phase = PhaseDone
+		return
+	}
+	s.Phase = PhaseAnswer
+}
+
+// Advance leaves feedback and shows the next exercise, or finishes.
+func (s *Session) Advance(now time.Time) {
+	if s.Phase != PhaseFeedback {
+		return
+	}
+	s.next(now)
+}
+
+// Elapsed is how long the session has run.
+func (s *Session) Elapsed(now time.Time) time.Duration { return now.Sub(s.Started) }
+
+// Words lists the vocabulary the session touched, in first-seen order.
+func (s *Session) Words() []string {
+	var out []string
+	for _, ex := range s.Queue {
+		if ex.WordID == "" {
+			continue
+		}
+		if !slices.Contains(out, ex.WordID) {
+			out = append(out, ex.WordID)
+		}
+	}
+	return out
+}

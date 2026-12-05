@@ -1,0 +1,322 @@
+package views
+
+import (
+	"math"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
+
+	"lilt/internal/design"
+)
+
+// The widgets Lilt is made of. Everything here takes the palette it should
+// draw in rather than reaching for a global one, so a card can sit on the
+// black page or on a white sheet without knowing which it is.
+
+// text draws a line of type at a size, with the tracking and leading that
+// size wants.
+func text(c *ui.Context, s string, size float32, weight int, col ui.Color) ui.Element {
+	e := ui.Text(c, s).FontSize(size).FontWeight(weight).TextColor(col)
+	if t := design.Tracking(size); t != 0 {
+		e = e.LetterSpacing(t)
+	}
+	return e.LineHeight(design.Leading(size))
+}
+
+// card is the surface most content sits on.
+func card(c *ui.Context, tk design.Palette) ui.Element {
+	e := ui.Column(c).Radius(design.RadiusCard).Background(tk.Surface).Border(1, tk.Border)
+	if !tk.Dark {
+		// A white card on a grey page needs the shadow to read as lifted;
+		// on black, the hairline and the value step already do the work,
+		// and a shadow would only muddy the black.
+		e.Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.04)).Shadow(0, 6, 20, -6, ui.RGBA(0, 0, 0, 0.10))
+	}
+	return e
+}
+
+// pressPose is the one way anything in Lilt responds to a press: it
+// shrinks a little on the way down, immediately, and springs back on the
+// way up. Responding on the press rather than the release is the whole
+// difference between an interface that feels alive and one that feels
+// merely clickable.
+func pressPose(e ui.Element) {
+	scale := float32(1)
+	if e.Pressed() {
+		scale = 0.972
+	}
+	e.AnimatePose(ui.Pose{Scale: scale}, design.Snap)
+}
+
+// primary is the one solid button: ink, the wrong way round from the page.
+func primary(c *ui.Context, tk design.Palette, label string, enabled bool) (ui.Element, bool) {
+	return primaryAt(c, tk, label, enabled, 52)
+}
+
+// primaryAt is the solid button at a height, for a bar that already has a
+// height of its own.
+func primaryAt(c *ui.Context, tk design.Palette, label string, enabled bool, height float32) (ui.Element, bool) {
+	b := ui.ButtonBase(c).Height(height).PaddingX(26).Radius(min(16, height/2)).
+		Row().AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+	bg, fg := tk.Ink, tk.InkText
+	if !enabled {
+		// A well rather than a surface, so the shape of a button that
+		// cannot be pressed still reads as a button in both appearances.
+		bg, fg = tk.Well, tk.Faint
+	}
+	b.Background(b.AnimateColor("bg", bg, design.Cross)).Disabled(!enabled)
+	pressPose(b)
+	b.Children(func() {
+		text(c, label, design.SizeBody, 600, fg)
+	})
+	return b, b.Clicked()
+}
+
+// quiet is the second button: no fill, a hairline, the page showing
+// through, so a screen can offer a way out without competing with its way
+// forward.
+func quiet(c *ui.Context, tk design.Palette, label string) (ui.Element, bool) {
+	b := ui.ButtonBase(c).Height(52).PaddingX(24).Radius(16).
+		Row().AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+	b.Border(1, tk.Border).Background(tk.Surface).BorderColor(b.AnimateColor("bd", tk.Border, design.Cross))
+	pressPose(b)
+	b.Children(func() { text(c, label, design.SizeCallout, 500, tk.Text) })
+	return b, b.Clicked()
+}
+
+// iconButton is a round, quiet target for one action.
+func iconButton(c *ui.Context, tk design.Palette, icon *ui.SVG, size, box float32, col ui.Color) (ui.Element, bool) {
+	b := ui.ButtonBase(c).Size(box, box).Radius(box / 2).Center().Cursor(ui.CursorPointer)
+	bg := ui.Transparent
+	if b.Hovered() || b.Pressed() {
+		bg = tk.Raised
+	}
+	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	pressPose(b)
+	b.Children(func() {
+		ui.Icon(c, icon).FontSize(size).TextColor(col)
+	})
+	return b, b.Clicked()
+}
+
+// pill is a small label on a tinted ground, for a streak, a count, a word's
+// part of speech.
+func pill(c *ui.Context, tk design.Palette, label string, icon *ui.SVG, fg, bg ui.Color) ui.Element {
+	p := ui.Row(c).Height(30).PaddingX(11).Gap(6).Radius(15).
+		AlignItems(ui.Center).Justify(ui.Center).Background(bg)
+	p.Children(func() {
+		if icon != nil {
+			ui.Icon(c, icon).FontSize(14).TextColor(fg)
+		}
+		text(c, label, design.SizeCaption, 600, fg)
+	})
+	return p
+}
+
+// bar is a progress line. It moves on a spring, so a step forward reads as
+// one motion rather than a jump.
+func bar(c *ui.Context, tk design.Palette, progress float32, key string) ui.Element {
+	progress = min(max(progress, 0), 1)
+	track := ui.Row(c).Height(8).Radius(4).Background(tk.Raised).Clip().AlignItems(ui.Stretch)
+	v := track.AnimateTo(key, progress, design.Settle)
+	track.Children(func() {
+		fill := ui.Box(c).WidthPercent(v * 100).Radius(4).Background(tk.Ink)
+		if v > 0.999 {
+			fill.Radius(4)
+		}
+	})
+	return track
+}
+
+// ring draws a circular progress. A full circle of track and an arc of ink
+// over it: no gradient, no glow, just the length of the day's work.
+func ring(c *ui.Context, tk design.Palette, progress float32, size, width float32) ui.Element {
+	box := ui.Box(c).Size(size, size)
+	v := box.AnimateTo("ring", min(max(progress, 0), 1), design.Settle)
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		cx, cy := r.X+r.W/2, r.Y+r.H/2
+		rad := r.W/2 - width/2
+		p.StrokePath(arc(cx, cy, rad, 0, 359.9), width, tk.Well)
+		if v > 0.002 {
+			p.StrokePath(arc(cx, cy, rad, -90, -90+360*v), width, tk.Ink)
+		}
+	})
+	return box
+}
+
+// arc is a path along a circle, in degrees clockwise from three o'clock.
+func arc(cx, cy, r, from, to float32) *ui.Path {
+	p := &ui.Path{}
+	steps := int(max(2, math.Abs(float64(to-from))/4))
+	for i := 0; i <= steps; i++ {
+		a := (from + (to-from)*float32(i)/float32(steps)) * math.Pi / 180
+		x := cx + r*float32(math.Cos(float64(a)))
+		y := cy + r*float32(math.Sin(float64(a)))
+		if i == 0 {
+			p.MoveTo(x, y)
+		} else {
+			p.LineTo(x, y)
+		}
+	}
+	return p
+}
+
+// check draws a check mark that writes itself in, which is the smallest
+// possible confirmation and still reads as one.
+func check(c *ui.Context, tk design.Palette, size float32, shown bool, col ui.Color) ui.Element {
+	box := ui.Box(c).Size(size, size)
+	v := float32(0)
+	if shown {
+		v = 1
+	}
+	v = box.AnimateTo("write", v, design.Snap)
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		if v <= 0.002 {
+			return
+		}
+		s := min(r.W, r.H) / 24
+		path := (&ui.Path{}).
+			MoveTo(r.X+5*s, r.Y+12.5*s).
+			LineTo(r.X+10*s, r.Y+17.5*s).
+			LineTo(r.X+19*s, r.Y+7*s)
+		p.StrokePath(path.Trim(0, v), max(1.6, 2.4*s), col)
+	})
+	return box
+}
+
+// speaker is the play-a-word button. It is deliberately large and round:
+// hearing the word is the one thing a learner reaches for constantly, and
+// it should never be a small target.
+func speakerButton(c *ui.Context, tk design.Palette, size float32) (ui.Element, bool) {
+	b := ui.ButtonBase(c).Size(size, size).Radius(size / 2).Center().Cursor(ui.CursorPointer)
+	b.Border(1, tk.Border).Background(tk.Surface)
+	if b.Hovered() {
+		b.BorderColor(tk.BorderStrong)
+	}
+	// A press gives the icon a small, dry squeeze: the sound is the
+	// feedback, so the motion only has to acknowledge the touch.
+	pressPose(b)
+	b.Children(func() {
+		ui.Icon(c, lucide.Volume2()).FontSize(size * 0.42).TextColor(tk.Text)
+	})
+	return b, b.Clicked()
+}
+
+// hairline is a one-pixel separator that does not read as a border.
+func hairline(c *ui.Context, tk design.Palette) ui.Element {
+	return ui.Box(c).Height(1).FillWidth().Background(tk.Border)
+}
+
+// scrollPage is the page body: a scrolling column centred to a reading
+// width, so a wide window does not stretch a sentence across it.
+func scrollPage(c *ui.Context, st *ui.ScrollState, maxWidth float32) ui.Element {
+	scroll := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(st)
+	scroll.Children(func() {
+		ui.Column(c).FillWidth().MaxWidth(maxWidth).PaddingX(24).PaddingY(28).Gap(20)
+	})
+	return scroll
+}
+
+// gap is a spacer of a number of grid units.
+func gap(c *ui.Context, units float32) ui.Element {
+	return ui.Box(c).Height(design.Unit * units).Shrink(0)
+}
+
+// TileState is how an option reads.
+type TileState int
+
+// What an option can read as.
+const (
+	// TileIdle is an option waiting to be chosen.
+	TileIdle TileState = iota
+	// TileSelected is the option the learner picked, before judging.
+	TileSelected
+	// TileCorrect is the right answer, after judging.
+	TileCorrect
+	// TileWrong is a wrong pick.
+	TileWrong
+	// TileMuted is an option that is neither.
+	TileMuted
+)
+
+// option is one answer in a multiple choice, and in a match's columns.
+//
+// The four states are the whole feedback vocabulary of a lesson: chosen,
+// right, wrong, and out of the running. The tint carries the verdict, the
+// border carries the choice, and the mark that writes itself in carries the
+// confirmation, so no state is told by colour alone.
+func option(c *ui.Context, tk design.Palette, key any, label, sub string, st TileState, height float32) (ui.Element, bool) {
+	t := ui.ButtonBase(c).Key(key).Height(height).PaddingX(18).PaddingY(8).
+		Radius(design.RadiusField).Row().AlignItems(ui.Center).Justify(ui.Center).
+		Cursor(ui.CursorPointer)
+
+	bg, bd, fg := tk.Surface, tk.Border, tk.Text
+	mark := ui.Color{}
+	switch st {
+	case TileSelected:
+		bg, bd = tk.Raised, tk.BorderStrong
+	case TileCorrect:
+		bg, bd, fg = tk.SuccessTint, tk.Success, tk.Success
+		mark = tk.Success
+	case TileWrong:
+		bg, bd, fg = tk.ErrorTint, tk.Error, tk.Error
+		mark = tk.Error
+	case TileMuted:
+		fg = tk.Muted
+	}
+
+	t.Border(1, tk.Border)
+	t.Background(t.AnimateColor("bg", bg, design.Cross))
+	t.BorderColor(t.AnimateColor("bd", bd, design.Cross))
+	pressPose(t)
+
+	// A wrong pick shakes once, and only once: the motion is the message,
+	// and a message repeated is noise.
+	if st == TileWrong {
+		x := t.Keyframes("shake", []ui.Keyframe{
+			{Value: 0},
+			{At: 50 * time.Millisecond, Value: -7},
+			{At: 130 * time.Millisecond, Value: 6},
+			{At: 210 * time.Millisecond, Value: -3},
+			{At: 280 * time.Millisecond, Value: 0, Ease: ui.EaseOut},
+		}, ui.KeyframeOptions{})
+		t.Translate(x, 0)
+	}
+
+	t.Children(func() {
+		ui.Column(c).Gap(2).AlignItems(ui.Center).Children(func() {
+			text(c, label, design.SizeBody, 500, fg).TextAlign(ui.Center)
+			if sub != "" {
+				text(c, sub, design.SizeCaption, 400, tk.Faint)
+			}
+		})
+		if mark != (ui.Color{}) {
+			ui.Row(c).Absolute().Right(14).Top((height - 20) / 2).Children(func() {
+				if st == TileCorrect {
+					check(c, tk, 20, true, mark)
+				} else {
+					ui.Icon(c, lucide.X()).FontSize(17).TextColor(mark)
+				}
+			})
+		}
+	})
+	return t, t.Clicked()
+}
+
+// shell is the window's frame: the bar across the top, then the page.
+//
+// The bar is a dragging region, because the window has no title bar of its
+// own; anything clickable inside it still takes its clicks, as a child of a
+// drag region should.
+func shell(c *ui.Context, tk design.Palette, barContent func(), body func()) {
+	ui.Column(c).Fill().Background(tk.Bg).Children(func() {
+		tb := c.TitleBar()
+		height := float32(64)
+		left := max(tb.Left, 78) + 8
+		row := ui.Row(c).Height(height).Shrink(0).Padding(0, 20, 0, left).
+			AlignItems(ui.Center).Gap(12).DragWindow()
+		row.Children(barContent)
+		body()
+	})
+}

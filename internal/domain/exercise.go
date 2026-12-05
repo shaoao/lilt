@@ -1,0 +1,514 @@
+package domain
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Kind is the shape of an exercise. The set is deliberately small: each
+// kind asks for the word in a different direction, so the learner meets it
+// as a meaning, as a sound, as a written form and as a piece of a sentence.
+type Kind int
+
+// The exercise kinds, roughly from receptive to productive.
+const (
+	// KindIntro shows a word for the first time: headword, sound,
+	// meaning, and one sentence it lives in. No answer is asked.
+	KindIntro Kind = iota
+	// KindChooseZH asks what a word means.
+	KindChooseZH
+	// KindChooseEN asks which word carries a meaning.
+	KindChooseEN
+	// KindListen plays the word and asks which one was said.
+	KindListen
+	// KindTypeEN asks the learner to produce the spelling.
+	KindTypeEN
+	// KindFill blanks a word out of a sentence.
+	KindFill
+	// KindBuild asks the learner to put a sentence together.
+	KindBuild
+	// KindMatch asks the learner to pair four words with their meanings.
+	KindMatch
+)
+
+// Instruction is the line above an exercise.
+func (k Kind) Instruction() string {
+	switch k {
+	case KindIntro:
+		return "新词"
+	case KindChooseZH:
+		return "这个词是什么意思？"
+	case KindChooseEN:
+		return "用英语怎么说？"
+	case KindListen:
+		return "听，然后选出你听到的词"
+	case KindTypeEN:
+		return "把它写出来"
+	case KindFill:
+		return "填空"
+	case KindBuild:
+		return "把句子排好"
+	case KindMatch:
+		return "配对"
+	}
+	return ""
+}
+
+// Expected is how long the kind usually takes, which the grader compares an
+// answer against to tell instant recall from a laboured one.
+func (k Kind) Expected() time.Duration {
+	switch k {
+	case KindListen:
+		return 8 * time.Second
+	case KindTypeEN:
+		return 14 * time.Second
+	case KindBuild:
+		return 18 * time.Second
+	case KindMatch:
+		return 24 * time.Second
+	case KindFill:
+		return 9 * time.Second
+	default:
+		return 7 * time.Second
+	}
+}
+
+// Option is one choice in an exercise.
+type Option struct {
+	Text string
+	// Sub is a second line, used for the phonetic hint under a headword.
+	Sub string
+	// WordID links the option back to the vocabulary.
+	WordID string
+}
+
+// Pair is one left-to-right match in a matching exercise.
+type Pair struct {
+	Left  string
+	Right string
+}
+
+// Exercise is one question, fully built before it is shown. Nothing about
+// it is generated while the interface draws: the view is rebuilt on every
+// frame, so every random choice a lesson makes is made once, here.
+type Exercise struct {
+	ID     string
+	Kind   Kind
+	WordID string
+
+	// Head is the large text the exercise shows, if any.
+	Head string
+	// Sub is the line under it, usually the phonetic spelling.
+	Sub string
+	// Body is supporting text, as the sentence a fill blanks.
+	Body string
+
+	Options []Option
+	Answer  int
+
+	// AnswerText is what a typed answer must equal, case and outer
+	// punctuation aside.
+	AnswerText string
+
+	// Tokens are the pieces a build exercise offers, in the order shown,
+	// and Solution the order that reads.
+	Tokens   []string
+	Solution []string
+
+	// Pairs is a matching board's word-and-meaning pairs, and Shuffle is
+	// the row each meaning is dealt to, as indices into Pairs. Identity
+	// stays in Pairs: the order is only where a thing sits on screen.
+	Pairs   []Pair
+	Shuffle []int
+
+	// Say is what the voice reads when the exercise opens.
+	Say string
+	// Retry marks a queued second chance at an item missed earlier.
+	Retry bool
+}
+
+// Answer records what the learner did with one exercise.
+type Answer struct {
+	ExerciseID string
+	WordID     string
+	Kind       Kind
+	Correct    bool
+	FirstTry   bool
+	Elapsed    time.Duration
+	Rating     Rating
+	At         time.Time
+}
+
+// Phase is where a session stands between two exercises.
+type Phase int
+
+// The phases of a session.
+const (
+	// PhaseAnswer is waiting for an answer.
+	PhaseAnswer Phase = iota
+	// PhaseFeedback has the answer and shows what came of it.
+	PhaseFeedback
+	// PhaseDone has nothing left to answer.
+	PhaseDone
+)
+
+// Session is one run through a lesson or a review. Everything the view
+// shows comes from here, and every change the learner makes lands here, so
+// the interface stays a pure drawing of this value.
+type Session struct {
+	ID       string
+	LessonID string
+	Title    string
+	Subtitle string
+	Review   bool
+
+	Queue []Exercise
+	At    int
+	// Total is how many exercises completing the session takes. It grows
+	// when an item is missed: the missed item comes back, and the bar
+	// shows that honestly rather than pretending the lesson is shorter.
+	Total int
+	Done  int
+
+	Correct int
+	Wrong   int
+
+	Started time.Time
+	ShownAt time.Time
+	Answers []Answer
+
+	Phase Phase
+
+	// Picked is the option the learner chose, -1 before they choose.
+	Picked int
+	// Built is the order of tokens chosen in a build exercise, as indices
+	// into the current exercise's Tokens.
+	Built []int
+	// Typed is the text of a typed answer.
+	Typed string
+
+	// A matching exercise is played one cell at a time from either
+	// column, so each side keeps its own pick and its own set of cells
+	// already used.
+	//
+	// MatchOpen is the word picked on the left and MatchOther the meaning
+	// picked on the right, both -1 for none. LeftDone and RightDone hold
+	// the cells of each column that are already paired — kept per side
+	// because index 2 on the left and index 2 on the right are different
+	// words, and a single map would cross them.
+	MatchOpen  int
+	MatchOther int
+	// Matched holds the pairs already found, by pair number.
+	Matched map[int]bool
+	// MatchFound counts the pairs made, which is what decides the board
+	// is finished.
+	MatchFound int
+	MatchMiss  int
+	// MatchBad is the cell of the last wrong pairing and MatchBadAt when
+	// it was made, so the view can flash the miss the moment it happens
+	// instead of staying silent until the end.
+	MatchBad int
+	// MatchBadSide is which column read the miss, so only that cell
+	// flashes rather than both cells that share the index.
+	MatchBadSide int
+	MatchBadAt   time.Time
+
+	// retries counts how often an item has been queued again, capping the
+	// repeats so a persistent miss cannot loop forever.
+	retries map[string]int
+	// expected gates the auto-grade, so a retried item cannot be graded
+	// Easy just because the answer was just seen.
+	expected map[string]bool
+}
+
+// Current returns the exercise being answered.
+func (s *Session) Current() (Exercise, bool) {
+	if s.At < 0 || s.At >= len(s.Queue) {
+		return Exercise{}, false
+	}
+	return s.Queue[s.At], true
+}
+
+// Progress is how much of the session is finished, from 0 to 1.
+func (s *Session) Progress() float32 {
+	if s.Total <= 0 {
+		return 0
+	}
+	return min(1, float32(s.Done)/float32(s.Total))
+}
+
+// Accuracy is the share of answers that were right.
+func (s *Session) Accuracy() float32 {
+	n := s.Correct + s.Wrong
+	if n == 0 {
+		return 0
+	}
+	return float32(s.Correct) / float32(n)
+}
+
+// Plan builds the exercise list for a set of words at a level.
+//
+// The shape follows what the words already are to this learner. A brand new
+// word is met first as itself, then recognised; a word half known is asked
+// for by meaning and by sound; a word nearly settled is asked for as
+// spelling and inside a sentence; a settled word is asked for as a whole
+// sentence. That progression is the difference between tapping and
+// producing, and it is where most of the perceived difficulty lives.
+func plan(words []string, prog *Progress, now time.Time, seed int, withIntro bool) []Exercise {
+	// Build each word's own run of questions, then deal them out in
+	// rounds. Meeting the whole set once before returning to any one word
+	// is what keeps a lesson from feeling like a single word drilled five
+	// times, and it spreads the repetitions out, which is the condition
+	// under which repetition actually helps.
+	perWord := make([][]Exercise, 0, len(words))
+	n := 0
+
+	for i, id := range words {
+		w := MustWord(id)
+		if w.EN == "" {
+			continue
+		}
+		tier := prog.Tier(id, now)
+
+		var kinds []Kind
+		switch tier {
+		case 0:
+			kinds = []Kind{KindChooseZH, KindListen}
+		case 1:
+			kinds = []Kind{KindChooseEN, KindFill}
+		case 2:
+			kinds = []Kind{KindFill, KindTypeEN}
+		default:
+			kinds = []Kind{KindTypeEN, KindBuild}
+		}
+
+		var run []Exercise
+		if withIntro && tier == 0 && i < 2 {
+			if ex, ok := buildExercise(KindIntro, w, seed+n*13); ok {
+				run = append(run, ex)
+				n++
+			}
+		}
+		for _, k := range kinds {
+			if ex, ok := buildExercise(k, w, seed+n*13+i*7); ok {
+				run = append(run, ex)
+				n++
+			}
+		}
+		if len(run) > 0 {
+			perWord = append(perWord, run)
+		}
+	}
+
+	out := make([]Exercise, 0, n)
+	for round := 0; ; round++ {
+		any := false
+		for _, run := range perWord {
+			if round < len(run) {
+				out = append(out, run[round])
+				any = true
+			}
+		}
+		if !any {
+			break
+		}
+	}
+	return out
+}
+
+// planMatch inserts one matching exercise, which works best as a warm-up
+// over words the learner has already met in this lesson.
+func planMatch(words []string, seed int) (Exercise, bool) {
+	if len(words) < 4 {
+		return Exercise{}, false
+	}
+	var pairs []Pair
+	for i := 0; i < 4 && i < len(words); i++ {
+		w := MustWord(words[i])
+		if w.EN == "" {
+			continue
+		}
+		pairs = append(pairs, Pair{Left: w.EN, Right: w.ZH})
+	}
+	if len(pairs) < 4 {
+		return Exercise{}, false
+	}
+	// Shuffle where the meanings sit, never which word they belong to. A
+	// pair keeps its identity in Pairs; Shuffle only decides the row the
+	// meaning is dealt to, so the board cannot be dealt into a state with
+	// no right answer.
+	order := make([]int, len(pairs))
+	for i := range order {
+		order[i] = i
+	}
+	for i := len(order) - 1; i > 0; i-- {
+		j := (seed*11 + i*5) % (i + 1)
+		order[i], order[j] = order[j], order[i]
+	}
+	return Exercise{
+		ID:      fmt.Sprintf("m%d", seed),
+		Kind:    KindMatch,
+		Pairs:   pairs,
+		Shuffle: order,
+		Answer:  0,
+	}, true
+}
+
+// spread reorders a lesson so that the same word never comes twice in a
+// row, which is what makes repetition feel like practice rather than a
+// stuck record.
+func spread(in []Exercise) []Exercise {
+	out := make([]Exercise, 0, len(in))
+	var rest []Exercise
+	for _, ex := range in {
+		if len(out) > 0 && out[len(out)-1].WordID == ex.WordID && ex.WordID != "" {
+			rest = append(rest, ex)
+			continue
+		}
+		out = append(out, ex)
+	}
+	return append(out, rest...)
+}
+
+// buildExercise makes one exercise for a word, or reports that the word
+// cannot carry that kind of question.
+func buildExercise(k Kind, w Word, seed int) (Exercise, bool) {
+	ex := Exercise{
+		ID:     fmt.Sprintf("%s·%d·%d", w.EN, int(k), seed),
+		Kind:   k,
+		WordID: w.EN,
+	}
+	switch k {
+	case KindIntro:
+		ex.Head = w.EN
+		ex.Sub = w.IPA
+		ex.Body = w.Example
+		ex.Say = w.EN
+	case KindChooseZH:
+		ex.Head = w.EN
+		ex.Sub = w.IPA
+		opts := []Option{{Text: w.ZH, WordID: w.EN}}
+		for _, d := range Distractors(w, 3, seed) {
+			opts = append(opts, Option{Text: d.ZH, WordID: d.EN})
+		}
+		if len(opts) < 3 {
+			return ex, false
+		}
+		ex.Options, ex.Answer = shuffleOptions(opts, seed)
+		ex.Say = w.EN
+	case KindChooseEN:
+		ex.Head = w.ZH
+		ex.Sub = w.POS
+		opts := []Option{{Text: w.EN, WordID: w.EN}}
+		for _, d := range Distractors(w, 3, seed) {
+			opts = append(opts, Option{Text: d.EN, WordID: d.EN})
+		}
+		if len(opts) < 3 {
+			return ex, false
+		}
+		ex.Options, ex.Answer = shuffleOptions(opts, seed)
+	case KindListen:
+		ex.Say = w.EN
+		ex.Sub = "点击喇叭再听一次"
+		opts := []Option{{Text: w.EN, WordID: w.EN}}
+		for _, d := range Distractors(w, 3, seed) {
+			opts = append(opts, Option{Text: d.EN, WordID: d.EN})
+		}
+		if len(opts) < 3 {
+			return ex, false
+		}
+		ex.Options, ex.Answer = shuffleOptions(opts, seed)
+	case KindTypeEN:
+		ex.Head = w.ZH
+		ex.Sub = w.POS + " · " + w.IPA
+		ex.AnswerText = w.EN
+	case KindFill:
+		blanked, ok := blank(w.Example, w.EN)
+		if !ok {
+			return ex, false
+		}
+		ex.Head = blanked
+		ex.Body = w.ExampleZH
+		ex.AnswerText = w.EN
+		opts := []Option{{Text: w.EN, WordID: w.EN}}
+		for _, d := range Distractors(w, 3, seed) {
+			opts = append(opts, Option{Text: d.EN, WordID: d.EN})
+		}
+		ex.Options, ex.Answer = shuffleOptions(opts, seed)
+		ex.Say = w.Example
+	case KindBuild:
+		sol := Tokens(w.Example)
+		if len(sol) < 3 || len(sol) > 9 {
+			return ex, false
+		}
+		ex.Head = w.ExampleZH
+		ex.Solution = sol
+		ex.Tokens = shuffleTokens(sol, seed)
+		ex.Say = w.Example
+	default:
+		return ex, false
+	}
+	return ex, true
+}
+
+// blank replaces the headword in a sentence with a gap, keeping the
+// punctuation that follows it.
+func blank(sentence, term string) (string, bool) {
+	fields := Tokens(sentence)
+	for i, f := range fields {
+		if strings.EqualFold(strings.Trim(f, ".,?!;:"), term) {
+			fields[i] = "▁▁▁▁"
+			return strings.Join(fields, " "), true
+		}
+	}
+	return "", false
+}
+
+// shuffleOptions mixes the choices with a seed, and reports where the right
+// one landed.
+func shuffleOptions(opts []Option, seed int) ([]Option, int) {
+	out := slices.Clone(opts)
+	answer := 0
+	for i, o := range out {
+		if o.WordID == opts[0].WordID {
+			answer = i
+			break
+		}
+	}
+	for i := len(out) - 1; i > 0; i-- {
+		j := (seed*13 + i*17) % (i + 1)
+		out[i], out[j] = out[j], out[i]
+	}
+	for i, o := range out {
+		if o.WordID == opts[0].WordID {
+			answer = i
+			break
+		}
+	}
+	return out, answer
+}
+
+// shuffleTokens mixes the pieces of a sentence, never landing on the answer.
+func shuffleTokens(sol []string, seed int) []string {
+	out := slices.Clone(sol)
+	for attempt := 0; attempt < 4; attempt++ {
+		for i := len(out) - 1; i > 0; i-- {
+			j := (seed*7 + attempt*3 + i*11) % (i + 1)
+			out[i], out[j] = out[j], out[i]
+		}
+		if !slices.Equal(out, sol) {
+			break
+		}
+	}
+	return out
+}
+
+// norm strips the differences that should not count as a mistake when a
+// learner types or builds a sentence.
+func norm(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.TrimRight(s, ".,?!;:…")
+	return strings.Join(strings.Fields(s), " ")
+}
