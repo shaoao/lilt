@@ -408,3 +408,126 @@ func TestMatchAcceptsEitherOrder(t *testing.T) {
 		t.Errorf("a second tap did not release the pick: %d", s.MatchOpen)
 	}
 }
+
+// TestAMissedPairStillPassesTheBoard pins the reported bug: a learner who
+// mis-paired once and then cleared the board saw "再试一次". Pairing has one
+// solution and they found it; a stumble on the way is not a wrong answer.
+func TestAMissedPairStillPassesTheBoard(t *testing.T) {
+	now := time.Now()
+	prog := NewProgress(now)
+	l, _ := LessonByID("u1l1")
+	s := NewLessonSession(l, prog, now, 3)
+	ex := board(t, s)
+
+	// Pair the first word with a meaning that belongs to another word.
+	bad := -1
+	for k := range ex.Shuffle {
+		if PairAt(ex, 1, k) != 0 {
+			bad = k
+			break
+		}
+	}
+	if bad < 0 {
+		t.Fatal("the board has nowhere to put a wrong pairing")
+	}
+	s.MatchPick(0, 0)
+	s.MatchPick(1, bad)
+	if s.MatchMiss == 0 {
+		t.Fatal("a wrong pairing was not recorded as a miss")
+	}
+
+	s.SolveMatch()
+	if !s.MatchComplete() {
+		t.Fatalf("%d of %d pairs found after solving", s.MatchFound, len(ex.Pairs))
+	}
+	if !s.CorrectNow() {
+		t.Error("a finished board is still judged wrong")
+	}
+
+	s.Submit(now)
+	a := s.Answers[len(s.Answers)-1]
+	if !a.Correct {
+		t.Error("the finished board was recorded as a wrong answer")
+	}
+	// The stumble is not free: the words come back sooner than they would
+	// have after a clean board.
+	if a.Rating > Hard {
+		t.Errorf("a board cleared after a miss graded %v, want Hard or worse", a.Rating)
+	}
+}
+
+// TestACleanBoardStillEarnsAGoodGrade keeps the downgrade above from being
+// applied to everybody: a board cleared without a stumble is recalled work.
+func TestACleanBoardStillEarnsAGoodGrade(t *testing.T) {
+	now := time.Now()
+	prog := NewProgress(now)
+	l, _ := LessonByID("u1l1")
+	s := NewLessonSession(l, prog, now, 3)
+	board(t, s)
+	s.SolveMatch()
+	if !s.CorrectNow() {
+		t.Fatal("a solved board is not judged right")
+	}
+	s.Submit(now)
+	if a := s.Answers[len(s.Answers)-1]; a.Rating < Good {
+		t.Errorf("a clean board graded %v, want Good or better", a.Rating)
+	}
+}
+
+// TestEveryBookHasItsOwnLessons checks the shelf is real: nine books, each
+// with lessons of its own, and no book sharing a lesson id with another.
+func TestEveryBookHasItsOwnLessons(t *testing.T) {
+	seen := map[string]string{}
+	for _, d := range Dicts() {
+		lessons := LessonsIn(d.ID)
+		if len(lessons) == 0 {
+			t.Errorf("%s has no lessons", d.ID)
+		}
+		if len(lessons) != d.Lessons {
+			t.Errorf("%s counts %d lessons but lists %d", d.ID, d.Lessons, len(lessons))
+		}
+		for _, l := range lessons {
+			if other, ok := seen[l.ID]; ok {
+				t.Fatalf("lesson %q appears in both %s and %s", l.ID, other, d.ID)
+			}
+			seen[l.ID] = d.ID
+			if len(l.Words) == 0 || len(l.Words) > 8 {
+				t.Fatalf("%s lesson %q holds %d words", d.ID, l.ID, len(l.Words))
+			}
+		}
+	}
+	if len(Dicts()) < 8 {
+		t.Errorf("the shelf holds %d books", len(Dicts()))
+	}
+}
+
+// TestSwitchingBooksKeepsItsPlace checks the memory a book is supposed to
+// have: learn one lesson of a book, switch away, switch back, and the next
+// lesson is still the one after it.
+func TestSwitchingBooksKeepsItsPlace(t *testing.T) {
+	now := time.Now()
+	p := NewProgress(now)
+	first := LessonsIn("zk")[0]
+	if p.NextLessonIn("zk") != first.ID {
+		t.Fatalf("a fresh book starts at %q", p.NextLessonIn("zk"))
+	}
+	p.FinishLesson(first.ID, 1, true, now)
+
+	// Away to another book, which starts from its own first lesson.
+	p.Settings.Book = "cet4"
+	if got, want := p.NextLessonID(), LessonsIn("cet4")[0].ID; got != want {
+		t.Errorf("after switching, the path offers %q, want %q", got, want)
+	}
+	if p.NextLessonIn("zk") == first.ID {
+		t.Error("the finished lesson is offered again")
+	}
+
+	// And back, where the bookmark still is.
+	p.Settings.Book = "zk"
+	if got, want := p.NextLessonID(), LessonsIn("zk")[1].ID; got != want {
+		t.Errorf("the book resumes at %q, want the lesson after the one finished", got)
+	}
+	if got, want := p.NextLessonIn("cet4"), LessonsIn("cet4")[0].ID; got != want {
+		t.Errorf("the other book lost its place: %q, want %q", got, want)
+	}
+}

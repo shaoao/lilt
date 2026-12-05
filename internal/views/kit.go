@@ -114,6 +114,117 @@ func pill(c *ui.Context, tk design.Palette, label string, icon *ui.SVG, fg, bg u
 	return p
 }
 
+// chip is a pill the size of a caption: a state, a tag, a word about the
+// word. It sits beside a line of type without making the line taller.
+func chip(c *ui.Context, tk design.Palette, label string, icon *ui.SVG, fg, bg ui.Color) ui.Element {
+	p := ui.Row(c).Height(22).PaddingX(9).Gap(5).Radius(11).
+		AlignItems(ui.Center).Justify(ui.Center).Background(bg)
+	p.Children(func() {
+		if icon != nil {
+			ui.Icon(c, icon).FontSize(11).TextColor(fg)
+		}
+		text(c, label, design.SizeMicro, 600, fg)
+	})
+	return p
+}
+
+// choiceRow is a short list of exclusive choices, drawn as chips: the chosen
+// one in ink, the rest quiet. It is the same shape as the pages in the top
+// bar, because it is the same act — saying where you want to be.
+func choiceRow(c *ui.Context, tk design.Palette, key string, options []string, current int) (int, bool) {
+	chosen, picked := current, false
+	ui.Row(c).Gap(6).Children(func() {
+		for i, label := range options {
+			sel := i == current
+			b := ui.ButtonBase(c).Key(key + label).Height(34).PaddingX(14).Radius(10).
+				Row().AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+			b.Label(label)
+			bg, fg, weight := ui.Transparent, tk.Muted, 500
+			if sel {
+				bg, fg, weight = tk.Ink, tk.InkText, 600
+			} else if b.Hovered() {
+				bg = tk.Well
+			}
+			b.Background(b.AnimateColor("bg", bg, design.Cross))
+			pressPose(b)
+			b.Children(func() {
+				text(c, label, design.SizeCaption, weight, b.AnimateColor("fg", fg, design.Cross))
+			})
+			if b.Clicked() && !sel {
+				chosen, picked = i, true
+			}
+		}
+	})
+	return chosen, picked
+}
+
+// Amount is one choice in the goal picker: a name and what it costs.
+type Amount struct {
+	Label string
+	XP    int
+}
+
+// amountPicker chooses between four amounts of daily work.
+//
+// It is not a segmented control, because the thing being chosen is a
+// quantity: four bars of four heights say "how much" before any word does,
+// and the chosen bar rises on a spring while the others settle back. The
+// heights are the amounts themselves, so the picture cannot lie about the
+// choice.
+func amountPicker(c *ui.Context, tk design.Palette, key string, options []Amount, current int) (int, bool) {
+	if len(options) == 0 {
+		return current, false
+	}
+	lo, hi := options[0].XP, options[len(options)-1].XP
+	chosen := current
+	picked := false
+
+	ui.Row(c).FillWidth().AlignItems(ui.End).Gap(8).Children(func() {
+		for _, o := range options {
+			sel := o.XP == current
+			cell := ui.ButtonBase(c).Key(key + o.Label).Grow(1).Basis(0).Height(100).
+				Padding(8).Radius(12).Column().AlignItems(ui.Center).
+				Justify(ui.End).Gap(5).Cursor(ui.CursorPointer)
+			bg := ui.Transparent
+			if cell.Hovered() {
+				bg = tk.Well
+			}
+			cell.Background(cell.AnimateColor("bg", bg, design.Cross))
+			cell.Label(o.Label)
+			pressPose(cell)
+
+			cell.Children(func() {
+				text(c, itoa(o.XP), design.SizeMicro, 500, pick(tk.Text, tk.Faint, sel))
+				// The bar sits in a well of its own height, anchored to the
+				// bottom, so the four of them share a floor and only the
+				// heights differ.
+				ui.Column(c).FillWidth().Height(46).Justify(ui.End).Children(func() {
+					h := float32(9)
+					if hi > lo {
+						h = 9 + 33*float32(o.XP-lo)/float32(hi-lo)
+					}
+					box := ui.Box(c).FillWidth().Radius(7)
+					box.Background(box.AnimateColor("fill", pick(tk.Ink, tk.Well, sel), design.Settle))
+					box.Height(box.AnimateTo("h"+key, h, design.Thrown))
+				})
+				text(c, o.Label, design.SizeCaption, pickWeight(sel), pick(tk.Text, tk.Muted, sel))
+			})
+			if cell.Clicked() && !sel {
+				chosen, picked = o.XP, true
+			}
+		}
+	})
+	return chosen, picked
+}
+
+// pickWeight is the weight a chosen label carries.
+func pickWeight(selected bool) int {
+	if selected {
+		return 600
+	}
+	return 500
+}
+
 // bar is a progress line. It moves on a spring, so a step forward reads as
 // one motion rather than a jump.
 func bar(c *ui.Context, tk design.Palette, progress float32, key string) ui.Element {

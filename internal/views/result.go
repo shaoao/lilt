@@ -113,7 +113,7 @@ func (a *App) resultActions(c *ui.Context, tk design.Palette) {
 	ui.Row(c).FillWidth().Gap(10).Children(func() {
 		if _, ok := quiet(c, tk, "回到路径"); ok {
 			a.result = nil
-			a.screen = ScreenHome
+			a.goHome()
 		}
 		if hasNext && r.LessonID != "review" {
 			btn, clicked := primary(c, tk, "下一课 · "+next.Title, true)
@@ -127,7 +127,7 @@ func (a *App) resultActions(c *ui.Context, tk design.Palette) {
 			btn.Grow(1)
 			if clicked {
 				a.result = nil
-				a.screen = ScreenHome
+				a.goHome()
 			}
 		}
 	})

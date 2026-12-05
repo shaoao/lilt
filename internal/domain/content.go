@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"sort"
 	"strings"
 )
 
@@ -46,18 +45,26 @@ type Unit struct {
 	Subtitle string
 	Level    int
 	// Book is the word list this unit belongs to.
-	Book    string
+	Book string
+	// Stage is how hard the unit's words are, computed from their mean
+	// frequency rank: 入门 / 常见 / 进阶 / 挑战.
+	Stage   string
 	Lessons []Lesson
 }
 
-// A Book is one word list: the hand-written opening, or one exam band. The
-// course is all of them laid end to end; choosing a book decides which part
-// of that road the path shows, and costs nothing in the record, because a
-// lesson keeps its id whichever book is open.
-type Book struct {
+// A Dict is one word list a learner can study: the hand-written opening, or
+// one exam. Each book is a course of its own, laid out from its own words, so
+// switching books changes the road rather than jumping around inside one.
+//
+// Nothing is lost by switching: a word's memory belongs to the word, not to
+// the book it was met in, and a book remembers which lesson of itself was
+// last finished.
+type Dict struct {
 	ID    string
 	Title string
 	Sub   string
+	// Group shelves the books on the 词库 page: 起步 / 升学 / 大学 / 留学.
+	Group string
 	Level int
 
 	Units   []int
@@ -282,6 +289,15 @@ var Units = []Unit{
 // byID indexes the vocabulary for lookup by headword.
 var byID = map[string]*Word{}
 
+// pools index the vocabulary by level and by part of speech, so a multiple
+// choice can offer three plausible wrong answers without walking eleven
+// thousand words: planning a lesson of thirteen questions used to cost a few
+// milliseconds, and a review of twenty words cost a tenth of a second.
+var (
+	poolsByLevel [7][]Word
+	poolsByPOS   [7]map[string][]Word
+)
+
 // byLesson indexes lessons for lookup by id.
 var byLesson = map[string]*Lesson{}
 
@@ -289,8 +305,21 @@ var byLesson = map[string]*Lesson{}
 // frame and the course is long enough that rebuilding it would show.
 var allLessons []Lesson
 
-// books is every word list, built once beside the course.
-var books []Book
+// dicts is every word list, built once beside the course.
+var dicts []Dict
+
+// wordBooks and wordRank are what the dictionary knows about a word beyond
+// what a lesson shows: which lists it belongs to, and how often people use
+// it. They are kept beside the vocabulary rather than inside it so a Word
+// stays exactly what a screen needs to draw.
+var (
+	wordBooks = map[string][]string{}
+	wordRank  = map[string]int{}
+)
+
+// lessonsByBook indexes the course by the book that owns it, so the path can
+// ask a book for its lessons instead of scanning nine of them.
+var lessonsByBook = map[string][]Lesson{}
 
 func init() {
 	mergeVocab()
@@ -298,8 +327,9 @@ func init() {
 		w := &words[i]
 		byID[w.EN] = w
 	}
+	buildPools()
 	mergeIntro()
-	buildPath()
+	buildCourse()
 	for u := range Units {
 		unit := &Units[u]
 		if unit.Book == "" {
@@ -310,41 +340,55 @@ func init() {
 			lesson.Unit = unit.Index
 			lesson.Level = unit.Level
 			byLesson[lesson.ID] = lesson
+			lessonsByBook[unit.Book] = append(lessonsByBook[unit.Book], *lesson)
 		}
 		allLessons = append(allLessons, unit.Lessons...)
 	}
-	books = buildBooks()
+	dicts = buildDicts()
 }
 
-// The two kinds of book: the opening the app writes itself, and one per exam
-// band of the dictionary core.
+// The two kinds of book id: the opening the app writes itself, and one per
+// exam list of the dictionary core.
 const (
 	BookIntro = "intro"
-	// BookAll is every word at once, for a learner who would rather not
-	// choose.
-	BookAll = "all"
 )
 
-// buildBooks groups the units by the book they belong to, in path order.
-func buildBooks() []Book {
-	out := []Book{{
-		ID:    BookIntro,
-		Title: "起步",
-		Sub:   "手写的开口课：打招呼、日常、城市、想法",
-		Level: 1,
-	}}
-	index := map[string]int{BookIntro: 0}
+// dictSpecs are the word books, in the order the 词库 page shelves them: the
+// opening a first evening needs, the school exams, the university ones, and
+// the two people study for going abroad.
+var dictSpecs = []struct {
+	ID    string
+	Title string
+	Sub   string
+	Group string
+	Level int
+}{
+	{BookIntro, "起步", "手写开口课：打招呼、日常、城市、想法", "起步", 1},
+	{"zk", "中考核心", "初中三年最该先认识的词", "升学", 1},
+	{"gk", "高考核心", "高考阅读与写作的主力词", "升学", 2},
+	{"cet4", "四级核心", "四级真题里反复出现的那一批", "大学", 3},
+	{"cet6", "六级核心", "六级与长文阅读的门槛", "大学", 4},
+	{"ky", "考研核心", "考研阅读的常客", "升学", 5},
+	{"toefl", "托福核心", "托福听读的学术词汇", "留学", 6},
+	{"ielts", "雅思核心", "雅思写作与口语的高频词", "留学", 6},
+	{"gre", "GRE 核心", "填空与阅读里的硬词", "进阶", 6},
+}
+
+// buildDicts groups the units by the book they belong to, in path order.
+func buildDicts() []Dict {
+	out := make([]Dict, 0, len(dictSpecs))
+	index := map[string]int{}
+	for _, spec := range dictSpecs {
+		out = append(out, Dict{
+			ID: spec.ID, Title: spec.Title, Sub: spec.Sub,
+			Group: spec.Group, Level: spec.Level,
+		})
+		index[spec.ID] = len(out) - 1
+	}
 	for _, u := range Units {
 		i, ok := index[u.Book]
 		if !ok {
-			out = append(out, Book{
-				ID:    u.Book,
-				Title: bookTitle(u.Book),
-				Sub:   bookSubtitle(u.Book),
-				Level: u.Level,
-			})
-			i = len(out) - 1
-			index[u.Book] = i
+			continue
 		}
 		out[i].Units = append(out[i].Units, u.Index)
 		out[i].Lessons += len(u.Lessons)
@@ -355,61 +399,59 @@ func buildBooks() []Book {
 	return out
 }
 
-func bookTitle(id string) string {
-	if name, ok := bandNames[bandOf(id)]; ok {
-		return name
-	}
-	return "词库"
-}
+// Dicts lists every word list the learner can choose from, shelved in the
+// order they are usually studied.
+func Dicts() []Dict { return dicts }
 
-func bookSubtitle(id string) string {
-	switch bandOf(id) {
-	case 1:
-		return "最常用的词，够说清一天的事"
-	case 2:
-		return "读新闻、看剧时的主干词汇"
-	case 3:
-		return "四级真题里反复出现的那一批"
-	case 4:
-		return "六级与长文阅读的门槛"
-	case 5:
-		return "考研阅读的常客"
-	default:
-		return "余下的进阶词，收尾用"
-	}
-}
-
-// bandOf reads the exam band out of a book id.
-func bandOf(id string) int {
-	if len(id) >= 2 && id[0] == 'b' {
-		n := 0
-		for _, r := range id[1:] {
-			if r < '0' || r > '9' {
-				return 0
-			}
-			n = n*10 + int(r-'0')
+// DictByID returns one word list by id.
+func DictByID(id string) (Dict, bool) {
+	for _, d := range dicts {
+		if d.ID == id {
+			return d, true
 		}
-		return n
 	}
-	return 0
+	return Dict{}, false
 }
 
-// WordCount is how many words the course teaches, which is the one number
-// worth putting on a word list.
+// DictOf is the word list a unit belongs to.
+func DictOf(u Unit) (Dict, bool) { return DictByID(u.Book) }
+
+// LessonsIn lists one book's lessons in the order it walks them, which is the
+// list the path and the next lesson both read. It is kept beside the course
+// because the whole record is nine books deep and a per-frame scan of all of
+// them would be work thrown away.
+func LessonsIn(book string) []Lesson { return lessonsByBook[book] }
+
+// WordCount is how many words the vocabulary holds, across every book.
 func WordCount() int { return len(words) }
 
-// Books lists every word list the learner can choose from, the opening
-// first, then the exam bands in the order they are taught.
-func Books() []Book { return books }
+// TotalLessons is how many sittings every book adds up to.
+func TotalLessons() int { return len(allLessons) }
 
-// BookByID returns one word list by id.
-func BookByID(id string) (Book, bool) {
-	for _, b := range Books() {
-		if b.ID == id {
-			return b, true
-		}
+// unitWords is how many words a unit teaches.
+func unitWords(u Unit) int {
+	n := 0
+	for _, l := range u.Lessons {
+		n += len(l.Words)
 	}
-	return Book{}, false
+	return n
+}
+
+// stageOf labels a unit by how hard its words are, computed from the mean
+// frequency rank of what it teaches. A learner deciding what to do with
+// twenty minutes should not have to open a unit to find out whether it is an
+// easy one.
+func stageOf(meanRank float64) string {
+	switch {
+	case meanRank <= 900:
+		return "入门"
+	case meanRank <= 2800:
+		return "常见"
+	case meanRank <= 8000:
+		return "进阶"
+	default:
+		return "挑战"
+	}
 }
 
 // UnitByIndex returns one unit of the path.
@@ -454,7 +496,7 @@ func mergeIntro() {
 		all = append(all, u.Lessons...)
 	}
 	titles := []string{"开口与日常", "城市与想法"}
-	subs := []string{"打招呼、我与你、身边物、动作、时间、家里", "出行、买卖、联系、身边的人、记得、情绪、连接、形容"}
+	subs := []string{"打招呼、我与你、身边物", "出行、买卖、身边的人"}
 	Units = nil
 	for i := 0; i*per < len(all); i++ {
 		end := min((i+1)*per, len(all))
@@ -463,6 +505,7 @@ func mergeIntro() {
 			Index: i + 1,
 			Title: titles[k],
 			Level: 1,
+			Stage: "起步",
 			Book:  BookIntro,
 		}
 		u.Lessons = all[i*per : end]
@@ -472,59 +515,46 @@ func mergeIntro() {
 	}
 }
 
-// buildPath appends the generated lessons after the hand-written opening.
+// buildCourse lays every word book out as lessons, after the hand-written
+// opening.
 //
-// A lesson is four to seven words, never the same length twice in a row:
-// a fixed five makes every sitting feel the same size, and the point of a
-// lesson is that it fits the minute the learner actually has. Words are
-// taken in order — bands first, because a learner should finish 中考 before
-// meeting 四级, and inside a band the words people actually use soonest.
-// Twelve lessons make a unit, so a unit lasts a week rather than an
-// afternoon.
-func buildPath() {
+// A lesson is four to seven words, never the same length twice in a row: a
+// fixed five makes every sitting feel the same size, and the point of a
+// lesson is that it fits the minute the learner actually has. Inside a book
+// the words are taken in frequency order — the words people actually use
+// soonest come first — and twelve lessons make a unit, so a unit lasts a week
+// rather than an afternoon.
+//
+// Each book is built from its own list, which is why a learner can switch
+// from 中考 to 四级 without walking the same road again: the second book is a
+// different road.
+func buildCourse() {
 	const perUnit = 12
 	// The lengths lessons cycle through. Five is the resting size; the
 	// short ones are for a tired evening, the long ones for a free hour.
 	sizes := []int{4, 5, 6, 5, 7, 4, 6, 5, 5, 6, 4, 7}
 
-	// Only words the opening has not already taught.
-	taught := make(map[string]bool, len(words))
-	for _, u := range Units {
-		for _, l := range u.Lessons {
-			for _, id := range l.Words {
-				taught[id] = true
-			}
-		}
-	}
+	// The opening is already on the path, so its lessons hold the first
+	// unit numbers: nothing here can see allLessons yet, it is built after.
+	unitIndex := len(Units)
 
-	var bands [7][]string
-	var order []int
-	for _, w := range words {
-		if taught[w.EN] || w.EN == "" {
+	lists := wordLists()
+	for _, spec := range dictSpecs {
+		if spec.ID == BookIntro {
 			continue
 		}
-		lv := min(max(w.Level, 1), 6)
-		if len(bands[lv]) == 0 {
-			order = append(order, lv)
+		list := lists[spec.ID]
+		if len(list) == 0 {
+			continue
 		}
-		bands[lv] = append(bands[lv], w.EN)
-	}
-	sort.Ints(order)
-
-	// The opening is already on the path, so its lessons come first in the
-	// numbering: nothing here can see allLessons yet, it is built after.
-	n := 0
-	for _, u := range Units {
-		n += len(u.Lessons)
-	}
-	unitIndex := len(Units)
-	for _, lv := range order {
-		list := bands[lv]
-		var unit *Unit
-		step := 0
-		// Units of one band would otherwise all be called after the band,
-		// which reads as fifteen identical cards on the path.
-		part := 0
+		var (
+			unit *Unit
+			step int
+			part int
+			own  int
+			uSum int
+			uN   int
+		)
 		for i := 0; i < len(list); {
 			size := sizes[step%len(sizes)]
 			if i+size > len(list) {
@@ -535,7 +565,9 @@ func buildPath() {
 			if size < 4 {
 				if unit != nil && len(unit.Lessons) > 0 {
 					last := &unit.Lessons[len(unit.Lessons)-1]
-					last.Words = append(last.Words, list[i:]...)
+					for _, w := range list[i:] {
+						last.Words = append(last.Words, w.EN)
+					}
 					last.Sub = strings.Join(last.Words[:min(3, len(last.Words))], " · ")
 				}
 				break
@@ -546,35 +578,56 @@ func buildPath() {
 				part++
 				Units = append(Units, Unit{
 					Index: unitIndex,
-					Title: bandNames[lv] + " · 第 " + itoaDomain(part) + " 段",
-					Level: lv,
-					Book:  "b" + itoaDomain(lv),
+					Title: spec.Title + " · 第 " + itoaDomain(part) + " 段",
+					Level: spec.Level,
+					Book:  spec.ID,
 				})
 				unit = &Units[len(Units)-1]
+				uSum, uN = 0, 0
 			}
-			n++
+			own++
+			ids := make([]string, 0, len(chunk))
+			sum := 0
+			for _, w := range chunk {
+				ids = append(ids, w.EN)
+				sum += wordRank[w.EN]
+			}
 			unit.Lessons = append(unit.Lessons, Lesson{
-				ID:    "g" + pad3(n),
-				Title: "第 " + itoaDomain(n) + " 课",
-				Sub:   strings.Join(chunk[:min(3, len(chunk))], " · "),
-				Words: chunk,
+				ID:    spec.ID + pad4(own),
+				Title: "第 " + itoaDomain(own) + " 课",
+				Sub:   strings.Join(ids[:min(3, len(ids))], " · "),
+				Words: ids,
 			})
+			uSum += sum
+			uN += len(chunk)
+			unit.Stage = stageOf(float64(uSum) / float64(max(1, uN)))
 			// The range is written from what the unit holds, so a short
 			// last unit does not promise a lesson it does not have.
-			first := n - len(unit.Lessons) + 1
-			unit.Subtitle = "第 " + itoaDomain(first) + "–" + itoaDomain(n) + " 课 · " +
+			first := own - len(unit.Lessons) + 1
+			unit.Subtitle = "第 " + itoaDomain(first) + "–" + itoaDomain(own) + " 课 · " +
 				itoaDomain(len(unit.Lessons)) + " 节"
-			unit.Book = "b" + itoaDomain(lv)
 			i += size
 			step++
 		}
 	}
 }
 
-// pad3 zero-pads a lesson number, so ids sort as the path does.
-func pad3(n int) string {
+// wordLists splits the vocabulary into the books it belongs to, keeping the
+// order the words are stored in, which is frequency order.
+func wordLists() map[string][]Word {
+	out := make(map[string][]Word, len(dictSpecs))
+	for _, w := range words {
+		for _, b := range wordBooks[w.EN] {
+			out[b] = append(out[b], w)
+		}
+	}
+	return out
+}
+
+// pad4 zero-pads a lesson number, so ids sort as the path does.
+func pad4(n int) string {
 	s := itoaDomain(n)
-	for len(s) < 3 {
+	for len(s) < 4 {
 		s = "0" + s
 	}
 	return s
@@ -658,34 +711,73 @@ func Tokens(sentence string) []string {
 	return strings.Fields(sentence)
 }
 
+// buildPools fills the indexes the distractors are drawn from.
+func buildPools() {
+	for lv := range poolsByPOS {
+		poolsByPOS[lv] = map[string][]Word{}
+	}
+	for _, w := range words {
+		lv := min(max(w.Level, 1), 6)
+		poolsByLevel[lv] = append(poolsByLevel[lv], w)
+		poolsByPOS[lv][w.POS] = append(poolsByPOS[lv][w.POS], w)
+	}
+}
+
 // Distractors picks words from the same part of speech and a nearby level,
 // which is what makes a wrong option plausible rather than obviously wrong.
+//
+// Three pools, each tried in turn: the same part of speech at the same level,
+// then the same level at all, then the whole vocabulary. The pools are
+// indexed, and a stride through one picks a spread of choices rather than a
+// cluster, so the same seed always draws the same options — which is what
+// lets the view rebuild a question on every frame without the answers moving
+// under the learner's hand.
 func Distractors(w Word, n int, seed int) []Word {
-	same := func(o Word) bool { return o.POS == w.POS && abs(o.Level-w.Level) <= 1 }
-	near := func(o Word) bool { return abs(o.Level-w.Level) <= 1 }
-
-	// Three passes, widening each time: the same part of speech nearby,
-	// any part of speech nearby, then anything at all. A quiz that runs
-	// short of options is a quiz that cannot be asked.
-	for _, keep := range []func(Word) bool{same, near, func(Word) bool { return true }} {
+	lv := min(max(w.Level, 1), 6)
+	tries := [][]Word{
+		poolsByPOS[lv][w.POS],
+		poolsByLevel[lv],
+		words,
+	}
+	for _, pool := range tries {
+		if out := sample(pool, w, n, seed); len(out) == n {
+			return out
+		}
+	}
+	// Nothing indexed was wide enough, which only happens at the very
+	// edges of the vocabulary; widen by level until something fits.
+	for _, delta := range []int{1, 2, 6} {
 		var pool []Word
-		for _, o := range words {
-			if o.EN != w.EN && o.ZH != w.ZH && keep(o) {
-				pool = append(pool, o)
-			}
+		for l := max(1, lv-delta); l <= min(6, lv+delta); l++ {
+			pool = append(pool, poolsByLevel[l]...)
 		}
-		if len(pool) < n {
-			continue
+		if out := sample(pool, w, n, seed); len(out) == n {
+			return out
 		}
-		// A deterministic shuffle, so the same session draws the same
-		// options on every frame the view rebuilds in.
-		for i := len(pool) - 1; i > 0; i-- {
-			j := (seed*13 + i*29 + seed*seed) % (i + 1)
-			pool[i], pool[j] = pool[j], pool[i]
-		}
-		return pool[:n]
 	}
 	return nil
+}
+
+// sample walks a pool with a stride and keeps the first n words that are not
+// the answer itself and do not share its gloss.
+func sample(pool []Word, w Word, n int, seed int) []Word {
+	size := len(pool)
+	if size < n {
+		return nil
+	}
+	out := make([]Word, 0, n)
+	start := (seed*7 + 3) % size
+	step := 1 + (seed*13+5)%max(1, size-1)
+	seen := map[string]bool{w.EN: true}
+	for k := 0; k < size && len(out) < n; k++ {
+		o := pool[(start+k*step)%size]
+		if seen[o.EN] || o.ZH == w.ZH {
+			continue
+		}
+		seen[o.EN] = true
+		out = append(out, o)
+	}
+	return out
 }
 
 func abs(v int) int {

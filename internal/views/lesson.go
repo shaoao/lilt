@@ -146,8 +146,6 @@ func (a *App) finish() {
 	}
 	a.sess = nil
 	// The path opens the unit the learner is on, which just changed.
-	a.openUnit = 0
-	a.showHistory = false
 }
 
 // leaveLesson ends a run without finishing it; what was answered is kept.
@@ -215,7 +213,15 @@ func (a *App) question(c *ui.Context, tk design.Palette) {
 			Gap(18).Key(ex.ID)
 		design.RiseIn(c, col)
 		col.Children(func() {
-			text(c, ex.Kind.Instruction(), design.SizeCaption, 600, tk.Faint).LetterSpacing(0.6)
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+				text(c, ex.Kind.Instruction(), design.SizeCaption, 600, tk.Faint).LetterSpacing(0.6)
+				// A word that already has a history is asked again by a
+				// different rule, and the page says which: this is a
+				// review, not a first meeting.
+				if s.Review || ex.Retry {
+					chip(c, tk, "复习", lucide.Repeat(), tk.Muted, tk.Well)
+				}
+			})
 			switch ex.Kind {
 			case domain.KindIntro:
 				a.shIntro(c, tk, ex)
@@ -345,12 +351,25 @@ func (a *App) shType(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 }
 
 // shFill asks for the word missing from a sentence.
+//
+// The sentence can be heard again. A gap in a sentence is a question about
+// sound as much as about meaning, and a learner who read it wrong should be
+// able to let the voice say it rather than guess from the shape of the words.
 func (a *App) shFill(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 	ui.Column(c).Gap(8).Children(func() {
 		text(c, ex.Head, design.SizeTitle, 700, tk.Text).LineHeight(1.28)
-		if ex.Body != "" {
-			text(c, ex.Body, design.SizeCaption, 400, tk.Faint)
-		}
+		ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+			if ex.Body != "" {
+				text(c, ex.Body, design.SizeCallout, 400, tk.Muted)
+			}
+			if ex.Say != "" {
+				b, clicked := speakerButton(c, tk, 30)
+				b.Label("再听一次").Tooltip("再听一次")
+				if clicked {
+					a.say(ex.Say)
+				}
+			}
+		})
 	})
 	a.options(c, tk, ex)
 }
@@ -413,14 +432,7 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 // shMatch asks for four words and four meanings to be paired.
 func (a *App) shMatch(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 	s := a.sess
-	found := 0
-	for _, ok := range s.Matched {
-		if ok {
-			found++
-		}
-	}
-	total := len(ex.Pairs)
-	complete := found >= total && s.Phase == domain.PhaseAnswer
+	complete := s.MatchComplete() && s.Phase == domain.PhaseAnswer
 
 	// A finished board is held for a beat rather than judged on the spot:
 	// the last pair has to be seen turning green, and the board has to say
@@ -437,10 +449,11 @@ func (a *App) shMatch(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 		}
 	}
 
-	ui.Column(c).FillWidth().Gap(14).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			text(c, itoa(found)+" / "+itoa(total)+" 已配对", design.SizeCaption, 500,
-				pick(tk.Muted, tk.Success, complete))
+	ui.Column(c).FillWidth().Gap(12).Children(func() {
+		// A count of pairs would be a scoreboard for a board that has no
+		// score. The board itself says how much is left, and one green
+		// word says when nothing is.
+		ui.Row(c).FillWidth().Height(30).AlignItems(ui.Center).Children(func() {
 			ui.Spacer(c).Grow(1)
 			if complete {
 				p := pill(c, tk, "全部配对", lucide.Check(), tk.Success, tk.SuccessTint)

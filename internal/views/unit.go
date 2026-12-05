@@ -19,7 +19,7 @@ func (a *App) unitPage(c *ui.Context, tk design.Palette) {
 	if !ok {
 		// The unit went away (a course rebuilt under a stale index); the
 		// path is where a learner can always be put back.
-		a.screen = ScreenHome
+		a.goHome()
 		return
 	}
 	nextID := a.Prog.NextLessonID()
@@ -28,8 +28,6 @@ func (a *App) unitPage(c *ui.Context, tk design.Palette) {
 	ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.unitScroll).Children(func() {
 		ui.Column(c).FillWidth().MaxWidth(760).PaddingX(24).PaddingTop(12).PaddingBottom(64).
 			Gap(18).AlignSelf(ui.Center).Children(func() {
-			a.backRow(c, tk)
-
 			head := ui.Column(c).FillWidth().Gap(14).Padding(20).Radius(design.RadiusCard).
 				Background(tk.Surface).Border(1, tk.Border)
 			design.RiseIn(c, head)
@@ -86,7 +84,7 @@ func (a *App) unitPage(c *ui.Context, tk design.Palette) {
 // learner reads. The index along the whole course is an implementation
 // detail: nobody counts from the first exam word of a dictionary.
 func unitPart(u domain.Unit) int {
-	book, ok := domain.BookByID(u.Book)
+	book, ok := domain.DictByID(u.Book)
 	if !ok {
 		return u.Index
 	}
@@ -106,26 +104,6 @@ func unitNext(u domain.Unit, nextID string, a *App) (domain.Lesson, bool) {
 		}
 	}
 	return domain.Lesson{}, false
-}
-
-// backRow leaves the unit page the way it was entered: one step up, to the
-// same scroll position on the path.
-func (a *App) backRow(c *ui.Context, tk design.Palette) {
-	ui.Row(c).FillWidth().Children(func() {
-		b := ui.ButtonBase(c).Key("back").Height(32).PaddingX(10).Radius(9).
-			Row().AlignItems(ui.Center).Gap(6).Cursor(ui.CursorPointer)
-		if b.Hovered() {
-			b.Background(b.AnimateColor("bg", tk.Surface, design.Cross))
-		}
-		b.Label("学习路径")
-		b.Children(func() {
-			ui.Icon(c, lucide.ChevronLeft()).FontSize(15).TextColor(tk.Muted)
-			text(c, "学习路径", design.SizeCaption, 500, tk.Muted)
-		})
-		if b.Clicked() {
-			a.screen = ScreenHome
-		}
-	})
 }
 
 // lessonRow is one lesson on a unit page.

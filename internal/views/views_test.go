@@ -35,8 +35,14 @@ func TestScreensRender(t *testing.T) {
 	a, tt := newTestApp(t)
 	for _, dark := range []bool{true, false} {
 		tt.SetDark(dark)
-		for _, s := range []Screen{ScreenHome, ScreenReview, ScreenStats, ScreenProfile, ScreenSettings} {
-			a.screen = s
+		for _, s := range []Screen{ScreenHome, ScreenReview, ScreenStats, ScreenProfile,
+			ScreenSettings, ScreenUnit, ScreenBooks} {
+			if s == ScreenUnit {
+				// A unit page needs a unit to be about.
+				a.DebugShow("unit")
+			} else {
+				a.screen = s
+			}
 			tt.Frame()
 			if len(tt.Texts()) == 0 {
 				t.Fatalf("screen %d in dark=%v drew no text", s, dark)
@@ -50,7 +56,7 @@ func TestHomeHasItsPieces(t *testing.T) {
 	a, tt := newTestApp(t)
 	a.screen = ScreenHome
 	tt.Frame()
-	for _, want := range []string{"Lilt", "继续学习", "打招呼", "第 1 单元"} {
+	for _, want := range []string{"继续学习", "开口与日常", "学习路径"} {
 		if !tt.HasText(want) {
 			t.Errorf("home is missing %q", want)
 		}
@@ -414,8 +420,10 @@ func TestUnitPageIsTheSecondLevel(t *testing.T) {
 	if !tt.HasText("第 1 单元") {
 		t.Error("the unit page does not say which unit it is")
 	}
-	// Going back lands on the path again.
-	if err := tt.Click("学习路径"); err != nil {
+	// Going back lands on the path again. The arrow in the top bar is the
+	// only way back: a second back link inside the page would be two
+	// answers to one question.
+	if err := tt.Click("返回"); err != nil {
 		t.Fatalf("click back: %v", err)
 	}
 	tt.Frame()
@@ -433,8 +441,8 @@ func TestChoosingABookChangesThePath(t *testing.T) {
 	}
 	a.screen = ScreenBooks
 	tt.Frame()
-	if !tt.HasText("选择词书") {
-		t.Fatal("the books page is not showing")
+	if !tt.HasText("词库") {
+		t.Fatal("the shelf is not showing")
 	}
 	if !tt.HasText("中考核心") {
 		t.Error("the exam bands are not offered")
@@ -443,8 +451,8 @@ func TestChoosingABookChangesThePath(t *testing.T) {
 		t.Fatalf("choose a book: %v", err)
 	}
 	tt.Frame()
-	if a.Prog.Settings.Book != "b1" {
-		t.Errorf("the book is %q after choosing b1", a.Prog.Settings.Book)
+	if a.Prog.Settings.Book != "zk" {
+		t.Errorf("the book is %q after choosing 中考", a.Prog.Settings.Book)
 	}
 	if a.screen != ScreenHome {
 		t.Error("choosing a book did not come back to the path")
@@ -452,7 +460,7 @@ func TestChoosingABookChangesThePath(t *testing.T) {
 	// The path now starts in that book's first unit, which has twelve
 	// lessons of its own.
 	next, _ := domain.LessonByID(a.Prog.NextLessonID())
-	if u, ok := domain.UnitByIndex(next.Unit); !ok || u.Book != "b1" {
+	if u, ok := domain.UnitByIndex(next.Unit); !ok || u.Book != "zk" {
 		t.Errorf("the path offers lesson %q in unit %d", next.ID, next.Unit)
 	}
 }
@@ -549,5 +557,124 @@ func TestResultAnnouncesANewRank(t *testing.T) {
 	}
 	if !tt.HasText("6 级 · 240 经验到下一级") {
 		t.Error("the way to the next rank is not shown")
+	}
+}
+
+// TestAMistakeInAMatchingBoardIsNotAFailure covers the reported bug end to
+// end: one wrong pairing, then the board cleared, and the band at the bottom
+// must read 正确 rather than 再试一次.
+func TestAMistakeInAMatchingBoardIsNotAFailure(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.DebugShow("lesson")
+	a.DebugExercise("match")
+	tt.Frame()
+
+	a.DebugMatchMiss()
+	if a.sess.MatchMiss == 0 {
+		t.Fatal("the harness did not make a wrong pairing")
+	}
+	a.DebugMatchAll()
+
+	// The board is held for a beat before it is judged, so the last pair is
+	// seen landing; that hold is what these frames are for.
+	for i := 0; i < 8; i++ {
+		tt.Frame()
+		time.Sleep(90 * time.Millisecond)
+	}
+	if a.sess == nil {
+		t.Fatal("the run ended instead of showing a verdict")
+	}
+	if a.sess.Phase != domain.PhaseFeedback {
+		t.Fatalf("the board was not judged: phase %v", a.sess.Phase)
+	}
+	if !tt.HasText("正确") {
+		t.Error("a cleared board does not read as correct")
+	}
+	if tt.HasText("再试一次") {
+		t.Error("a cleared board still reads as a failure")
+	}
+	if tt.HasText("已配对") {
+		t.Error("the pair counter is back on the board")
+	}
+}
+
+// TestTheArrowWalksBack checks the top bar's arrow goes to the page before
+// this one, and that the path — which has nothing behind it — offers no
+// arrow at all.
+func TestTheArrowWalksBack(t *testing.T) {
+	a, tt := newTestApp(t)
+	tt.Frame()
+	if len(a.hist) != 0 {
+		t.Fatalf("a fresh app has %d pages behind it", len(a.hist))
+	}
+	if err := tt.Click("第 1 单元"); err != nil {
+		t.Fatalf("open a unit: %v", err)
+	}
+	tt.Frame()
+	if a.screen != ScreenUnit {
+		t.Fatalf("the unit did not open: screen %d", a.screen)
+	}
+	if err := tt.Click("返回"); err != nil {
+		t.Fatalf("press the arrow: %v", err)
+	}
+	tt.Frame()
+	if a.screen != ScreenHome {
+		t.Errorf("the arrow went to screen %d, not the path", a.screen)
+	}
+	if len(a.hist) != 0 {
+		t.Errorf("%d pages still behind the path", len(a.hist))
+	}
+}
+
+// TestTheShelfShowsEveryBookAndItsProgress checks the 词库 page is a real
+// shelf: the books are listed, each says what it holds, and progress inside
+// one is visible without opening it.
+func TestTheShelfShowsEveryBookAndItsProgress(t *testing.T) {
+	a, tt := newTestApp(t)
+	// Finish a lesson of the opening, so there is progress to show.
+	l, _ := domain.LessonByID("u1l1")
+	a.Prog.FinishLesson(l.ID, 1, true, time.Now())
+	a.screen = ScreenBooks
+	for _, dark := range []bool{true, false} {
+		tt.SetDark(dark)
+		tt.Frame()
+		for _, want := range []string{"词库", "正在学", "起步", "中考核心", "高考核心", "GRE 核心"} {
+			if !tt.HasText(want) {
+				t.Errorf("the shelf in dark=%v is missing %q", dark, want)
+			}
+		}
+		// Progress inside the current book is on the page.
+		if !tt.HasText("1 / 24 课") {
+			t.Errorf("the shelf in dark=%v does not show the book's progress", dark)
+		}
+	}
+	// Choosing from the shelf really moves the path.
+	if err := tt.Click("四级核心"); err != nil {
+		t.Fatalf("choose a book: %v", err)
+	}
+	tt.Frame()
+	if a.Prog.Settings.Book != "cet4" {
+		t.Errorf("the shelf set the book to %q", a.Prog.Settings.Book)
+	}
+	if a.screen != ScreenHome {
+		t.Error("choosing a book did not go back to the path")
+	}
+}
+
+// TestTheGoalIsChosenInAmounts checks the daily target can be changed from
+// the profile, which is the one number the whole page is about.
+func TestTheGoalIsChosenInAmounts(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.screen = ScreenProfile
+	tt.Frame()
+	if a.Prog.Settings.Goal != 20 {
+		t.Fatalf("a new learner's goal is %d", a.Prog.Settings.Goal)
+	}
+	if err := tt.Click("疯狂"); err != nil {
+		t.Fatalf("choose a bigger day: %v", err)
+	}
+	tt.Frame()
+	if a.Prog.Settings.Goal != 50 {
+		t.Errorf("the goal is %d after choosing 疯狂", a.Prog.Settings.Goal)
 	}
 }

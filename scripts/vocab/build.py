@@ -10,10 +10,17 @@ internal/domain/vocab.json, which the app embeds.
     python3 scripts/vocab/build.py /path/to/ecdict.csv
 
 The selection is the exam core, ordered by how often the word is actually
-used: a learner should meet "water" long before "waterproof". Words are
-banded by the first exam that expects them (中考 → 高考 → 四级 → 六级 → 考研),
-which is the one piece of curriculum advice a Chinese learner already knows
-how to read.
+used: a learner should meet "water" long before "waterproof". Every word
+keeps the list of word books it belongs to, because a Chinese learner does
+not study "the dictionary" — they study 中考, 四级, 考研. One word can sit in
+several lists at once (a 四级 word is nearly always a 高考 word too), and the
+app decides what belongs where from these memberships rather than from four
+hand-sorted piles.
+
+Each book is deduplicated on its own: inside one list, no two words may share
+a Chinese gloss, or a multiple-choice question would have two right answers.
+A word dropped from 四级 for that reason can still be the 六级 word for the
+same meaning, which is why the dedupe runs per book and not once overall.
 """
 
 import csv
@@ -21,22 +28,28 @@ import json
 import re
 import sys
 
-# How many words the course is built on. The path takes five words a lesson,
-# so this is roughly one lesson a screen of scroll.
-TARGET = 2400
+# A ceiling, not a target: every tagged word that survives the filters is
+# kept, and this only exists so a future ECDICT release cannot silently grow
+# the binary by megabytes.
+CEILING = 14000
 
-# The exam a word first belongs to, hardest last. The order is the order a
-# learner meets them, so a word tagged "zk gk" is a 中考 word.
+# The exam bands, easiest first. The number is the level a word inherits from
+# the first band that expects it: it decides which other words a multiple
+# choice can offer as wrong answers, so it only has to be roughly right.
 BANDS = [
-    ("zk", 1, "中考"),
-    ("gk", 2, "高考"),
-    ("cet4", 3, "四级"),
-    ("cet6", 4, "六级"),
-    ("ky", 5, "考研"),
-    ("toefl", 6, "托福"),
-    ("ielts", 6, "雅思"),
-    ("gre", 6, "GRE"),
+    ("zk", 1),
+    ("gk", 2),
+    ("cet4", 3),
+    ("cet6", 4),
+    ("ky", 5),
+    ("toefl", 6),
+    ("ielts", 6),
+    ("gre", 6),
 ]
+
+# The word books, in the order the app lists them: the school path, then the
+# exams a learner takes after it.
+BOOKS = ["zk", "gk", "cet4", "cet6", "ky", "toefl", "ielts", "gre"]
 
 WORD_RE = re.compile(r"^[a-z]{2,12}$")
 
@@ -155,7 +168,7 @@ def meaning(raw):
 
 
 def band(tags):
-    for tag, level, _ in BANDS:
+    for tag, level in BANDS:
         if tag in tags:
             return level
     return 6
@@ -172,8 +185,8 @@ def main(path):
                 continue
             if word in GRAMMAR:
                 continue
-            tags = set((row.get("tag") or "").split())
-            if not tags & {t for t, _, _ in BANDS}:
+            tags = set((row.get("tag") or "").split()) & set(BOOKS)
+            if not tags:
                 continue
             # A word with no frequency at all has never been counted in real
             # text, which means a learner will never meet it either.
@@ -194,39 +207,58 @@ def main(path):
                 "pos": pos,
                 "lv": band(tags),
                 "rank": min(ranks),
+                "books": tags,
             })
 
     rows.sort(key=lambda r: (r["rank"], r["en"]))
 
-    # One gloss per meaning per level: two words with the same Chinese label
-    # make a multiple-choice question with two right answers.
-    seen = set()
+    # Per book, keep the first word for each meaning: the most frequent one,
+    # because rows are already in frequency order. Whatever a word loses is
+    # lost for that book alone, so the same meaning can still appear in a
+    # harder list under a different word.
+    members = {}
+    for book in BOOKS:
+        seen = set()
+        for r in rows:
+            if book not in r["books"]:
+                continue
+            if r["zh"] in seen:
+                r["books"].discard(book)
+                continue
+            seen.add(r["zh"])
+            members.setdefault(book, 0)
+            members[book] += 1
+
     words = []
     for r in rows:
-        key = (r["zh"], r["lv"])
-        if key in seen:
+        if not r["books"]:
             continue
-        seen.add(key)
-        words.append({k: r[k] for k in ("en", "ipa", "zh", "pos", "lv", "rank")})
-        if len(words) >= TARGET:
+        words.append({
+            "en": r["en"],
+            "ipa": r["ipa"],
+            "zh": r["zh"],
+            "pos": r["pos"],
+            "lv": r["lv"],
+            "rank": r["rank"],
+            "books": [b for b in BOOKS if b in r["books"]],
+        })
+        if len(words) >= CEILING:
             break
 
-    # Easiest band first, and inside a band the words people actually use
-    # soonest first: that is the order the path walks.
-    words.sort(key=lambda w: (w["lv"], w["rank"], w["en"]))
-    for w in words:
-        del w["rank"]
     out = {
         "source": "ECDICT (MIT) — https://github.com/skywind3000/ECDICT",
+        "books": BOOKS,
         "words": words,
     }
     with open("internal/domain/vocab.json", "w", encoding="utf-8") as fh:
         json.dump(out, fh, ensure_ascii=False, separators=(",", ":"))
 
-    per = {}
+    print(f"{len(words)} words")
+    counts = {}
     for w in words:
-        per[w["lv"]] = per.get(w["lv"], 0) + 1
-    print(f"{len(words)} words", {k: per[k] for k in sorted(per)})
+        for b in w["books"]:
+            counts[b] = counts.get(b, 0) + 1
+    print({b: counts.get(b, 0) for b in BOOKS})
 
 
 if __name__ == "__main__":

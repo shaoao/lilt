@@ -105,20 +105,22 @@ def main():
                 low = t.lower()
                 if low in known:
                     seen.add(low)
-            # One usable word per sentence keeps the sentence about that
-            # word: a sentence holding four course words is a reading test.
-            if len(seen) != 1:
-                continue
-            word = seen.pop()
-            if toks.count(word) > 1 and word != "i":
+            # A sentence about one word is the ideal; two is still usable,
+            # because a list of eleven thousand words means almost every
+            # short sentence holds two of them. Four would be a reading
+            # test rather than a gap to fill.
+            if not 1 <= len(seen) <= 3:
                 continue
             # Tatoeba is thick with "Tom did it" lines; they are fine
             # sentences but a course made of them reads like one family's
             # diary, so a named opener loses the tie.
             named = 1 if toks[0] in ("Tom", "Mary") else 0
-            score = (named, len(toks), len(zh), en)
-            if word not in best or score < best[word][0]:
-                best[word] = (score, en, zh)
+            score = (len(seen) - 1, named, len(toks), len(zh), en)
+            for word in seen:
+                if toks.count(word) > 1 and word != "i":
+                    continue
+                if word not in best or score < best[word][0]:
+                    best[word] = (score, en, zh)
 
     attached = 0
     for w in words:

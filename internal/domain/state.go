@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 )
@@ -224,16 +225,12 @@ func (p *Progress) NextLessonID() string {
 	return p.NextLessonIn(p.Settings.Book)
 }
 
-// NextLessonIn is the next lesson in one book, or in the whole course when
-// the book is BookAll.
+// NextLessonIn is the next lesson of one book: the first it has not yet
+// finished, which is the whole memory a book needs. Reopening a book puts the
+// learner back where they stopped, without a second pointer to keep in step
+// with the first.
 func (p *Progress) NextLessonIn(book string) string {
-	for _, l := range AllLessons() {
-		if book != "" && book != BookAll {
-			u, ok := UnitByIndex(l.Unit)
-			if !ok || u.Book != book {
-				continue
-			}
-		}
+	for _, l := range LessonsIn(book) {
 		if !p.LessonDone(l.ID) {
 			return l.ID
 		}
@@ -241,21 +238,46 @@ func (p *Progress) NextLessonIn(book string) string {
 	return ""
 }
 
-// BookProgress counts what a book still has ahead of it.
-func (p *Progress) BookProgress(book Book) (done, total int, words int) {
-	for _, idx := range book.Units {
-		u, ok := UnitByIndex(idx)
-		if !ok {
-			continue
-		}
-		for _, l := range u.Lessons {
-			total++
-			if p.LessonDone(l.ID) {
-				done++
-			}
+// DictProgress counts what a book still has ahead of it: lessons finished out
+// of lessons it holds, and words already met out of words it teaches. The
+// second number is what makes switching books legible — a 四级 book is mostly
+// words a 高考 book already taught, and the page should say so rather than
+// pretend the work is all new.
+//
+// It walks the book's own lessons and the learner's own cards, never the
+// whole course: the 词库 page asks this for nine books on every frame.
+func (p *Progress) DictProgress(d Dict) (done, total, known int) {
+	lessons := LessonsIn(d.ID)
+	total = len(lessons)
+	for _, l := range lessons {
+		if p.LessonDone(l.ID) {
+			done++
 		}
 	}
-	return done, total, book.Words
+	if d.ID == BookIntro {
+		// The opening's words are hand-written, so they are not in a
+		// dictionary index: count them where they are taught.
+		for _, l := range lessons {
+			for _, id := range l.Words {
+				if p.Card(id).State != StateNew {
+					known++
+				}
+			}
+		}
+		return done, total, known
+	}
+	// Nine books share most of their words, so the answer to "how much of
+	// this book do I know" is a lookup per known word, not a walk of the
+	// book.
+	for id, c := range p.Cards {
+		if c.State == StateNew {
+			continue
+		}
+		if slices.Contains(wordBooks[id], d.ID) {
+			known++
+		}
+	}
+	return done, total, known
 }
 
 // DueIDs lists the items due at now, most overdue first, up to limit.

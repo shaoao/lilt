@@ -105,14 +105,13 @@ type App struct {
 	confirmReset bool
 	confirmAt    time.Time
 
-	// openUnit is the unit whose lessons the path shows: 0 follows the
-	// learner, -1 shows none, anything else is that unit.
-	openUnit int
 	// profileScroll keeps the profile where the learner left it.
 	profileScroll ui.ScrollState
-	// showHistory opens the units behind the learner, which are folded
-	// into a single line above the path.
-	showHistory bool
+
+	// hist is the pages behind this one, newest last. The top bar's arrow
+	// walks back through it; it is the same idea as a browser's back, and
+	// it is capped because a habit of pushing should not become a leak.
+	hist []Screen
 
 	// leaving defers the end of a run by one frame. Closing a lesson
 	// happens in the middle of building the lesson's own frame; clearing
@@ -220,14 +219,14 @@ func (a *App) chrome(c *ui.Context, tk design.Palette) {
 	})
 }
 
-// topBar holds the name, the three pages a learner moves between, and the
-// two numbers worth keeping in sight at all times.
+// topBar holds the way back, the three pages a learner moves between, and
+// the two doors at the far right: the learner, and the settings.
+//
+// There is no wordmark. A window that is already open on the learner's own
+// work does not need to introduce itself, and a name in the corner is space
+// taken from the only row that is always on screen.
 func (a *App) topBar(c *ui.Context, tk design.Palette) {
-	// The wordmark: set tight and heavy, the only piece of branding in the
-	// window.
-	ui.Row(c).Shrink(0).AlignItems(ui.Center).Children(func() {
-		text(c, "Lilt", 19, 700, tk.Text).LetterSpacing(-0.4)
-	})
+	a.backButton(c, tk)
 
 	ui.Spacer(c).Grow(1)
 
@@ -239,17 +238,42 @@ func (a *App) topBar(c *ui.Context, tk design.Palette) {
 
 	ui.Spacer(c).Grow(1)
 
-	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(8).Children(func() {
+	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(6).Children(func() {
 		if a.Prog.Streak > 0 {
 			pill(c, tk, itoa(a.Prog.Streak), lucide.Flame(), tk.Warm, tk.WarmTint)
 		}
-		pill(c, tk, itoa(a.Prog.XP)+" XP", nil, tk.Muted, tk.Raised)
-		if _, ok := iconButton(c, tk, appearanceIcon(tk.Dark), 16, 34, tk.Muted); ok {
+		if _, ok := iconButton(c, tk, appearanceIcon(tk.Dark), 16, 32, tk.Muted); ok {
 			a.flipAppearance()
 		}
 		a.avatarButton(c, tk)
 		a.gearButton(c, tk)
 	})
+}
+
+// backButton is the way out of a page: one step back through the pages the
+// learner actually walked, not to a fixed home. On the path there is nothing
+// behind it, and it says so by fading rather than by disappearing, so the
+// row does not shift under the pointer.
+func (a *App) backButton(c *ui.Context, tk design.Palette) {
+	can := len(a.hist) > 0
+	b := ui.ButtonBase(c).Key("back").Size(32, 32).Radius(10).Center().
+		Cursor(ui.CursorPointer)
+	bg := ui.Transparent
+	if b.Hovered() && can {
+		bg = tk.Surface
+	}
+	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	b.Label("返回")
+	b.Tooltip("返回上一页")
+	b.Disabled(!can)
+	pressPose(b)
+	b.Children(func() {
+		col := pick(tk.Text, tk.Faint, can)
+		ui.Icon(c, lucide.ChevronLeft()).FontSize(18).TextColor(col)
+	})
+	if b.Clicked() && can {
+		a.back()
+	}
 }
 
 // avatarButton is the way into the profile: the learner's own monogram, in
@@ -258,7 +282,7 @@ func (a *App) topBar(c *ui.Context, tk design.Palette) {
 // on where the learner is.
 func (a *App) avatarButton(c *ui.Context, tk design.Palette) {
 	active := a.screen == ScreenProfile
-	b := ui.ButtonBase(c).Key("avatar").Size(32, 32).Radius(16).Center().
+	b := ui.ButtonBase(c).Key("avatar").Size(28, 28).Radius(14).Center().
 		Cursor(ui.CursorPointer)
 	b.Background(tk.Ink)
 	if active {
@@ -268,7 +292,7 @@ func (a *App) avatarButton(c *ui.Context, tk design.Palette) {
 	b.Label("我的")
 	pressPose(b)
 	b.Children(func() {
-		text(c, initial(a.Prog.Settings.Name), 14, 700, tk.InkText)
+		text(c, initial(a.Prog.Settings.Name), 12, 700, tk.InkText)
 	})
 	if b.Clicked() {
 		a.goTo(ScreenProfile)
@@ -280,7 +304,7 @@ func (a *App) avatarButton(c *ui.Context, tk design.Palette) {
 // hover, which is the whole animation it gets.
 func (a *App) gearButton(c *ui.Context, tk design.Palette) {
 	active := a.screen == ScreenSettings
-	b := ui.ButtonBase(c).Key("gear").Size(32, 32).Radius(16).Center().
+	b := ui.ButtonBase(c).Key("gear").Size(32, 32).Radius(10).Center().
 		Cursor(ui.CursorPointer)
 	b.Background(ui.Transparent)
 	if active {
@@ -359,12 +383,34 @@ func (a *App) flipAppearance() {
 	a.save()
 }
 
-// goTo moves to a page, quietly.
+// goTo moves to a page, keeping the one left behind so the arrow can come
+// back to it.
 func (a *App) goTo(s Screen) {
 	if a.screen == s {
 		return
 	}
+	a.hist = append(a.hist, a.screen)
+	if len(a.hist) > 24 {
+		a.hist = a.hist[len(a.hist)-24:]
+	}
 	a.screen = s
+}
+
+// back returns to the page before this one.
+func (a *App) back() {
+	if len(a.hist) == 0 {
+		return
+	}
+	a.screen = a.hist[len(a.hist)-1]
+	a.hist = a.hist[:len(a.hist)-1]
+}
+
+// goHome is where every page's way out leads: the path, with nothing behind
+// it. Finishing a lesson or switching a book is not a page turn to come back
+// from, so it clears the trail rather than adding to it.
+func (a *App) goHome() {
+	a.screen = ScreenHome
+	a.hist = nil
 }
 
 // save writes the learner's history.
@@ -417,7 +463,7 @@ func (a *App) Save() { a.save() }
 
 // DebugBook switches the path to a word list, for the screenshot harness.
 func (a *App) DebugBook(id string) {
-	if _, ok := domain.BookByID(id); ok {
+	if _, ok := domain.DictByID(id); ok {
 		a.Prog.Settings.Book = id
 	}
 }
@@ -673,6 +719,25 @@ func (a *App) DebugSeedHistory() {
 	a.Prog.BestStreak = 9
 	a.Prog.LastDay = domain.DayKey(today)
 	a.Prog.XP = 628
+}
+
+// DebugWarm gives the words of the next lesson a few successful reviews, so
+// the harness can reach the questions a half-known word is asked instead of
+// only the ones a brand new word is asked.
+func (a *App) DebugWarm(n int) {
+	id := a.Prog.NextLessonID()
+	l, ok := domain.LessonByID(id)
+	if !ok {
+		return
+	}
+	now := time.Now()
+	for _, w := range l.Words {
+		c := a.Prog.Card(w)
+		for i := 0; i < n; i++ {
+			c, _ = c.Review(domain.Good, now.Add(-time.Duration(n-i)*time.Minute))
+		}
+		a.Prog.Cards[w] = c
+	}
 }
 
 // DebugXP sets the record's experience, for reaching a rank boundary in a

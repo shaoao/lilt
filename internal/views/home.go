@@ -26,8 +26,8 @@ func (a *App) home(c *ui.Context, tk design.Palette) {
 // they have already done.
 func (a *App) today(c *ui.Context, tk design.Palette) {
 	now := time.Now()
-	done := a.Prog.DoneCount()
-	all := len(domain.AllLessons())
+	book, _ := a.dict()
+	done, all := a.bookDone(book.ID), len(domain.LessonsIn(book.ID))
 	nextID := a.Prog.NextLessonID()
 	due := a.Prog.DueCount(now)
 
@@ -39,8 +39,8 @@ func (a *App) today(c *ui.Context, tk design.Palette) {
 			ui.Column(c).Grow(1).Basis(0).Gap(6).Children(func() {
 				text(c, "继续学习", design.SizeCaption, 600, tk.Faint).LetterSpacing(0.6)
 				if nextID == "" {
-					text(c, "整个课程已学完", design.SizeHeadline, 700, tk.Text)
-					text(c, "复习会按记忆曲线把旧词带回来。", design.SizeCallout, 400, tk.Muted)
+					text(c, "这本书学完了", design.SizeHeadline, 700, tk.Text)
+					text(c, "复习会按记忆曲线把旧词带回来，或者换一本继续。", design.SizeCallout, 400, tk.Muted)
 				} else {
 					lesson, _ := domain.LessonByID(nextID)
 					unit := unitOf(lesson)
@@ -76,7 +76,8 @@ func (a *App) today(c *ui.Context, tk design.Palette) {
 }
 
 // todayActions is the row of things to start, which changes with what is
-// actually waiting.
+// actually waiting. A finished book is not a dead end: the way on is the
+// shelf, so that is what the card offers.
 func (a *App) todayActions(c *ui.Context, tk design.Palette, nextID string, due int) {
 	ui.Row(c).FillWidth().Gap(10).Children(func() {
 		if nextID != "" {
@@ -85,14 +86,20 @@ func (a *App) todayActions(c *ui.Context, tk design.Palette, nextID string, due 
 			if clicked {
 				a.startLesson(nextID)
 			}
-		} else {
-			btn, clicked := primary(c, tk, "复习今天的词", due > 0)
+		} else if due > 0 {
+			btn, clicked := primary(c, tk, "复习今天的词", true)
 			btn.Grow(1)
 			if clicked {
 				a.startReview()
 			}
+		} else {
+			btn, clicked := primary(c, tk, "去词库挑一本", true)
+			btn.Grow(1)
+			if clicked {
+				a.goTo(ScreenBooks)
+			}
 		}
-		if due > 0 {
+		if due > 0 && nextID != "" {
 			cnt := "复习 " + itoa(due)
 			out := ui.ButtonBase(c).Height(52).PaddingX(20).Radius(16).
 				Row().AlignItems(ui.Center).Justify(ui.Center).Gap(8).
@@ -119,10 +126,7 @@ const unitCardH = 92
 // the top level stays short enough to read at a glance and the lessons live
 // one level down where they belong.
 func (a *App) path(c *ui.Context, tk design.Palette) {
-	book, _ := domain.BookByID(a.Prog.Settings.Book)
-	if book.ID == "" {
-		book, _ = domain.BookByID(domain.BookIntro)
-	}
+	book, _ := a.dict()
 	nextID := a.Prog.NextLessonID()
 	current := 0
 	if l, ok := domain.LessonByID(nextID); ok {
@@ -141,8 +145,8 @@ func (a *App) path(c *ui.Context, tk design.Palette) {
 			if b.Hovered() {
 				b.Background(b.AnimateColor("bg", tk.Surface, design.Cross))
 			}
-			b.Tooltip("选择词书")
-			b.Label("选择词书")
+			b.Tooltip("词库")
+			b.Label("词库")
 			b.Children(func() {
 				text(c, book.Title, design.SizeCaption, 600, tk.Muted)
 				ui.Icon(c, lucide.ChevronRight()).FontSize(13).TextColor(tk.Faint)
@@ -153,7 +157,7 @@ func (a *App) path(c *ui.Context, tk design.Palette) {
 		})
 
 		for _, u := range domain.Units {
-			if u.Book != "" && book.ID != domain.BookAll && u.Book != book.ID {
+			if u.Book != book.ID {
 				continue
 			}
 			done, total := a.unitProgress(u)
@@ -206,7 +210,11 @@ func (a *App) unitCard(c *ui.Context, tk design.Palette, u domain.Unit, done, to
 
 		ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
 			text(c, u.Title, design.SizeBody, 600, tk.Text).SingleLine().NoWrap()
-			text(c, u.Subtitle, design.SizeCaption, 400, tk.Muted).SingleLine().NoWrap()
+			sub := u.Subtitle
+			if u.Stage != "" {
+				sub = u.Stage + " · " + sub
+			}
+			text(c, sub, design.SizeCaption, 400, tk.Muted).SingleLine().NoWrap()
 			if total > 0 {
 				bar(c, tk, float32(done)/float32(total), "unit"+itoa(u.Index))
 			}
@@ -264,6 +272,26 @@ func lessonLength(id string) string {
 		return "<1 分钟"
 	}
 	return itoa(minutes) + " 分钟"
+}
+
+// dict is the word book the path is walking, falling back to the opening if
+// the record names one that no longer exists.
+func (a *App) dict() (domain.Dict, bool) {
+	if d, ok := domain.DictByID(a.Prog.Settings.Book); ok {
+		return d, true
+	}
+	return domain.DictByID(domain.BookIntro)
+}
+
+// bookDone is how many lessons of a book are finished.
+func (a *App) bookDone(book string) int {
+	n := 0
+	for _, l := range domain.LessonsIn(book) {
+		if a.Prog.LessonDone(l.ID) {
+			n++
+		}
+	}
+	return n
 }
 
 // unitOf returns the unit a lesson belongs to.

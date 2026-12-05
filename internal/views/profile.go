@@ -110,27 +110,18 @@ func (a *App) goalCard(c *ui.Context, tk design.Palette, now time.Time) {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			text(c, "今日目标", design.SizeCaption, 600, tk.Muted)
 			ui.Spacer(c).Grow(1)
-			text(c, itoa(got)+"/"+itoa(goal)+" 经验", design.SizeCaption, 500, tk.Faint)
+			text(c, itoa(got)+" / "+itoa(goal)+" 经验", design.SizeCaption, 500,
+				pick(tk.Success, tk.Faint, got >= goal))
 		})
 		bar(c, tk, float32(got)/float32(max(1, goal)), "goal")
 		text(c, a.Prog.GoalLine(now), design.SizeCallout, 400, tk.Muted)
 
-		choices := []struct {
-			label string
-			xp    int
-		}{{"轻松", 10}, {"常规", 20}, {"认真", 30}, {"疯狂", 50}}
-		idx := 1
-		for i, ch := range choices {
-			if ch.xp == goal {
-				idx = i
-			}
+		// The day's size, chosen as an amount rather than as a word: four
+		// bars of four heights, the chosen one standing up.
+		options := []Amount{
+			{"轻松", 10}, {"常规", 20}, {"认真", 30}, {"疯狂", 50},
 		}
-		ui.Segmented(c, &idx, "轻松", "常规", "认真", "疯狂")
-		for i, ch := range choices {
-			_ = i
-			_ = ch
-		}
-		if chosen := choices[idx].xp; chosen != goal {
+		if chosen, picked := amountPicker(c, tk, "goal", options, goal); picked {
 			a.Prog.Settings.Goal = chosen
 			a.save()
 		}

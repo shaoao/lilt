@@ -124,7 +124,7 @@ func (a *App) reviewEmpty(c *ui.Context, tk design.Palette, now time.Time) {
 		}
 		if b, ok := primary(c, tk, "去学习", true); ok {
 			_ = b
-			a.screen = ScreenHome
+			a.goHome()
 		}
 		// The next one back, so the page is not a dead end.
 		if at, word, ok := a.nextDue(now); ok {

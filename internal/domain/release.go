@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "1.4.0"
+const Version = "1.4.1"
 
 // Release is one round of work worth telling a learner about.
 type Release struct {
@@ -19,6 +19,22 @@ type Release struct {
 
 // Releases is the whole list, newest first.
 var Releases = []Release{
+	{
+		Version: "1.4.1",
+		Title:   "词库与对错",
+		Lines: []string{
+			"配对题：配错一次仍算通过，不再出现「再试一次」；错过的词更早回来复习",
+			"配对页去掉「4 / 4 已配对」计数，只在全部配对时留一个绿色标记",
+			"复习与再练的题目在左上角标出「复习」",
+			"填空题可以点喇叭再听一次整句",
+			"顶栏去掉标题与经验，左上角改为返回箭头，回到上一页",
+			"头像与旁边的图标同样大小",
+			"今日目标改为柱状选择：四根柱子就是四档工作量",
+			"新增词库页：九本词书（起步·中考·高考·四级·六级·考研·托福·雅思·GRE），各自记着学到哪一课",
+			"每本词书显示已认识多少词，换书不丢进度",
+			"词表扩到 11565 个词，例句 3092 条",
+		},
+	},
 	{
 		Version: "1.4.0",
 		Title:   "单元、词书与句子",

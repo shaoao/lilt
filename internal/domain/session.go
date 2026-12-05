@@ -219,6 +219,10 @@ func (s *Session) SolveMatch() {
 	if !ok || ex.Kind != KindMatch {
 		return
 	}
+	// A half-made pick left over from a mis-pair would be read as the
+	// first half of the next pair, so clearing a board starts from
+	// nothing picked at all.
+	s.MatchOpen, s.MatchOther = -1, -1
 	for i := range ex.Pairs {
 		if s.Matched[i] {
 			continue
@@ -268,7 +272,11 @@ func (s *Session) CorrectNow() bool {
 	case KindBuild:
 		return norm(s.BuiltSentence()) == norm(strings.Join(ex.Solution, " "))
 	case KindMatch:
-		return s.MatchMiss == 0
+		// A board is right when every pair is made. Mis-pairing on the
+		// way is part of pairing, not a wrong answer: the board has one
+		// solution, and a learner who found it found it. What the misses
+		// cost is the grade below, which brings the words back sooner.
+		return s.MatchComplete()
 	default:
 		return s.Picked == ex.Answer
 	}
@@ -290,6 +298,13 @@ func (s *Session) Submit(now time.Time) (Answer, bool) {
 	elapsed := now.Sub(s.ShownAt)
 	first := !ex.Retry && !s.expected[ex.WordID]
 	rating := GradeFor(correct, elapsed, ex.Kind.Expected(), first)
+	// Pairing by elimination is not recall: a board finished after a miss
+	// earns the next review sooner than one cleared without a stumble,
+	// which is what makes a mistake cost something without costing the
+	// exercise.
+	if ex.Kind == KindMatch && s.MatchMiss > 0 && rating > Hard {
+		rating = Hard
+	}
 
 	a := Answer{
 		ExerciseID: ex.ID,

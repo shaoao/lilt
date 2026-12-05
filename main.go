@@ -94,6 +94,11 @@ func debug(win *mygo.Window, app *views.App) {
 	if os.Getenv("LILT_KNOWN") != "" {
 		app.DebugKnowEverything()
 	}
+	if warm := os.Getenv("LILT_WARM"); warm != "" {
+		if n, err := strconv.Atoi(warm); err == nil {
+			app.DebugWarm(n)
+		}
+	}
 	if b := os.Getenv("LILT_BOOK"); b != "" {
 		app.DebugBook(b)
 	}

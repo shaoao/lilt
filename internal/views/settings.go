@@ -52,10 +52,9 @@ func (a *App) setAppearance(c *ui.Context, tk design.Palette) {
 		case "dark":
 			idx = 2
 		}
-		before := idx
-		ui.Segmented(c, &idx, "跟随系统", "浅色", "深色").Width(300)
-		if idx != before {
-			switch idx {
+		if chosen, picked := choiceRow(c, tk, "appearance",
+			[]string{"跟随系统", "浅色", "深色"}, idx); picked {
+			switch chosen {
 			case 0:
 				a.appearance = "system"
 			case 1:
@@ -156,27 +155,27 @@ func (a *App) setStudy(c *ui.Context, tk design.Palette) {
 // as a dropdown: the choice deserves a page of its own.
 func (a *App) setBook(c *ui.Context, tk design.Palette) {
 	group(c, tk, "词书", func() {
-		cur, ok := domain.BookByID(a.Prog.Settings.Book)
+		cur, ok := domain.DictByID(a.Prog.Settings.Book)
 		if !ok {
-			cur, _ = domain.BookByID(domain.BookIntro)
+			cur, _ = domain.DictByID(domain.BookIntro)
 		}
-		done, total, words := a.Prog.BookProgress(cur)
+		done, total, _ := a.Prog.DictProgress(cur)
 		row := ui.ButtonBase(c).Key("settings-book").FillWidth().Padding(12).Radius(12).
 			Row().AlignItems(ui.Center).Gap(12).Cursor(ui.CursorPointer)
 		if row.Hovered() {
 			row.Background(row.AnimateColor("bg", tk.Well, design.Cross))
 		}
-		row.Label("更换词书")
+		row.Label("词库")
 		row.Children(func() {
 			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
 				text(c, cur.Title, design.SizeBody, 600, tk.Text)
-				text(c, itoa(words)+" 词 · "+itoa(done)+"/"+itoa(total)+" 课已学",
+				text(c, itoa(cur.Words)+" 词 · "+itoa(done)+"/"+itoa(total)+" 课已学",
 					design.SizeCaption, 400, tk.Muted)
 			})
 			ui.Icon(c, lucide.ChevronRight()).FontSize(15).TextColor(tk.Faint)
 		})
 		if row.Clicked() {
-			a.screen = ScreenBooks
+			a.goTo(ScreenBooks)
 		}
 		text(c, "换一本不会丢进度：每节课都有自己的编号，换回来还在原来的位置。",
 			design.SizeMicro, 400, tk.Faint)

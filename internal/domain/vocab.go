@@ -11,8 +11,8 @@ import (
 // A hand-written opening of a hundred words — the ones a first lesson needs,
 // each with a sentence and that sentence in Chinese — is in content.go. The
 // rest is a dictionary core built from ECDICT (MIT), embedded here as JSON:
-// headword, transcription, a short Chinese gloss, part of speech, and the
-// exam band the word first belongs to.
+// headword, transcription, a short Chinese gloss, part of speech, frequency
+// rank, and the word books the entry belongs to.
 //
 // The hand-written words win where the two overlap, because a word with a
 // sentence can be asked in ways a dictionary entry cannot.
@@ -28,24 +28,15 @@ type vocabFile struct {
 
 // rawWord is one dictionary entry as the generator writes it.
 type rawWord struct {
-	EN   string `json:"en"`
-	IPA  string `json:"ipa"`
-	ZH   string `json:"zh"`
-	POS  string `json:"pos"`
-	LV   int    `json:"lv"`
-	EX   string `json:"ex"`
-	EXZH string `json:"exzh"`
-}
-
-// bandNames are what a unit is called in each exam band: the one piece of
-// curriculum advice a Chinese learner already knows how to read.
-var bandNames = map[int]string{
-	1: "中考核心",
-	2: "高考核心",
-	3: "四级核心",
-	4: "六级核心",
-	5: "考研核心",
-	6: "进阶拓展",
+	EN    string   `json:"en"`
+	IPA   string   `json:"ipa"`
+	ZH    string   `json:"zh"`
+	POS   string   `json:"pos"`
+	LV    int      `json:"lv"`
+	RANK  int      `json:"rank"`
+	BOOKS []string `json:"books"`
+	EX    string   `json:"ex"`
+	EXZH  string   `json:"exzh"`
 }
 
 // loadVocab reads the embedded dictionary core. A parse failure is not worth
@@ -77,6 +68,8 @@ func loadVocab() []Word {
 			Example:   r.EX,
 			ExampleZH: r.EXZH,
 		})
+		wordBooks[r.EN] = r.BOOKS
+		wordRank[r.EN] = r.RANK
 	}
 	return out
 }
