@@ -101,6 +101,7 @@ func (a *App) startJumpTest(u domain.Unit) {
 // question.
 func (a *App) sessionStarted(now time.Time) {
 	a.lessonScroll = ui.ScrollState{}
+	a.resetDeck()
 	a.run = 0
 	a.runAt = time.Time{}
 	a.matchAt = time.Time{}
@@ -270,6 +271,7 @@ func (a *App) finish() {
 	a.sess = nil
 	a.jump = nil
 	a.exitAsk = false
+	a.resetDeck()
 }
 
 // bankStudy folds the minutes since the last checkpoint into the profile.

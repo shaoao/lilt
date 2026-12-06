@@ -311,9 +311,6 @@ func (a *App) deckCard(c *ui.Context, tk design.Palette, id string, depth int) {
 
 		ui.Spacer(c).Grow(1)
 		text(c, w.EN, 34, 700, tk.Text).LineHeight(1.1)
-		if w.IPA != "" {
-			text(c, w.IPA, design.SizeCallout, 400, tk.Faint)
-		}
 		text(c, w.ZH, design.SizeHeadline, 500, tk.Muted).LineHeight(1.3)
 		ui.Spacer(c).Grow(1)
 

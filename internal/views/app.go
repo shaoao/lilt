@@ -339,6 +339,7 @@ func (a *App) View(c *ui.Context) {
 		a.exitAsk = false
 		a.exiting = false
 		a.jump = nil
+		a.resetDeck()
 		a.save()
 	}
 
