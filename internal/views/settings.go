@@ -350,6 +350,19 @@ func (a *App) setStudy(c *ui.Context, tk design.Palette) {
 
 		ui.Box(c).FillWidth().Height(1).Background(tk.Border)
 
+		// The deck on the review page is a small carousel. Turning it off
+		// leaves it a pile to browse, which is the quieter way to look at
+		// what is coming.
+		auto := a.Prog.Settings.DeckAutoOn()
+		a.switchRow(c, tk, &auto, "卡片自动轮播",
+			"复习页的卡片堆自己翻页；指针停在上面时暂停。")
+		if auto != a.Prog.Settings.DeckAutoOn() {
+			a.Prog.Settings.DeckAuto = &auto
+			a.save()
+		}
+
+		ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+
 		// The kind bench is a workshop, not a lesson, so it sits at the
 		// bottom of the study settings rather than in the navigation.
 		row := ui.ButtonBase(c).Key("settings-lab").FillWidth().Padding(12).Radius(12).
@@ -372,41 +385,51 @@ func (a *App) setStudy(c *ui.Context, tk design.Palette) {
 	})
 }
 
-// switchRow is a labelled switch with one line of explanation under it.
+// switchRow is a labelled choice with one line of explanation under it.
 //
-// The switch itself follows the platform's own: a small capsule, a white
-// knob that travels the full width, and colour alone for the state. A
-// separate "开/关" label beside it was doing the switch's job twice and made
-// a small control look like a form field.
+// The control is a two-piece segmented switch, "关闭 | 开启", the way the
+// system draws a setting that has only two states: the chosen half lifts
+// out of the track, the other stays quiet. It reads as a choice rather than
+// as a tiny machine, and it is the same control wherever a bool is set.
 func (a *App) switchRow(c *ui.Context, tk design.Palette, v *bool, title, note string) {
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
 			text(c, title, design.SizeBody, 500, tk.Text)
 			text(c, note, design.SizeCaption, 400, tk.Faint)
 		})
-		sw := ui.ButtonBase(c).Key("sw:" + title).Width(42).Height(24).Radius(12).
-			Row().AlignItems(ui.Center).Padding(2).Cursor(ui.CursorPointer)
-		sw.Label(title)
-		on := *v
-		track := tk.Raised
-		if on {
-			track = tk.Success
-		}
-		sw.Background(sw.AnimateColor("track", track, design.Cross))
-		pressPose(sw)
-		sw.Children(func() {
-			x := float32(0)
-			if on {
-				x = 18
-			}
-			knob := ui.Box(c).Size(20, 20).Radius(10).Background(ui.RGB(255, 255, 255))
-			knob.Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.24))
-			knob.Translate(knob.AnimateTo("knob:"+title, x, design.Settle), 0)
+		track := ui.Row(c).Shrink(0).Height(30).Padding(3).Gap(2).Radius(9).
+			Background(tk.Well)
+		track.Children(func() {
+			a.segment(c, tk, title, "关闭", !*v, func() { *v = false })
+			a.segment(c, tk, title, "开启", *v, func() { *v = true })
 		})
-		if sw.Clicked() {
-			*v = !*v
-		}
 	})
+}
+
+// segment is one half of a switchRow. The selected half takes the surface
+// colour and a hairline of shadow, so it sits above the track in either
+// appearance; the other half is the track itself.
+func (a *App) segment(c *ui.Context, tk design.Palette, group, label string, on bool, set func()) {
+	b := ui.ButtonBase(c).Key("seg:" + group + ":" + label).Height(24).
+		PaddingX(11).Radius(7).Center().Cursor(ui.CursorPointer)
+	b.Label(label)
+	bg := tk.Well
+	if on {
+		bg = tk.Surface
+		b.Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.18))
+	}
+	b.Background(b.AnimateColor("seg", bg, design.Cross))
+	pressPose(b)
+	b.Children(func() {
+		weight, col := 500, tk.Faint
+		if on {
+			weight, col = 600, tk.Text
+		}
+		text(c, label, design.SizeCaption, weight, col)
+	})
+	if b.Clicked() {
+		set()
+	}
 }
 
 // DebugAccentPop opens the colour picker for the screenshot harness: the

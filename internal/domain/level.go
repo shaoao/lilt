@@ -119,7 +119,7 @@ func (p *Progress) Achievements(now time.Time) []Achievement {
 		{ID: "words500", Title: "五百个词", Hint: "认识五百个词", At: p.KnownCount(), Of: 500},
 		{ID: "perfect5", Title: "五次全对", Hint: "五课没有错一次", At: p.PerfectCount(), Of: 5},
 		{ID: "day100", Title: "一天一百", Hint: "一天挣到一百经验", At: best, Of: 100},
-		{ID: "reviews200", Title: "复习二百", Hint: "累计复习二百次", At: p.TotalReviews(), Of: 200},
+		{ID: "reviews200", Title: "答题二百", Hint: "累计答题二百次", At: p.TotalReviews(), Of: 200},
 		{ID: "level5", Title: "五级", Hint: "升到第五级", At: level, Of: 5},
 	}
 }

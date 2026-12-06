@@ -90,14 +90,10 @@ func (a *App) review(c *ui.Context, tk design.Palette) {
 					}
 				})
 
-				right := ui.Column(c).Width(430).Shrink(0).Gap(8)
+				right := ui.Column(c).Width(430).Shrink(0)
 				design.RiseIn(c, right)
 				right.Children(func() {
 					a.deck(c, tk, deckIDs)
-					ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
-						text(c, "左右拖动或按 ← → 翻阅 · 指针停留时暂停",
-							design.SizeMicro, 400, tk.Faint)
-					})
 				})
 			})
 
@@ -139,9 +135,9 @@ func (a *App) resetDeck() {
 const (
 	deckCardH  = float32(288)
 	deckAuto   = 3200 * time.Millisecond
-	deckFly    = 460 * time.Millisecond
-	deckBack   = 400 * time.Millisecond
-	deckSpring = 600 * time.Millisecond
+	deckFly    = 380 * time.Millisecond
+	deckBack   = 340 * time.Millisecond
+	deckSpring = 480 * time.Millisecond
 )
 
 // deck draws the stack and runs its small loop. All motion is a pose the
@@ -169,13 +165,41 @@ func (a *App) deck(c *ui.Context, tk design.Palette, ids []string) {
 	if a.deckAt.IsZero() {
 		a.deckAt = now
 	}
+	// A press whose release was lost — the pointer left the window mid-drag
+	// — must not leave the pile frozen half out of its place.
+	if a.deckPress && now.Sub(a.deckPressAt) > 8*time.Second {
+		a.deckPress, a.deckDrag = false, false
+		a.deckDX, a.deckVX = 0, 0
+		a.deckAt = now
+		c.Invalidate()
+	}
+
+	// One card is a card, not a carousel: turning it would only pull the
+	// pile apart and leave an empty frame behind it.
+	if len(ids) == 1 {
+		ui.Box(c).FillWidth().Height(deckCardH + 30).Children(func() {
+			a.deckCard(c, tk, ids[0], 0)
+		})
+		return
+	}
 
 	ui.Box(c).FillWidth().Height(deckCardH + 30).Children(func() {
-		depths := min(3, len(ids))
-		// Back to front, so the top card is painted last.
-		for d := depths - 1; d >= 0; d-- {
-			id := ids[(a.deckIdx+d)%len(ids)]
-			a.deckCard(c, tk, id, d)
+		if a.deckPhase == 1 {
+			// The card behind has already come up to the top while the old
+			// one leaves, so no frame shows an empty place in the pile.
+			back := min(3, len(ids)-1)
+			for d := back - 1; d >= 0; d-- {
+				id := ids[(a.deckIdx+1+d)%len(ids)]
+				a.deckCard(c, tk, id, d)
+			}
+			a.deckCard(c, tk, ids[a.deckIdx], -1)
+		} else {
+			depths := min(3, len(ids))
+			// Back to front, so the top card is painted last.
+			for d := depths - 1; d >= 0; d-- {
+				id := ids[(a.deckIdx+d)%len(ids)]
+				a.deckCard(c, tk, id, d)
+			}
 		}
 
 		// One catcher over the pile for drag, hover and keys. It does not
@@ -188,7 +212,7 @@ func (a *App) deck(c *ui.Context, tk design.Palette, ids []string) {
 		if hovered || a.deckDrag || a.deckPress {
 			a.deckAt = now
 		}
-		if hovered {
+		if hovered && !a.deckDrag {
 			if c.KeyDown(ui.KeyRight) {
 				a.deckNext()
 			}
@@ -203,6 +227,8 @@ func (a *App) deck(c *ui.Context, tk design.Palette, ids []string) {
 			if now.Sub(a.deckFlyAt) >= deckFly {
 				a.deckIdx = (a.deckIdx + 1) % len(ids)
 				a.deckPhase = 0
+				a.deckPress, a.deckDrag = false, false
+				a.deckDX, a.deckVX = 0, 0
 				a.deckAt = now
 				// The cards in this frame still show the card that left;
 				// the next frame is the one that draws the new top.
@@ -211,7 +237,8 @@ func (a *App) deck(c *ui.Context, tk design.Palette, ids []string) {
 				c.After(deckFly - now.Sub(a.deckFlyAt) + time.Millisecond)
 			}
 		}
-		if a.deckPhase == 0 && !hovered && !a.deckDrag && !a.deckPress && a.deckPrevStage == 0 {
+		if a.Prog.Settings.DeckAutoOn() && a.deckPhase == 0 &&
+			!hovered && !a.deckDrag && !a.deckPress && a.deckPrevStage == 0 {
 			if now.Sub(a.deckAt) >= deckAuto {
 				a.deckNext()
 				c.Invalidate()
@@ -224,10 +251,15 @@ func (a *App) deck(c *ui.Context, tk design.Palette, ids []string) {
 
 // deckCard is one card of the pile at a depth: 0 is the readable one, 1
 // and 2 are the cards behind it.
+// deckCard is one card of the pile at a depth: 0 is the readable one, 1
+// and 2 are the cards behind it, and -1 is the card that is leaving.
 func (a *App) deckCard(c *ui.Context, tk design.Palette, id string, depth int) {
 	w := domain.MustWord(id)
 	cardState := a.Prog.Card(id)
-	d := float32(depth)
+	top := depth == 0
+	flying := depth < 0
+	d := float32(max(depth, 0))
+	now := time.Now()
 
 	bg := tk.Surface
 	if depth > 0 {
@@ -236,22 +268,30 @@ func (a *App) deckCard(c *ui.Context, tk design.Palette, id string, depth int) {
 		bg = tk.Raised
 	}
 	el := ui.Column(c).Key("deck:"+id).Absolute().Left(0).Top(0).Right(0).
-		Height(deckCardH).Padding(22).Radius(20).Background(bg).
+		Height(deckCardH).Padding(20).Gap(2).Radius(20).Background(bg).
 		Border(1, tk.Border)
-	if depth == 0 {
+	if top || flying {
 		el.Shadow(0, 22, 48, -24, ui.RGBA(0, 0, 0, 0.35))
 	} else {
 		el.Shadow(0, 12, 30, -20, ui.RGBA(0, 0, 0, 0.22))
 	}
 
+	// A dragged card is held inside a sane distance: the pile can be pulled
+	// aside to peek, but never far enough to leave an empty frame behind.
+	dx := a.deckDX
+	if dx > 180 {
+		dx = 180
+	} else if dx < -180 {
+		dx = -180
+	}
 	base := ui.Pose{Y: d * 22, Scale: 1 - 0.05*d, Fade: 0.05 * d}
-	if depth == 0 {
+	if flying {
+		el.AnimatePose(ui.Pose{XPercent: 130, Y: -14, Rotate: 14, Fade: 1},
+			ui.Animation{Duration: deckFly, Ease: ui.EaseIn})
+	} else if top {
 		switch {
-		case a.deckPhase == 1:
-			el.AnimatePose(ui.Pose{XPercent: 130, Y: -14, Rotate: 14, Fade: 1},
-				ui.Animation{Duration: deckFly, Ease: ui.EaseIn})
 		case a.deckDrag:
-			el.AnimatePose(ui.Pose{X: a.deckDX, Rotate: a.deckDX / 18}, design.Instant)
+			el.AnimatePose(ui.Pose{X: dx, Rotate: dx / 18}, design.Instant)
 		case a.deckPrevStage == 1:
 			el.AnimatePose(ui.Pose{XPercent: -130, Fade: 1}, design.Instant)
 			a.deckPrevStage = 2
@@ -270,7 +310,7 @@ func (a *App) deckCard(c *ui.Context, tk design.Palette, id string, depth int) {
 		}
 	} else {
 		if a.deckDrag {
-			base.X = a.deckDX * (0.34 - 0.10*d)
+			base.X = dx * (0.34 - 0.10*d)
 			el.AnimatePose(base, design.Instant)
 		} else {
 			el.AnimatePose(base, design.Settle)
@@ -278,62 +318,85 @@ func (a *App) deckCard(c *ui.Context, tk design.Palette, id string, depth int) {
 	}
 
 	el.Children(func() {
-		// Mastery as five stars. The filled ones light in a short run when a
-		// card reaches the top, so turning a card is a moment rather than a
-		// swap.
-		strength := cardState.Strength()
-		filled := int(math.Round(float64(strength) * 5))
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(3).Children(func() {
-			run := uint64(a.deckIdx+1) * 16
-			for s := 0; s < 5; s++ {
-				star := ui.Icon(c, lucide.Star()).FontSize(16)
-				if s < filled {
-					star.TextColor(tk.Warm)
-					if depth == 0 {
-						v := star.Keyframes("lit", []ui.Keyframe{
-							{Value: 0},
-							{At: time.Duration(70*s+1) * time.Millisecond, Value: 0},
-							{At: time.Duration(70*s+220) * time.Millisecond, Value: 1, Ease: ui.EaseOut},
-						}, ui.KeyframeOptions{Run: run})
-						star.Opacity(0.25+0.75*v).Scale(0.82+0.18*v, 0.82+0.18*v)
-					}
-				} else {
-					star.TextColor(tk.Border)
-				}
-			}
-			ui.Spacer(c).Grow(1)
-			label := "单词"
-			if w.POS != "" {
-				label += " · " + w.POS
-			}
-			text(c, label, design.SizeMicro, 500, tk.Faint).SingleLine().Ellipsis("…")
-		})
-
-		ui.Spacer(c).Grow(1)
-		text(c, w.EN, 34, 700, tk.Text).LineHeight(1.1)
-		text(c, w.ZH, design.SizeHeadline, 500, tk.Muted).LineHeight(1.3)
-		ui.Spacer(c).Grow(1)
-
-		name := a.Prog.Settings.Name
-		if name == "" {
-			name = "Lilt"
-		}
-		initial := "L"
-		if r := []rune(name); len(r) > 0 {
-			initial = string(r[0])
-		}
+		// The top line says what kind of word it is and why it is in the
+		// pile. A card that only showed a word would leave the learner to
+		// guess which of the due words this is.
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			avatar := ui.Box(c).Size(26, 26).Radius(13).Center().Background(accentTint(tk))
-			avatar.Children(func() {
-				text(c, initial, design.SizeCaption, 600, tk.Accent)
-			})
-			text(c, name, design.SizeCaption, 500, tk.Muted)
-			ui.Spacer(c).Grow(1)
-			if w.IPA != "" {
-				text(c, w.IPA, design.SizeMicro, 400, tk.Faint)
+			pos := w.POS
+			if pos == "" {
+				pos = "单词"
 			}
+			tag := ui.Row(c).Height(22).PaddingX(9).Radius(11).AlignItems(ui.Center).
+				Background(tk.Well)
+			tag.Children(func() {
+				text(c, pos, design.SizeMicro, 600, tk.Muted)
+			})
+			ui.Spacer(c).Grow(1)
+			text(c, deckStatus(cardState, now), design.SizeMicro, 500, tk.Faint).
+				SingleLine().NoWrap()
 		})
+
+		ui.Spacer(c).Grow(1)
+		text(c, w.EN, 36, 700, tk.Text).LineHeight(1.06)
+		if w.IPA != "" {
+			text(c, w.IPA, design.SizeCallout, 400, tk.Faint)
+		}
+		text(c, w.ZH, design.SizeHeadline, 500, tk.Muted).LineHeight(1.32)
+		ui.Spacer(c).Grow(1)
+
+		ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+		if w.Example != "" {
+			ui.Column(c).Gap(2).PaddingTop(10).Children(func() {
+				text(c, w.Example, design.SizeCaption, 400, tk.Muted).
+					LineHeight(1.4).SingleLine().Ellipsis("…")
+				if w.ExampleZH != "" {
+					text(c, w.ExampleZH, design.SizeMicro, 400, tk.Faint).
+						SingleLine().Ellipsis("…")
+				}
+			})
+		}
+
+		// Mastery as one quiet line rather than five stars: the card says
+		// how well the word is held without turning into a scoreboard.
+		strength := cardState.Strength()
+		filled := max(float32(3), strength*100)
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).PaddingTop(10).
+			Children(func() {
+				text(c, "掌握", design.SizeMicro, 500, tk.Faint)
+				track := ui.Box(c).Grow(1).Basis(0).Height(4).Radius(2).
+					Background(tk.Well)
+				track.Children(func() {
+					ui.Box(c).Height(4).Radius(2).WidthPercent(filled).
+						Background(tk.Accent)
+				})
+				text(c, itoa(int(math.Round(float64(strength*100))))+"%",
+					design.SizeMicro, 500, tk.Faint)
+			})
 	})
+}
+
+// deckStatus is the one line that says why a word is in the pile: due
+// today, overdue by a few days, or brought forward from a later day.
+func deckStatus(card domain.Card, now time.Time) string {
+	if card.State == domain.StateNew {
+		return "新词"
+	}
+	if card.Due == 0 {
+		return "待复习"
+	}
+	at := time.Unix(card.Due, 0)
+	if at.After(now) {
+		days := int(math.Ceil(at.Sub(now).Hours() / 24))
+		if days <= 1 {
+			return "明天复习"
+		}
+		return itoa(days) + " 天后复习"
+	}
+	days := int(now.Sub(at).Hours() / 24)
+	if days < 1 {
+		return "今天到期"
+	}
+	return itoa(days) + " 天前到期"
 }
 
 // deckNext sends the top card away and brings the next one up.
@@ -362,10 +425,14 @@ func (a *App) deckPrev() {
 func (a *App) deckInput(ev ui.InputEvent) bool {
 	switch ev.Kind {
 	case ui.InputPointerDown:
+		if a.deckPhase != 0 || a.deckPrevStage != 0 {
+			return false
+		}
 		a.deckPress = true
 		a.deckPressX = ev.X
 		a.deckDX, a.deckVX = 0, 0
 		a.deckLastAt = time.Now()
+		a.deckPressAt = a.deckLastAt
 		return true
 	case ui.InputPointerMove:
 		if !a.deckPress || a.deckPhase != 0 {
@@ -713,7 +780,7 @@ func (a *App) stats(c *ui.Context, tk design.Palette) {
 				a.bigStat(c, tk, itoa(len(a.Prog.Learned(now))), "学过的词", func() {
 					a.openWords(0)
 				})
-				a.bigStat(c, tk, itoa(a.Prog.TotalReviews()), "复习次数", nil)
+				a.bigStat(c, tk, itoa(a.Prog.TotalReviews()), "答题次数", nil)
 				// No answers yet is not zero percent right: leave the
 				// slot empty until there is something to measure.
 				acc := "—"

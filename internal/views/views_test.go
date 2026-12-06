@@ -272,6 +272,9 @@ func TestSettingsControlsWork(t *testing.T) {
 	if a.Prog.Settings.Appearance != "light" {
 		t.Errorf("appearance %q after choosing light", a.Prog.Settings.Appearance)
 	}
+	if !tt.HasText("卡片自动轮播") {
+		t.Error("settings has no card-carousel switch")
+	}
 }
 
 // TestReviewPageWithNothingDue is the empty state, which must still show
@@ -1197,8 +1200,8 @@ func TestBuildChipFliesInAndBack(t *testing.T) {
 	if len(a.sess.Built) != 1 {
 		t.Fatalf("clicking a piece put %d in the line, want 1", len(a.sess.Built))
 	}
-	if a.fly.stage == 0 {
-		t.Error("the piece did not fly into the line")
+	if a.chipRun[0] == 0 {
+		t.Error("the piece did not settle into the line")
 	}
 	time.Sleep(360 * time.Millisecond)
 	tt.Frame()
@@ -1209,8 +1212,8 @@ func TestBuildChipFliesInAndBack(t *testing.T) {
 	if len(a.sess.Built) != 0 {
 		t.Fatalf("clicking the placed piece left %d in the line, want 0", len(a.sess.Built))
 	}
-	if a.fly.stage == 0 {
-		t.Error("the piece did not fly back out")
+	if a.chipRun[0] != 2 {
+		t.Errorf("the piece did not go back out: run %d, want 2", a.chipRun[0])
 	}
 }
 
@@ -1326,6 +1329,46 @@ func TestAllWordsClosesFromOutside(t *testing.T) {
 	tt.Frame()
 	if a.dictAll {
 		t.Error("clicking the page behind the panel did not close it")
+	}
+}
+
+// TestReviewDeckTurnsWithoutABlankTop turns a two-card pile all the way
+// round. The card behind has to be at the top while the old one leaves; an
+// empty frame was what a fast flick used to show.
+func TestReviewDeckTurnsWithoutABlankTop(t *testing.T) {
+	a, tt := newTestApp(t)
+	now := time.Now()
+	for _, id := range []string{"water", "house"} {
+		c := a.Prog.Card(id)
+		c, _ = c.Review(domain.Good, now.AddDate(0, 0, -2))
+		a.Prog.Cards[id] = c
+	}
+	a.screen = ScreenReview
+	tt.Frame()
+	if a.deckLen != 2 {
+		t.Fatalf("the deck has %d cards, wanted 2", a.deckLen)
+	}
+
+	for i := 0; i < 5; i++ {
+		before := a.deckIdx
+		next := a.deckIDs[(a.deckIdx+1)%len(a.deckIDs)]
+		a.deckNext()
+		tt.Frame()
+		if a.deckPhase != 1 {
+			t.Fatalf("turn %d did not start a card leaving", i)
+		}
+		// The card coming up is drawn already, under the one leaving.
+		if !tt.HasText(domain.MustWord(next).EN) {
+			t.Errorf("turn %d shows no card coming up", i)
+		}
+		a.deckFlyAt = time.Now().Add(-time.Second)
+		tt.Frame()
+		if a.deckPhase != 0 {
+			t.Fatalf("turn %d never finished leaving", i)
+		}
+		if want := (before + 1) % len(a.deckIDs); a.deckIdx != want {
+			t.Errorf("turn %d moved to %d, want %d", i, a.deckIdx, want)
+		}
 	}
 }
 

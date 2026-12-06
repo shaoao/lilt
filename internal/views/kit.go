@@ -444,6 +444,26 @@ func stagger(e ui.Element, run uint64, i int) {
 	e.Opacity(v).Translate(0, (1-v)*10)
 }
 
+// typingCaret draws a soft caret at the end of a text field whose own caret
+// has been hidden with CaretWidth(0). It is placed by the measured width of
+// what has been typed, so it sits exactly after the last letter, and it
+// breathes rather than flickering: the field reads as alive, not as a
+// cursor being redrawn every half second.
+func (a *App) typingCaret(c *ui.Context, tk design.Palette, input ui.Element,
+	typed string, size, padX, top, height float32) {
+	if !input.Focused() {
+		return
+	}
+	w, _ := c.MeasureText(0, ui.Span{Text: typed, Size: size, Weight: 400})
+	caret := ui.Box(c).Key("caret").Absolute().Left(padX + w).Top(top).
+		Width(2).Height(height).Radius(1).Background(tk.Text)
+	v := caret.Keyframes("blink", []ui.Keyframe{
+		{Value: 1},
+		{At: 520 * time.Millisecond, Value: 0.08, Ease: ui.EaseInOut},
+	}, ui.KeyframeOptions{Repeat: ui.RepeatForever, Alternate: true, NonMotion: true})
+	caret.Opacity(v)
+}
+
 // gap is a spacer of a number of grid units.
 func gap(c *ui.Context, units float32) ui.Element {
 	return ui.Box(c).Height(design.Unit * units).Shrink(0)

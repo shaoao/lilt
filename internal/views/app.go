@@ -160,10 +160,15 @@ type App struct {
 	lookupUntil  time.Time
 	lookupH      float32
 
-	// The build exercise's moving pieces: the chip in flight, the rects
-	// the line left them at, and the chip being dragged.
-	fly        flyState
+	// The build exercise's moving pieces: the rects the line left the chips
+	// at, and the chip being dragged. chipRun is the per-token animation
+	// count: tapping a piece replays its landing, and only that piece's.
+	chipRun    map[int]uint64
 	buildKey   string
+	buildEnter uint64
+	// typeFocus makes the next spelling field take the keyboard, for the
+	// screenshot harness: a caret only shows in a focused field.
+	typeFocus  bool
 	builtRects []ui.Rect
 	dragRects  []ui.Rect
 	dragActive bool
@@ -189,7 +194,6 @@ type App struct {
 	// after the line has been walked. Changing the built slice during the
 	// walk would leave the loop reading a slot that the removal moved.
 	pendingToggle int
-	pendingFrom   ui.Rect
 
 	// appearance is "system", "light" or "dark", mirrored from the
 	// settings so the top bar can flip it without a page turn.
@@ -282,6 +286,7 @@ type App struct {
 	deckDX        float32
 	deckVX        float32
 	deckLastAt    time.Time
+	deckPressAt   time.Time
 }
 
 // matchHold is how long a finished matching board stays on screen before it
@@ -888,11 +893,19 @@ func (a *App) playThrough() {
 	}
 }
 
-// DebugExercise advances a running session to the first exercise of a
-// kind, for the screenshot harness.
 // DebugAccent sets the emphasis colour for the screenshot harness.
 func (a *App) DebugAccent(key string) {
 	a.Prog.Settings.Accent = key
+}
+
+// DebugType fills a spelling answer and asks its field to take the keyboard,
+// so a capture can show the caret.
+func (a *App) DebugType(typed string) {
+	if a.sess == nil {
+		return
+	}
+	a.sess.Typed = typed
+	a.typeFocus = true
 }
 
 // DebugBuilt places the first few pieces of a build exercise, for the

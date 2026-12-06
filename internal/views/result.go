@@ -18,16 +18,21 @@ import (
 func (a *App) resultView(c *ui.Context, tk design.Palette) {
 	r := a.result
 	ui.Column(c).Fill().Background(tk.Bg).Children(func() {
-		// A practice run is not a lesson: a burst of paper belongs to
-		// finishing something new, and it is also the most expensive thing
-		// on the page, which a page reached often should not pay for.
-		if r.LessonID != "review" {
+		// A practice run is not a lesson, and neither is the kind bench: a
+		// burst of paper belongs to finishing something new. It is also the
+		// most expensive thing on the page, which a page reached often
+		// should not pay for.
+		if r.LessonID != "review" && r.LessonID != "test" {
 			ink(c, tk, r.At)
 		}
 
 		ui.Box(c).Grow(1).Basis(0).Center().Children(func() {
 			col := ui.Column(c).MaxWidth(560).PaddingX(24).Gap(26).AlignItems(ui.Center)
-			design.RiseIn(c, col)
+			// The result replaces the run, so it settles from a nearly
+			// opaque pose: fading in from nothing made the page look as if
+			// the window had reloaded.
+			design.Enter(c, col, "resultoh", ui.Pose{Y: 8, Fade: 0.18},
+				ui.Animation{Duration: 240 * time.Millisecond, Ease: ui.EaseOut})
 			col.Children(func() {
 				ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					complete := "课时完成"

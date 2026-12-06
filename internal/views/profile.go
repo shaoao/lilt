@@ -50,16 +50,21 @@ func (a *App) profileCard(c *ui.Context, tk design.Palette) {
 				if name == "" {
 					name = "学习者"
 				}
-				input := ui.TextInput(c, &a.Prog.Settings.Name).
-					Height(28).PaddingX(6).Radius(6).FontSize(19).
-					Placeholder("你的名字")
-				input.Background(ui.Transparent).Border(0, ui.Transparent)
-				if input.Submitted() {
-					if a.Prog.Settings.Name == "" {
-						a.Prog.Settings.Name = "学习者"
+				field := ui.Box(c).FillWidth().Height(28)
+				field.Children(func() {
+					input := ui.TextInput(c, &a.Prog.Settings.Name).
+						FillWidth().Height(28).PaddingX(6).Radius(6).FontSize(19).
+						Placeholder("你的名字")
+					input.Background(ui.Transparent).Border(0, ui.Transparent)
+					input.CaretWidth(0)
+					if input.Submitted() {
+						if a.Prog.Settings.Name == "" {
+							a.Prog.Settings.Name = "学习者"
+						}
+						a.save()
 					}
-					a.save()
-				}
+					a.typingCaret(c, tk, input, a.Prog.Settings.Name, 19, 6, 3, 22)
+				})
 				_ = name
 				text(c, itoa(level)+" 级 · "+domain.LevelName(level),
 					design.SizeCaption, 500, tk.Muted)

@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.11"
+const Version = "0.1.12"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -47,6 +47,21 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 
 // Releases is the whole list, newest first.
 var Releases = []Release{
+	{
+		Version: "0.1.12",
+		Title:   "更顺的细节",
+		Changes: []Change{
+			{"优化", "复习卡片重做：去掉星星和提示，卡片上直接写着词性、到期状态、例句和掌握程度。"},
+			{"优化", "卡片堆翻页更稳：快速滑动不再出现空白卡，松手丢失时也会自己归位。"},
+			{"新功能", "设置新增「卡片自动轮播」开关，指针停上去时仍然暂停。"},
+			{"优化", "所有开关改成「关闭｜开启」的分段控件，和系统设置同一种读法。"},
+			{"优化", "统计页把「复习次数」改成「答题次数」：一课会把一个词问好几遍，这个数字本来就该按答题算。"},
+			{"新功能", "输入框的光标改成一条会呼吸的竖线，跟着文字平滑闪动。"},
+			{"新功能", "窗口会记住上次的位置和大小，下次打开就还在原处。"},
+			{"优化", "造句的词片落到句子里更利落：不再先隐藏再飞、不再跳动，也不会带着整行重新排队。"},
+			{"修复", "题型测试结束不再闪一下、也不再放礼花，直接安静地落到结果页。"},
+		},
+	},
 	{
 		Version: "0.1.11",
 		Title:   "顺手的细节",

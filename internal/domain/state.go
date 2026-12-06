@@ -51,15 +51,25 @@ type Settings struct {
 	// first. Three is enough to keep a learner's own colours at hand without
 	// turning the picker into a history.
 	AccentRecent []string `json:"accent_recent,omitempty"`
+	// DeckAuto lets the review deck turn itself. It is a pointer so a record
+	// written before the switch existed still reads as on: nil is the
+	// default, which is yes.
+	DeckAuto *bool `json:"deck_auto,omitempty"`
+}
+
+// DeckAutoOn reports whether the review deck turns itself.
+func (s Settings) DeckAutoOn() bool {
+	return s.DeckAuto == nil || *s.DeckAuto
 }
 
 // DefaultSettings is what a new learner starts with.
 func DefaultSettings() Settings {
 	hover := true
+	deckAuto := true
 	return Settings{
 		Appearance: "system", Rate: 150, SpeakOnOpen: true, Sound: true,
-		HoverSpeak: &hover,
-		Goal:       20, Name: "学习者", Book: BookIntro,
+		HoverSpeak: &hover, DeckAuto: &deckAuto,
+		Goal: 20, Name: "学习者", Book: BookIntro,
 		Accent: "ink", ReviewBatch: 20,
 	}
 }
@@ -504,7 +514,8 @@ func (p *Progress) AddStudy(d time.Duration) {
 // StudyMinutes is the whole time spent learning, in minutes.
 func (p *Progress) StudyMinutes() int { return int(p.StudySeconds / 60) }
 
-// TotalReviews is every answer ever given.
+// TotalReviews is every answer ever given: a lesson asks a word several
+// ways, so this counts answers rather than words.
 func (p *Progress) TotalReviews() int {
 	n := 0
 	for _, d := range p.Days {

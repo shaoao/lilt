@@ -111,7 +111,6 @@ func (a *App) sessionStarted(now time.Time) {
 	a.exiting = false
 	a.finishNext = false
 	a.saveEvery = 0
-	a.fly = flyState{token: -1}
 	a.buildKey = ""
 	a.pendingToggle = -1
 	a.dragActive = false
@@ -801,15 +800,27 @@ func (a *App) shListen(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 // to write the word from and not enough to guess it.
 func (a *App) shType(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 	a.headword(c, tk, ex.Head, ex.Sub, ex.Say)
-	input := ui.TextInput(c, &a.sess.Typed).Height(58).PaddingX(16).
-		Radius(design.RadiusField).FontSize(21).Placeholder("用英文写出来")
-	input.Background(tk.Surface).Border(1, tk.Border)
-	if a.sess.Phase != domain.PhaseAnswer {
-		input.Disabled(true)
-	}
-	if input.Submitted() && a.sess.CanSubmit() {
-		a.submit()
-	}
+	field := ui.Box(c).FillWidth().Height(58)
+	field.Children(func() {
+		input := ui.TextInput(c, &a.sess.Typed).FillWidth().Height(58).PaddingX(16).
+			Radius(design.RadiusField).FontSize(21).Placeholder("用英文写出来")
+		input.Background(tk.Surface).Border(1, tk.Border)
+		// The field's own caret is a hard blink; the one drawn under this
+		// one breathes, so a learner typing sees a cursor that follows the
+		// letters softly rather than a line snapping in and out.
+		input.CaretWidth(0)
+		if a.typeFocus {
+			input.Focus()
+			a.typeFocus = false
+		}
+		if a.sess.Phase != domain.PhaseAnswer {
+			input.Disabled(true)
+		}
+		if input.Submitted() && a.sess.CanSubmit() {
+			a.submit()
+		}
+		a.typingCaret(c, tk, input, a.sess.Typed, 21, 16, 16, 26)
+	})
 }
 
 // shFill asks for the word missing from a sentence.
@@ -840,23 +851,23 @@ func (a *App) shFill(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 
 // shBuild asks for a sentence from a bank of pieces.
 //
-// A piece does not appear in the line from nowhere: it travels there. The
-// line reserves no room for a word that has not been placed, so the
-// sentence reads exactly as far as it has been written, and the piece that
-// was tapped glides from where the finger left it to the place it will
-// read. The travel is a pose the compositor runs, so the eye follows it at
-// the window's frame rate however much of the page has to be built.
+// A tapped piece is placed at once, and settles where it will read with a
+// short rise and fade: the line never reserves room for a word that has not
+// been placed, and the word is never drawn somewhere it will not stay. The
+// settle is keyed to the token, so only the piece that moved plays it — the
+// rest of the row stands still.
 func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 	s := a.sess
 	if a.buildKey != ex.ID {
 		a.buildKey = ex.ID
+		a.buildEnter++
 		a.builtRects = nil
 		a.dragRects = nil
 		a.dragActive = false
 		a.dragFrom, a.dragTo = -1, -1
 		a.pressSet, a.pressKey = false, -1
 		a.pendingToggle = -1
-		a.fly = flyState{token: -1}
+		a.chipRun = map[int]uint64{}
 	}
 
 	text(c, ex.Head, design.SizeTitle, 700, tk.Text).LineHeight(1.28)
@@ -889,15 +900,18 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 				tc.Translate(a.dragDX, a.dragDY).Opacity(0.96).
 					Shadow(0, 10, 24, -8, ui.RGBA(0, 0, 0, 0.35))
 				a.dragBuiltX, a.dragBuiltY = a.dragDX, a.dragDY
-			}
-			if a.fly.stage > 0 && a.fly.token == i {
-				a.flyPose(c, tc)
+			} else {
+				// A piece lands where it will read from the first frame it
+				// is drawn. The settle is a short rise and fade over that
+				// place, not a journey from somewhere else, so the line
+				// never shows a gap or a word in the wrong spot.
+				a.chipLand(tc, i)
 			}
 			if clicked && s.Phase == domain.PhaseAnswer && !a.dragMoved && a.pendingToggle < 0 {
 				// Taking a piece out changes the very slice this loop is
 				// walking. The change waits until the walk is over; the
 				// piece still leaves on this frame's click.
-				a.pendingToggle, a.pendingFrom = i, bounds
+				a.pendingToggle = i
 			}
 		}
 		if len(s.Built) == 0 {
@@ -913,7 +927,7 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 		a.applyDrag()
 	}
 	if a.pendingToggle >= 0 {
-		a.startFly(a.pendingToggle, a.pendingFrom)
+		a.chipRun[a.pendingToggle]++
 		s.ToggleToken(a.pendingToggle)
 		a.pendingToggle = -1
 	}
@@ -924,7 +938,6 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 		text(c, "词片", design.SizeMicro, 600, tk.Faint).LetterSpacing(1)
 		bank := ui.Row(c).Wrap().FillWidth().Gap(8).PaddingTop(2)
 		bank.Children(func() {
-			n := 0
 			for i, tok := range ex.Tokens {
 				if s.Appended(i) {
 					// The slot stays where it was. A word that is taken
@@ -937,21 +950,21 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 						Border(1, ui.Transparent)
 					slot.Children(func() { text(c, tok, design.SizeBody, 500, tk.Text) })
 					slot.Opacity(0)
-					n++
 					placed++
 					continue
 				}
 				tc, clicked := tokenChip(c, tk, tok, true, "bank"+itoa(i))
-				// A piece on its way back is drawn by its travel, not by
-				// the bank's entrance.
-				if a.fly.stage > 0 && a.fly.token == i {
-					a.flyPose(c, tc)
+				if a.chipRun[i] > 0 {
+					// A piece coming back settles into its old place.
+					a.chipLand(tc, i)
 				} else {
-					stagger(tc, uint64(s.Done)*100+2, n)
+					// The entrance is dealt by the token's own place, not by
+					// how many pieces are still in the bank: taking one piece
+					// out must not make the rest of the row deal itself again.
+					stagger(tc, a.buildEnter, i)
 				}
-				n++
 				if clicked && s.Phase == domain.PhaseAnswer {
-					a.startFly(i, tc.LayoutBounds())
+					a.chipRun[i]++
 					s.ToggleToken(i)
 				}
 			}
@@ -962,55 +975,22 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 	})
 }
 
-// flyStage is where a moving piece is in its travel: 0 at rest, 1 waiting
-// for its box to be laid out, 2 at the place it came from, 3 on its way.
-type flyState struct {
-	token int
-	from  ui.Rect
-	stage int
-	at    time.Time
-}
-
-// startFly remembers where a tapped piece was, so the chip that receives it
-// can be seen leaving that spot.
-func (a *App) startFly(token int, from ui.Rect) {
-	a.fly.token, a.fly.from, a.fly.stage = token, from, 1
-	a.fly.at = time.Now()
-}
-
-// flyPose carries the chip a tapped piece is moving into. The piece is laid
-// out at once, so the sentence is already its final length; only the chip
-// has to be seen travelling. Its resting place is read a frame after the
-// layout knows it, and the travel itself is a pose the compositor runs, so
-// the app's building does not stand between the eye and the motion.
-func (a *App) flyPose(c *ui.Context, tc ui.Element) {
-	if a.fly.stage == 0 {
+// chipLand settles a piece that has just been placed or put back. It is a
+// keyframe sequence on translation and opacity rather than a pose, so the
+// piece stands in its final place from the first frame the line draws it:
+// nothing is hidden for a layout pass, and nothing starts from a position
+// that was only guessed at. Only the token that moved replays, because the
+// run is counted per token.
+func (a *App) chipLand(e ui.Element, token int) {
+	if design.Still() {
 		return
 	}
-	if time.Since(a.fly.at) > time.Second {
-		a.fly.stage = 0
-		return
-	}
-	switch a.fly.stage {
-	case 1:
-		// The chip is in the tree for the first time this frame: its box
-		// is the previous frame's, which does not have it. Let it lay out.
-		tc.Opacity(0)
-		a.fly.stage = 2
-		c.AnimationFrame()
-	case 2:
-		to := tc.LayoutBounds()
-		if to.W <= 0 {
-			tc.Opacity(0)
-			c.AnimationFrame()
-			return
-		}
-		tc.AnimatePose(ui.Pose{X: a.fly.from.X - to.X, Y: a.fly.from.Y - to.Y}, design.Instant)
-		a.fly.stage = 3
-		c.Invalidate()
-	default:
-		tc.AnimatePose(ui.Pose{}, design.Settle)
-	}
+	v := e.Keyframes("land", []ui.Keyframe{
+		{Value: 0},
+		{At: time.Millisecond, Value: 0},
+		{At: 190 * time.Millisecond, Value: 1, Ease: ui.EaseOut},
+	}, ui.KeyframeOptions{Run: a.chipRun[token]})
+	e.Translate(0, (1-v)*7).Opacity(0.4 + 0.6*v)
 }
 
 // chipInput tracks one placed word through a press: a small movement is a

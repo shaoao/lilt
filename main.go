@@ -7,6 +7,7 @@
 package main
 
 import (
+	"encoding/json"
 	"log"
 	"os"
 	"path/filepath"
@@ -54,6 +55,23 @@ func main() {
 
 	mygo.App.WhenReady(func() {
 		w, h := 1180, 820
+		// The window opens where it was left: a learner who moved it to the
+		// side of the screen should not have to move it again every launch.
+		opts := mygo.WindowOptions{
+			Title:                "Lilt",
+			MinWidth:             900,
+			MinHeight:            640,
+			TitleBarStyle:        mygo.TitleBarHidden,
+			TrafficLightPosition: &mygo.Point{X: 16, Y: 20},
+			// The window's own colour, so the first frame does not flash
+			// the wrong way round before the view draws.
+			BackgroundColor: "light-dark(#f4f4f6, #000000)",
+			Content:         ui.View(app.View),
+		}
+		if saved, ok := loadWindow(); ok {
+			w, h = saved.W, saved.H
+			opts.Position = &mygo.Point{X: saved.X, Y: saved.Y}
+		}
 		// A capture can ask for a taller window, which is how a long page
 		// is looked at whole instead of a screen at a time.
 		if size := os.Getenv("LILT_SIZE"); size != "" {
@@ -66,19 +84,9 @@ func main() {
 				}
 			}
 		}
-		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:                "Lilt",
-			Width:                w,
-			Height:               h,
-			MinWidth:             900,
-			MinHeight:            640,
-			TitleBarStyle:        mygo.TitleBarHidden,
-			TrafficLightPosition: &mygo.Point{X: 16, Y: 20},
-			// The window's own colour, so the first frame does not flash
-			// the wrong way round before the view draws.
-			BackgroundColor: "light-dark(#f4f4f6, #000000)",
-			Content:         ui.View(app.View),
-		})
+		opts.Width, opts.Height = w, h
+		win := mygo.NewWindow(opts)
+		rememberWindow(win)
 		debug(win, app)
 	})
 
@@ -117,6 +125,65 @@ func booksPath() string {
 		return filepath.Join(dir, "lilt", "books")
 	}
 	return ""
+}
+
+// windowState is the rectangle the window was last left at.
+type windowState struct {
+	X, Y, W, H int
+}
+
+// windowPath sits beside the learner's record, so the two travel together.
+func windowPath() string {
+	return filepath.Join(filepath.Dir(statePath()), "window.json")
+}
+
+// loadWindow reads the last place the window was left. A missing or
+// unusable file simply means "open where the system puts it".
+func loadWindow() (windowState, bool) {
+	b, err := os.ReadFile(windowPath())
+	if err != nil {
+		return windowState{}, false
+	}
+	var s windowState
+	if json.Unmarshal(b, &s) != nil || s.W < 900 || s.H < 640 {
+		return windowState{}, false
+	}
+	return s, true
+}
+
+// rememberWindow writes the window's place a moment after it stops moving,
+// and once more as it closes. A move fires continuously while dragging, so
+// writing on every event would be a file write per frame.
+func rememberWindow(win *mygo.Window) {
+	if os.Getenv("LILT_CAPTURE") != "" {
+		return
+	}
+	var timer *time.Timer
+	save := func() {
+		b := win.Bounds()
+		if b.Width < 900 || b.Height < 640 {
+			return
+		}
+		data, err := json.Marshal(windowState{X: b.X, Y: b.Y, W: b.Width, H: b.Height})
+		if err == nil {
+			_ = os.MkdirAll(filepath.Dir(windowPath()), 0o755)
+			_ = os.WriteFile(windowPath(), data, 0o644)
+		}
+	}
+	debounce := func() {
+		if timer != nil {
+			timer.Stop()
+		}
+		timer = time.AfterFunc(500*time.Millisecond, save)
+	}
+	win.OnMove(debounce)
+	win.OnResize(debounce)
+	win.OnClose(func(*mygo.CloseEvent) {
+		if timer != nil {
+			timer.Stop()
+		}
+		save()
+	})
 }
 
 // debug drives the app from the environment, for the screenshot harness:
@@ -178,6 +245,9 @@ func debug(win *mygo.Window, app *views.App) {
 	}
 	if n, err := strconv.Atoi(os.Getenv("LILT_BUILT")); err == nil && n > 0 {
 		app.DebugBuilt(n)
+	}
+	if typed := os.Getenv("LILT_TYPED"); typed != "" {
+		app.DebugType(typed)
 	}
 	if os.Getenv("LILT_EXIT") != "" {
 		app.DebugExitAsk()
