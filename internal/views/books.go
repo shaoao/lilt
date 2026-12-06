@@ -427,8 +427,7 @@ func (a *App) dictPage(c *ui.Context, tk design.Palette) {
 func (a *App) previewWord(c *ui.Context, tk design.Palette, w domain.Word) {
 	ui.Column(c).Grow(1).Basis(0).Gap(2).MinHeight(38).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-			head := text(c, w.EN, design.SizeBody, 600, tk.Text).SingleLine().NoWrap()
-			a.hoverWord(c, tk, w.EN, head)
+			text(c, w.EN, design.SizeBody, 600, tk.Text).SingleLine().NoWrap()
 			if w.IPA != "" {
 				text(c, w.IPA, design.SizeMicro, 400, tk.Faint).SingleLine().NoWrap()
 			}
@@ -447,6 +446,7 @@ func (a *App) allWords(c *ui.Context, tk design.Palette, d domain.Dict) {
 	close := func() {
 		a.dictAll = false
 		a.dictQuery = ""
+		a.lookupOn = false
 	}
 	// Two layers: the frost, then the sheet. A blur paints over what was
 	// painted before it, backgrounds included, so the panel cannot live in
@@ -545,7 +545,7 @@ func (a *App) allWordsBody(c *ui.Context, tk design.Palette, d domain.Dict) {
 		})
 	}).Grow(1).Basis(0).Padding(0, 12)
 	ui.Box(c).Shrink(0).Padding(0, 20, 14, 20).Children(func() {
-		text(c, "输入单词或中文搜索 · 点喇叭朗读",
+		text(c, "输入单词或中文搜索 · 例句里的词可以停留查看",
 			design.SizeMicro, 400, tk.Faint)
 	})
 }
@@ -559,8 +559,7 @@ func (a *App) allWordsCell(c *ui.Context, tk design.Palette, id string) {
 	card := a.Prog.Card(w.EN)
 	ui.Column(c).Grow(1).Basis(0).Padding(9, 12, 10, 12).Gap(2).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-			head := text(c, w.EN, design.SizeBody, 600, tk.Text).SingleLine().NoWrap()
-			a.hoverWord(c, tk, w.EN, head)
+			text(c, w.EN, design.SizeBody, 600, tk.Text).SingleLine().NoWrap()
 			if _, clicked := speakerButton(c, tk, 22); clicked {
 				a.say(w.EN)
 			}
@@ -576,7 +575,9 @@ func (a *App) allWordsCell(c *ui.Context, tk design.Palette, id string) {
 		})
 		text(c, w.Gloss(), design.SizeCaption, 400, tk.Muted).SingleLine().Ellipsis("…")
 		if w.Example != "" {
-			text(c, w.Example, design.SizeMicro, 400, tk.Faint).SingleLine().Ellipsis("…")
+			// Only the example is a place to look words up: the headword
+			// is already the entry, and hovering it would say nothing new.
+			a.englishLineOne(c, tk, w.Example, design.SizeMicro, 400, tk.Faint)
 		}
 	})
 }

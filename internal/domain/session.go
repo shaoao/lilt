@@ -346,7 +346,7 @@ func (s *Session) CanSubmit() bool {
 	switch ex.Kind {
 	case KindIntro:
 		return true
-	case KindTypeEN, KindSpell:
+	case KindTypeEN:
 		return strings.TrimSpace(s.Typed) != ""
 	case KindBuild:
 		return len(s.Built) > 0
@@ -367,7 +367,7 @@ func (s *Session) CorrectNow() bool {
 	switch ex.Kind {
 	case KindIntro:
 		return true
-	case KindTypeEN, KindSpell:
+	case KindTypeEN:
 		return norm(s.Typed) == norm(ex.AnswerText)
 	case KindBuild:
 		return norm(s.BuiltSentence()) == norm(strings.Join(ex.Solution, " "))

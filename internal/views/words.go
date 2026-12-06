@@ -66,6 +66,11 @@ func (a *App) wordsPage(c *ui.Context, tk design.Palette) {
 				return
 			}
 
+			// How many one sitting takes on is a choice, not a number the
+			// button decides alone: it is shown here, beside the button it
+			// changes, so the two never disagree.
+			a.reviewBatchRow(c, tk)
+
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 				text(c, itoa(len(filtered))+" 个", design.SizeCaption, 600, tk.Muted)
 				ui.Spacer(c).Grow(1)

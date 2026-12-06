@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
@@ -104,13 +105,14 @@ func (a *App) sessionStarted(now time.Time) {
 	a.runAt = time.Time{}
 	a.matchAt = time.Time{}
 	a.lookupOn = false
-	a.lookupOut = time.Time{}
 	a.lookupH = 0
 	a.exitAsk = false
+	a.exiting = false
 	a.finishNext = false
 	a.saveEvery = 0
-	a.fly = nil
+	a.fly = flyState{token: -1}
 	a.buildKey = ""
+	a.pendingToggle = -1
 	a.dragActive = false
 	a.studyMark = now
 	a.xpAtStart = a.Prog.XP
@@ -282,25 +284,31 @@ func (a *App) bankStudy() {
 	a.studyMark = time.Now()
 }
 
-// leaveLesson ends a run without finishing it; what was answered is kept.
-// The end itself happens on the next frame, so the frame that caught the
-// click can finish drawing.
-func (a *App) leaveLesson() {
-	a.leaving = true
-}
-
 // lesson is the whole window while a run is on.
 func (a *App) lesson(c *ui.Context, tk design.Palette) {
 	s := a.sess
 	if s == nil {
 		return
 	}
-	ui.Column(c).Fill().Background(tk.Bg).Children(func() {
+	root := ui.Column(c).Fill().Background(tk.Bg)
+	if a.exiting {
+		// Leaving contracts the page towards its middle, the way a sheet
+		// is pulled away: two builds, so the first pose is home and the
+		// second is the animation the compositor runs.
+		started := ui.Local(root, "contract", func() bool { return false })
+		if started != nil && !*started {
+			root.AnimatePose(ui.Pose{}, design.Instant)
+			*started = true
+			c.Invalidate()
+		} else {
+			root.AnimatePose(ui.Pose{Scale: 0.93, Fade: 1}, design.Cross)
+		}
+	}
+	root.Children(func() {
 		a.lessonBar(c, tk, s)
 		a.question(c, tk)
 		a.foot(c, tk)
 		a.runToast(c, tk)
-		a.flyLayer(c, tk)
 		a.exitSheet(c, tk)
 	})
 }
@@ -317,9 +325,14 @@ func (a *App) lessonBar(c *ui.Context, tk design.Palette, s *domain.Session) {
 		close.Label("关闭课时")
 		smallTip(c, tk, close, "关闭课时")
 		if clicked {
-			// Closing mid-lesson asks first. The session is not thrown
-			// away until the learner says so.
-			a.exitAsk = true
+			// Only a learner who has already answered something has
+			// progress to lose; before that, closing is just closing, and
+			// the page contracts away without asking.
+			if s.Correct+s.Wrong >= 3 {
+				a.exitAsk = true
+			} else {
+				a.beginExit(c)
+			}
 		}
 		ui.Box(c).Grow(1).Children(func() {
 			bar(c, tk, s.Progress(), "lesson")
@@ -387,10 +400,6 @@ func (a *App) question(c *ui.Context, tk design.Palette) {
 				a.shBuild(c, tk, ex)
 			case domain.KindMatch:
 				a.shMatch(c, tk, ex)
-			case domain.KindOdd:
-				a.shOdd(c, tk, ex)
-			case domain.KindSpell:
-				a.shSpell(c, tk, ex)
 			}
 		})
 	})
@@ -458,13 +467,12 @@ func (a *App) hoverWord(c *ui.Context, tk design.Palette, token string, e ui.Ele
 // hoverHit is hoverWord for an entry already resolved, which a phrase is:
 // its card belongs to three words at once and cannot be looked up from one.
 func (a *App) hoverHit(c *ui.Context, tk design.Palette, hit domain.Hit, e ui.Element) ui.Element {
-	if a.sess == nil {
+	if a.sess == nil && !a.dictAll {
 		return e
 	}
 	now := time.Now()
 	if e.Hovered() {
 		a.lookupOn = true
-		a.lookupOut = time.Time{}
 		a.lookupHit = hit
 		a.lookupAnchor = e.Bounds()
 		a.lookupUntil = now.Add(220 * time.Millisecond)
@@ -490,56 +498,55 @@ func (a *App) emphasize(e ui.Element, tk design.Palette) ui.Element {
 // built below the word by default, can be entered by the pointer without
 // vanishing, and closes only after the pointer has left both the word and
 // the card.
+//
+// The layer itself is built on every frame, even with no card in it: a card
+// that is no longer asked for then leaves with its own exit transition,
+// which the compositor runs as a single copy. Closing it by rebuilding a
+// shrinking card every frame was what made the retreat stutter.
 func (a *App) lookupLayer(c *ui.Context, tk design.Palette) {
-	// Looking a word up belongs to learning. Other pages show their words
-	// without a card, and a card left over from a lesson is cleared here.
-	if !a.lookupOn || a.sess == nil {
-		return
-	}
-	now := time.Now()
-	closing := false
-	out := float32(0)
-	if now.After(a.lookupUntil) {
-		if a.lookupOut.IsZero() {
-			a.lookupOut = now
-			c.AnimationFrame()
-		}
-		out = float32(now.Sub(a.lookupOut)) / float32(160*time.Millisecond)
-		if out >= 1 {
-			a.lookupOn = false
-			a.lookupOut = time.Time{}
+	ui.Overlay(c, func() {
+		// Looking a word up belongs to learning, and to the example
+		// sentences of the whole word list. A card left over from a lesson
+		// is cleared when neither is on screen.
+		if !a.lookupOn || a.lookupHit.Word.EN == "" {
 			return
 		}
-		c.AnimationFrame()
-		closing = true
-	} else {
-		a.lookupOut = time.Time{}
-	}
-	// The card keeps asking for frames while it is open. Its life is the
-	// grace period, and a still pointer sends no events to notice it.
-	c.AnimationFrame()
-
-	const width = 320.0
-	height := a.lookupH
-	if height <= 0 {
-		height = 176
-	}
-	winW, winH := c.Size()
-	x := a.lookupAnchor.X
-	x = min(max(x, 12), max(12, winW-width-12))
-
-	y := a.lookupAnchor.Y + a.lookupAnchor.H + 10
-	if y+height > winH-12 {
-		// No room below: the card goes above the word, which is only a
-		// fallback. The normal reading is downward.
-		if above := a.lookupAnchor.Y - height - 10; above >= 12 {
-			y = above
-		} else {
-			y = max(12, winH-height-12)
+		if a.sess == nil && !a.dictAll {
+			a.lookupOn = false
+			return
 		}
-	}
+		now := time.Now()
+		if !now.Before(a.lookupUntil) {
+			// The pointer has left the word and the card for the whole
+			// grace period. Not building the card lets its exit copy
+			// retreat on its own.
+			a.lookupOn = false
+			return
+		}
+		// A frame when the grace runs out, so a still pointer cannot leave
+		// the card on screen: a still pointer sends no events to notice it.
+		c.After(time.Until(a.lookupUntil) + time.Millisecond)
 
-	ui.Overlay(c, func() {
+		const width = 320.0
+		height := a.lookupH
+		if height <= 0 {
+			height = 176
+		}
+		winW, winH := c.Size()
+		x := a.lookupAnchor.X
+		x = min(max(x, 12), max(12, winW-width-12))
+
+		y := a.lookupAnchor.Y + a.lookupAnchor.H + 10
+		if y+height > winH-12 {
+			// No room below: the card goes above the word, which is only a
+			// fallback. The normal reading is downward.
+			if above := a.lookupAnchor.Y - height - 10; above >= 12 {
+				y = above
+			} else {
+				y = max(12, winH-height-12)
+			}
+		}
+
 		card := ui.Column(c).Absolute().Left(x).Top(y).Width(width).
 			Padding(14).Radius(14).Background(tk.Surface)
 		if !tk.Dark {
@@ -558,15 +565,14 @@ func (a *App) lookupLayer(c *ui.Context, tk design.Palette) {
 			a.lookupH = h
 		}
 		// It arrives from just above its resting place, which reads as
-		// coming out of the word rather than as a panel being switched on.
-		// When the pointer has left, it retreats the same way rather than
-		// being switched off.
-		if closing {
-			t := min(max(out, 0), 1)
-			card.AnimatePose(ui.Pose{Y: -8 * t, Scale: 1 - 0.04*t, Fade: 1 - t}, design.Snap)
-		} else {
-			design.Enter(c, card, "lookup·"+a.lookupHit.Display, ui.Pose{Y: -7, Scale: 0.98, Fade: 1}, design.Settle)
-		}
+		// coming out of the word rather than as a panel being switched on;
+		// its exit runs the same short retreat over one compositor copy.
+		card.Transition(ui.ElementTransition{
+			ExitDuration: 150 * time.Millisecond,
+			ExitEase:     ui.EaseOut,
+			Exit:         &ui.Motion{Y: -7, Scale: 0.98, Opacity: 0},
+		})
+		design.Enter(c, card, "lookup·"+a.lookupHit.Display, ui.Pose{Y: -7, Scale: 0.98, Fade: 1}, design.Settle)
 		card.Children(func() {
 			a.lookupCard(c, tk, a.lookupHit)
 		})
@@ -633,8 +639,24 @@ func (a *App) lookupCard(c *ui.Context, tk design.Palette, hit domain.Hit) {
 // is set as one piece, so "look after" is one thing to learn rather than
 // two words that each mean something else.
 func (a *App) englishLine(c *ui.Context, tk design.Palette, s string, size float32, weight int, col ui.Color) ui.Element {
-	row := ui.Row(c).Wrap().FillWidth().AlignItems(ui.Start).
-		AlignContent(ui.Start).Gap(size * 0.28)
+	return a.englishLineAt(c, tk, s, size, weight, col, true)
+}
+
+// englishLineOne is the same line cut to a single row, for a list where a
+// wrapped sentence would change the height of the row it sits in. The
+// words are still separate targets, so the example stays a thing to look
+// words up in.
+func (a *App) englishLineOne(c *ui.Context, tk design.Palette, s string, size float32, weight int, col ui.Color) ui.Element {
+	return a.englishLineAt(c, tk, s, size, weight, col, false)
+}
+
+func (a *App) englishLineAt(c *ui.Context, tk design.Palette, s string, size float32, weight int, col ui.Color, wrap bool) ui.Element {
+	row := ui.Row(c).FillWidth().Gap(size * 0.28)
+	if wrap {
+		row = row.Wrap().AlignItems(ui.Start).AlignContent(ui.Start)
+	} else {
+		row = row.AlignItems(ui.Center).Clip()
+	}
 	row.Children(func() {
 		fields := strings.Fields(s)
 		for i := 0; i < len(fields); {
@@ -752,42 +774,6 @@ func (a *App) shListen(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 	a.options(c, tk, ex)
 }
 
-// shOdd asks which of four words is not like the other three. There is no
-// headword: the question is about the set, and showing one would pick a side.
-func (a *App) shOdd(c *ui.Context, tk design.Palette, ex domain.Exercise) {
-	ui.Column(c).Gap(8).Padding(16, 18).Radius(design.RadiusCard).
-		Background(tk.Surface).Border(1, tk.Border).Children(func() {
-		text(c, "这些词里，哪一个和其他三个不是一类？", design.SizeBody, 500, tk.Text)
-		if ex.Body != "" {
-			text(c, ex.Body, design.SizeCaption, 400, tk.Muted)
-		}
-	})
-	a.options(c, tk, ex)
-}
-
-// shSpell shows a sentence with the word cut to its first letter, and asks
-// for the whole word. The sentence carries the meaning; the letter carries
-// the spelling.
-func (a *App) shSpell(c *ui.Context, tk design.Palette, ex domain.Exercise) {
-	ui.Column(c).Gap(10).Padding(18, 20).Radius(design.RadiusCard).
-		Background(tk.Surface).Border(1, tk.Border).Children(func() {
-		line := a.englishLine(c, tk, ex.Head, design.SizeHeadline, 600, tk.Text)
-		_ = line
-		if ex.Body != "" {
-			text(c, ex.Body, design.SizeCaption, 400, tk.Muted)
-		}
-	})
-	input := ui.TextInput(c, &a.sess.Typed).Height(58).PaddingX(16).
-		Radius(design.RadiusField).FontSize(21).Placeholder("补全这个单词")
-	input.Background(tk.Surface).Border(1, tk.Border)
-	if a.sess.Phase != domain.PhaseAnswer {
-		input.Disabled(true)
-	}
-	if input.Submitted() && a.sess.CanSubmit() {
-		a.submit()
-	}
-}
-
 // shType asks for the spelling. Typing is the hardest thing a lesson asks
 // for, so the hint gives the part of speech and the sound, which is enough
 // to write the word from and not enough to guess it.
@@ -832,40 +818,38 @@ func (a *App) shFill(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 
 // shBuild asks for a sentence from a bank of pieces.
 //
-// A piece does not appear in the line: it travels there. Clicking it in the
-// bank throws it into its slot, clicking it in the line throws it back, and
-// a piece already placed can be dragged into another place. The motion is
-// the feedback: it says where the word went and that the page is a thing
-// you can move.
+// A piece does not appear in the line from nowhere: it travels there. The
+// line reserves no room for a word that has not been placed, so the
+// sentence reads exactly as far as it has been written, and the piece that
+// was tapped glides from where the finger left it to the place it will
+// read. The travel is a pose the compositor runs, so the eye follows it at
+// the window's frame rate however much of the page has to be built.
 func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 	s := a.sess
 	if a.buildKey != ex.ID {
 		a.buildKey = ex.ID
-		a.bankRects = map[string]ui.Rect{}
 		a.builtRects = nil
 		a.dragRects = nil
 		a.dragActive = false
 		a.dragFrom, a.dragTo = -1, -1
-		a.fly = nil
+		a.pressSet, a.pressKey = false, -1
+		a.pendingToggle = -1
+		a.fly = flyState{token: -1}
 	}
 
 	text(c, ex.Head, design.SizeTitle, 700, tk.Text).LineHeight(1.28)
 
-	// The line being built. It keeps its height when empty so the bank
-	// below does not jump as the first piece lands: a slot you can see
-	// waiting is an invitation, a gap that grows is a page moving under
-	// your hand.
-	line := ui.Row(c).Wrap().FillWidth().MinHeight(64).Gap(8).Padding(12).
-		AlignContent(ui.Start).AlignItems(ui.Center).Radius(12)
-	line.BorderWidth(1.5, 1.5, 1.5, 1.5).BorderColor(tk.Border).
-		BorderStyle(ui.BorderDashed)
-	a.lineRect = line.LayoutBounds()
+	// The line being built: only as tall as what is in it, with no outlined
+	// slot waiting for a word. Its height is kept at one chip even when
+	// empty, so the bank below never jumps; an empty line is a hint, not a
+	// hole.
+	line := ui.Row(c).Wrap().FillWidth().MinHeight(40).Gap(8).
+		AlignContent(ui.Start).AlignItems(ui.Center)
 	a.builtRects = a.builtRects[:0]
-
 	line.Children(func() {
 		for k, i := range s.Built {
-			chip, clicked := tokenChip(c, tk, ex.Tokens[i], false, "built"+itoa(i))
-			bounds := chip.LayoutBounds()
+			tc, clicked := tokenChip(c, tk, ex.Tokens[i], false, "built"+itoa(i))
+			bounds := tc.LayoutBounds()
 			a.builtRects = append(a.builtRects, bounds)
 
 			// Dragging is read from the chip's own pointer stream. Asking
@@ -873,30 +857,25 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 			// toolkit treat every click as a drag, and the click stops
 			// arriving; handling the press directly keeps both gestures
 			// whole, and the click still comes from Clicked.
-			chip.HandleInput(func(ev ui.InputEvent) bool {
-				return a.chipInput(ev, k, i, chip)
+			tc.HandleInput(func(ev ui.InputEvent) bool {
+				return a.chipInput(ev, k, i)
 			})
 			if a.dragActive && a.dragKey == i {
-				chip.Translate(a.dragDX, a.dragDY).Opacity(0.94)
+				// Lift it, but do not scale it: the pointer's position
+				// arrives in the chip's scaled axes, and a scale would make
+				// the piece drift a little behind the hand.
+				tc.Translate(a.dragDX, a.dragDY).Opacity(0.96).
+					Shadow(0, 10, 24, -8, ui.RGBA(0, 0, 0, 0.35))
+				a.dragBuiltX, a.dragBuiltY = a.dragDX, a.dragDY
 			}
-
-			// The piece that just landed gets one small nod, which is
-			// what tells the eye where it went.
-			if k == len(s.Built)-1 && !a.dragActive {
-				pop := chip.Keyframes("land", []ui.Keyframe{
-					{Value: 0.94},
-					{At: 200 * time.Millisecond, Value: 1, Ease: ui.EaseOut},
-				}, ui.KeyframeOptions{Run: uint64(len(s.Built))})
-				chip.Scale(pop, pop)
+			if a.fly.stage > 0 && a.fly.token == i {
+				a.flyPose(c, tc)
 			}
-			if clicked && s.Phase == domain.PhaseAnswer && !a.dragMoved {
-				from := bounds
-				to := a.bankRects["bank"+itoa(i)]
-				if to.W <= 0 {
-					to = ui.Rect{X: from.X, Y: from.Y + 120, W: from.W, H: from.H}
-				}
-				a.startFlight(ex.Tokens[i], from, to)
-				s.ToggleToken(i)
+			if clicked && s.Phase == domain.PhaseAnswer && !a.dragMoved && a.pendingToggle < 0 {
+				// Taking a piece out changes the very slice this loop is
+				// walking. The change waits until the walk is over; the
+				// piece still leaves on this frame's click.
+				a.pendingToggle, a.pendingFrom = i, bounds
 			}
 		}
 		if len(s.Built) == 0 {
@@ -904,12 +883,17 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 		}
 	})
 
-	// A drag that ended this frame is applied after the line is walked,
-	// so the slice is never changed under the loop that is reading it.
-	// The slots it chooses from are the previous frame's, which are the
-	// only ones that describe the whole line while it is being walked.
+	// A drag that ended this frame is applied after the line is walked, so
+	// the slice is never changed under the loop that is reading it. The
+	// slots it chooses from are the previous frame's, which are the only
+	// ones that describe the whole line while it is being walked.
 	if a.dragFrom >= 0 && a.dragTo >= 0 {
 		a.applyDrag()
+	}
+	if a.pendingToggle >= 0 {
+		a.startFly(a.pendingToggle, a.pendingFrom)
+		s.ToggleToken(a.pendingToggle)
+		a.pendingToggle = -1
 	}
 	a.dragRects = append(a.dragRects[:0], a.builtRects...)
 
@@ -922,16 +906,17 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 				if s.Appended(i) {
 					continue
 				}
-				chip, clicked := tokenChip(c, tk, tok, true, "bank"+itoa(i))
-				if a.bankRects == nil {
-					a.bankRects = map[string]ui.Rect{}
+				tc, clicked := tokenChip(c, tk, tok, true, "bank"+itoa(i))
+				// A piece on its way back is drawn by its travel, not by
+				// the bank's entrance.
+				if a.fly.stage > 0 && a.fly.token == i {
+					a.flyPose(c, tc)
+				} else {
+					stagger(tc, uint64(s.Done)*100+2, n)
 				}
-				a.bankRects["bank"+itoa(i)] = chip.LayoutBounds()
-				stagger(chip, uint64(s.Done)*100+2, n)
 				n++
 				if clicked && s.Phase == domain.PhaseAnswer {
-					from := chip.LayoutBounds()
-					a.startFlight(tok, from, a.lineSlot(from))
+					a.startFly(i, tc.LayoutBounds())
 					s.ToggleToken(i)
 				}
 			}
@@ -939,60 +924,80 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 	})
 }
 
-// tokenFlight is the chip crossing the page. The real chip is already in
-// its place; this is the copy the eye follows, so the move reads as one
-// piece being thrown rather than two pieces switching on.
-type tokenFlight struct {
-	Token string
-	From  ui.Rect
-	To    ui.Rect
-	At    time.Time
+// flyStage is where a moving piece is in its travel: 0 at rest, 1 waiting
+// for its box to be laid out, 2 at the place it came from, 3 on its way.
+type flyState struct {
+	token int
+	from  ui.Rect
+	stage int
+	at    time.Time
 }
 
-// startFlight begins a chip's travel.
-func (a *App) startFlight(token string, from, to ui.Rect) {
-	if design.Still() || from.W <= 0 || to.W <= 0 {
+// startFly remembers where a tapped piece was, so the chip that receives it
+// can be seen leaving that spot.
+func (a *App) startFly(token int, from ui.Rect) {
+	a.fly.token, a.fly.from, a.fly.stage = token, from, 1
+	a.fly.at = time.Now()
+}
+
+// flyPose carries the chip a tapped piece is moving into. The piece is laid
+// out at once, so the sentence is already its final length; only the chip
+// has to be seen travelling. Its resting place is read a frame after the
+// layout knows it, and the travel itself is a pose the compositor runs, so
+// the app's building does not stand between the eye and the motion.
+func (a *App) flyPose(c *ui.Context, tc ui.Element) {
+	if a.fly.stage == 0 {
 		return
 	}
-	a.fly = &tokenFlight{Token: token, From: from, To: to, At: time.Now()}
-}
-
-// lineSlot is where the next piece will read in the line, from the line's
-// last frame. It is an estimate, and the real chip lands under the flying
-// one, so a few points of error are never seen.
-func (a *App) lineSlot(from ui.Rect) ui.Rect {
-	lr := a.lineRect
-	if lr.W <= 0 || a.sess == nil {
-		return ui.Rect{}
+	if time.Since(a.fly.at) > time.Second {
+		a.fly.stage = 0
+		return
 	}
-	n := len(a.sess.Built)
-	x := lr.X + 12 + float32(n)*(from.W+8)
-	if maxX := lr.X + lr.W - 12 - from.W; x > maxX {
-		x = maxX
+	switch a.fly.stage {
+	case 1:
+		// The chip is in the tree for the first time this frame: its box
+		// is the previous frame's, which does not have it. Let it lay out.
+		tc.Opacity(0)
+		a.fly.stage = 2
+		c.AnimationFrame()
+	case 2:
+		to := tc.LayoutBounds()
+		if to.W <= 0 {
+			tc.Opacity(0)
+			c.AnimationFrame()
+			return
+		}
+		tc.AnimatePose(ui.Pose{X: a.fly.from.X - to.X, Y: a.fly.from.Y - to.Y}, design.Instant)
+		a.fly.stage = 3
+		c.Invalidate()
+	default:
+		tc.AnimatePose(ui.Pose{}, design.Settle)
 	}
-	y := lr.Y + (lr.H-from.H)/2
-	if lr.H < from.H {
-		y = lr.Y
-	}
-	return ui.Rect{X: x, Y: y, W: from.W, H: from.H}
 }
 
 // chipInput tracks one placed word through a press: a small movement is a
 // click and leaves the word where it is, a real one is a drag and moves it
 // to the slot it is let go over.
-func (a *App) chipInput(ev ui.InputEvent, index, token int, chip ui.Element) bool {
+func (a *App) chipInput(ev ui.InputEvent, index, token int) bool {
 	switch ev.Kind {
 	case ui.InputPointerDown:
 		a.pressKey = token
 		a.pressX, a.pressY = ev.X, ev.Y
+		a.dragBuiltX, a.dragBuiltY = 0, 0
 		a.pressSet = true
 		return true
 	case ui.InputPointerMove:
 		if !a.pressSet || a.pressKey != token {
 			return false
 		}
-		dx, dy := ev.X-a.pressX, ev.Y-a.pressY
-		if !a.dragActive && abs32(dx)+abs32(dy) > 4 {
+		// The pointer's local position is measured against the chip as the
+		// last frame painted it, which already moved by the drag. Adding
+		// that painted move back gives the distance from where the press
+		// began; using the newest move instead makes the piece run ahead
+		// when several events arrive before a frame.
+		gx, gy := ev.X+a.dragBuiltX, ev.Y+a.dragBuiltY
+		dx, dy := gx-a.pressX, gy-a.pressY
+		if !a.dragActive && abs32(dx)+abs32(dy) > 3 {
 			a.dragActive = true
 			a.dragKey = token
 			a.dragIndex = index
@@ -1020,6 +1025,8 @@ func (a *App) finishDrag() {
 	if a.dragIndex < 0 || a.dragIndex >= len(a.dragRects) {
 		a.dragActive = false
 		a.dragDX, a.dragDY = 0, 0
+		a.dragBuiltX, a.dragBuiltY = 0, 0
+		a.dragMoved = false
 		return
 	}
 	home := a.dragRects[a.dragIndex]
@@ -1037,15 +1044,18 @@ func (a *App) finishDrag() {
 	a.dragFrom, a.dragTo = a.dragIndex, best
 	a.dragActive = false
 	a.dragDX, a.dragDY = 0, 0
+	a.dragBuiltX, a.dragBuiltY = 0, 0
 }
 
 // applyDrag moves the dragged piece to the slot it was dropped in.
 func (a *App) applyDrag() {
 	from, to := a.dragFrom, a.dragTo
 	a.dragFrom, a.dragTo = -1, -1
+	// The gesture has been spent on the drag, whether or not it changed
+	// the order; the release frame has already read Clicked.
+	a.dragMoved = false
 	built := a.sess.Built
 	if from < 0 || from >= len(built) || to < 0 || to >= len(built) || from == to {
-		a.dragMoved = false
 		return
 	}
 	tok := built[from]
@@ -1054,41 +1064,6 @@ func (a *App) applyDrag() {
 	copy(built[to+1:], built[to:])
 	built[to] = tok
 	a.sess.Built = built
-	// The gesture has been spent on the move, not on taking the piece out.
-	a.dragMoved = false
-}
-
-// flyLayer draws the chip in the air.
-func (a *App) flyLayer(c *ui.Context, tk design.Palette) {
-	f := a.fly
-	if f == nil {
-		return
-	}
-	const duration = 320 * time.Millisecond
-	el := time.Since(f.At)
-	if el >= duration {
-		a.fly = nil
-		return
-	}
-	c.AnimationFrame()
-	t := float32(el) / float32(duration)
-	// Smoothstep: the piece leaves and arrives without a visible start or
-	// stop. The small arc lifts it over the page rather than sliding it.
-	e := t * t * (3 - 2*t)
-	x := f.From.X + (f.To.X-f.From.X)*e
-	y := f.From.Y + (f.To.Y-f.From.Y)*e - 16*float32(math.Sin(math.Pi*float64(e)))
-	scale := 1.04 - 0.04*e
-
-	w, h := max(40, f.From.W), max(36, f.From.H)
-	ui.Overlay(c, func() {
-		box := ui.Box(c).Absolute().Left(x).Top(y).Width(w).Height(h).
-			Radius(10).Center().PassThrough()
-		box.Background(tk.Raised).Border(1, tk.BorderStrong).Scale(scale, scale)
-		box.Shadow(0, 10, 26, -8, ui.RGBA(0, 0, 0, 0.28))
-		box.Children(func() {
-			text(c, f.Token, design.SizeBody, 500, tk.Text)
-		})
-	})
 }
 
 // abs32 is a distance, unsigned.
@@ -1255,7 +1230,7 @@ func (a *App) foot(c *ui.Context, tk design.Palette) {
 				if _, clicked := primary(c, tk, "检查", s.CanSubmit()); clicked {
 					a.submit()
 				}
-				if ex.Kind == domain.KindTypeEN || ex.Kind == domain.KindSpell {
+				if ex.Kind == domain.KindTypeEN {
 					keyHint(c, tk, []string{"回车"}, "检查")
 				} else {
 					keyHint(c, tk, []string{"空格"}, "检查")
@@ -1266,54 +1241,90 @@ func (a *App) foot(c *ui.Context, tk design.Palette) {
 	a.keys(c, ex)
 }
 
-// exitSheet is the pause before leaving a lesson. It says what is at stake,
-// offers the way back, and makes the exit a deliberate second tap.
+// exitSheet is the pause before leaving a lesson once it has been started.
+// It says how much is left rather than what is lost, because the point of
+// the sheet is to keep a learner in the lesson, not to scold them out of
+// it.
 func (a *App) exitSheet(c *ui.Context, tk design.Palette) {
 	if !a.exitAsk {
 		return
 	}
+	// Two layers: the frost over the page, then the card on a layer of its
+	// own, so the card keeps its own surface instead of being blurred by
+	// the frost painted before it.
 	ui.Overlay(c, func() {
-		back := ui.Box(c).Fill().Background(ui.RGBA(0, 0, 0, 0.34))
+		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
+		back.Material(glass.Blur{Radius: 16})
 		back.OnClick(func() { a.exitAsk = false })
 	})
 	ui.Overlay(c, func() {
-		ui.Box(c).Fill().Center().Children(func() {
-			card := ui.Column(c).Width(380).Padding(24).Gap(16).
-				Radius(design.RadiusPanel).Background(tk.Surface)
-			if tk.Dark {
-				card.Shadow(0, 24, 60, -16, ui.RGBA(0, 0, 0, 0.8))
-			} else {
-				card.Shadow(0, 22, 50, -18, ui.RGBA(0, 0, 0, 0.34))
-			}
-			card.OnClick(func() {})
-			design.Enter(c, card, "exit", ui.Pose{Y: 22, Scale: 0.92, Fade: 1}, design.Thrown)
-			card.Children(func() {
-				ui.Box(c).Size(52, 52).Radius(26).Center().
-					Background(tk.ErrorTint).Children(func() {
-					ui.Icon(c, lucide.AlertTriangle()).FontSize(24).TextColor(tk.Error)
-				})
-				ui.Column(c).Gap(6).Children(func() {
-					text(c, "要离开这一课吗？", design.SizeHeadline, 700, tk.Text).TextAlign(ui.Center)
-					text(c, "这一课还没完成，退出会丢失本课的进度。已经答过的题会留下，下次可以从头再来。",
-						design.SizeCallout, 400, tk.Muted).TextAlign(ui.Center)
-				})
-				ui.Row(c).FillWidth().Gap(10).Children(func() {
-					back, _ := quiet(c, tk, "继续学")
-					back.Grow(1)
+		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().PassThrough().
+			Children(func() {
+				card := ui.Column(c).Width(348).Padding(28, 26).Gap(18).
+					Radius(design.RadiusPanel).Background(tk.Surface).
+					Border(1, tk.Border).Modal()
+				if tk.Dark {
+					card.Shadow(0, 30, 70, -22, ui.RGBA(0, 0, 0, 0.80))
+				} else {
+					card.Shadow(0, 26, 60, -24, ui.RGBA(0, 0, 0, 0.30))
+				}
+				card.OnClick(func() {})
+				design.Enter(c, card, "exit", ui.Pose{Y: 16, Scale: 0.96, Fade: 1}, design.Thrown)
+				card.Children(func() {
+					ui.Box(c).Size(46, 46).Radius(23).Center().AlignSelf(ui.Center).
+						Background(accentTint(tk)).Children(func() {
+						ui.Icon(c, lucide.Clock3()).FontSize(22).TextColor(tk.Accent)
+					})
+					ui.Column(c).Gap(6).Children(func() {
+						text(c, "再坚持一下", design.SizeHeadline, 700, tk.Text).TextAlign(ui.Center)
+						text(c, "大约还有 "+itoa(a.remainingMinutes())+" 分钟就能完成这个课时啦。",
+							design.SizeCallout, 400, tk.Muted).TextAlign(ui.Center)
+					})
+					back, _ := primary(c, tk, "继续努力", true)
+					back.FillWidth()
 					if back.Clicked() {
 						a.exitAsk = false
 					}
-					out, clicked := filledAt(c, tk, "退出本课", tk.Error, 44)
-					out.Grow(1)
+					quit, clicked := tagButton(c, tk, "exit-now", "退出本课", nil)
+					quit.AlignSelf(ui.Center)
 					if clicked {
-						a.exitAsk = false
-						sfx.Click()
-						a.leaveLesson()
+						a.beginExit(c)
 					}
 				})
 			})
-		})
 	})
+}
+
+// beginExit starts the contraction that ends a run. The session is kept
+// until the animation has played, so the page is still there to shrink.
+func (a *App) beginExit(c *ui.Context) {
+	a.exitAsk = false
+	a.exiting = true
+	a.exitAt = time.Now()
+	a.lookupOn = false
+	c.Invalidate()
+}
+
+// remainingMinutes estimates the time left in a run from how long the
+// learner has actually been taking per question.
+func (a *App) remainingMinutes() int {
+	s := a.sess
+	if s == nil {
+		return 0
+	}
+	left := s.Total - s.Done
+	if left <= 0 {
+		return 0
+	}
+	per := 15 * time.Second
+	answered := s.Correct + s.Wrong
+	if answered >= 2 {
+		if e := time.Since(s.Started) / time.Duration(answered); e > 5*time.Second && e < time.Minute {
+			per = e
+		}
+	}
+	m := int(math.Ceil(float64(time.Duration(left)*per) / float64(time.Minute)))
+	return max(1, m)
 }
 
 // canPick reports whether a kind is answered by tapping one option, which is
@@ -1321,7 +1332,7 @@ func (a *App) exitSheet(c *ui.Context, tk design.Palette) {
 func canPick(k domain.Kind) bool {
 	switch k {
 	case domain.KindChooseZH, domain.KindChooseEN, domain.KindListen,
-		domain.KindFill, domain.KindSentenceZH, domain.KindOdd:
+		domain.KindFill, domain.KindSentenceZH:
 		return true
 	}
 	return false
@@ -1510,8 +1521,7 @@ func filledAt(c *ui.Context, tk design.Palette, label string, bg ui.Color, heigh
 // has no single word to gloss.
 func verdictGloss(ex domain.Exercise) string {
 	switch ex.Kind {
-	case domain.KindIntro, domain.KindChooseZH, domain.KindSentenceZH, domain.KindMatch,
-		domain.KindOdd:
+	case domain.KindIntro, domain.KindChooseZH, domain.KindSentenceZH, domain.KindMatch:
 		return ""
 	}
 	if ex.WordID == "" {
@@ -1667,4 +1677,10 @@ func matchState(c *ui.Context, s *domain.Session, ex domain.Exercise, side, i in
 		return TileSelected
 	}
 	return TileIdle
+}
+
+// accentTint is the accent at the weight of a background, for a badge that
+// carries the learner's chosen colour without shouting it.
+func accentTint(tk design.Palette) ui.Color {
+	return ui.RGBA(tk.Accent.R, tk.Accent.G, tk.Accent.B, 0.15)
 }

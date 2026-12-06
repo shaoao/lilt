@@ -8,7 +8,6 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
 	"lilt/internal/design"
-	"lilt/internal/sfx"
 )
 
 // The widgets Lilt is made of. Everything here takes the palette it should
@@ -131,16 +130,7 @@ func tagButton(c *ui.Context, tk design.Palette, key, label string, icon *ui.SVG
 		}
 		text(c, label, design.SizeMicro, 600, tk.Muted)
 	})
-	return b, clickSound(b.Clicked())
-}
-
-// clickSound plays the small tick under a button and returns the click, so a
-// helper can write `return b, clickSound(b.Clicked())` in one line.
-func clickSound(clicked bool) bool {
-	if clicked {
-		sfx.Click()
-	}
-	return clicked
+	return b, b.Clicked()
 }
 
 // primary is the one solid button: the accent colour, the wrong way round
@@ -165,7 +155,7 @@ func primaryAt(c *ui.Context, tk design.Palette, label string, enabled bool, hei
 	b.Children(func() {
 		text(c, label, design.SizeBody, 600, fg)
 	})
-	return b, clickSound(b.Clicked())
+	return b, b.Clicked()
 }
 
 // quiet is the second button: no fill, a hairline, the page showing
@@ -180,7 +170,7 @@ func quiet(c *ui.Context, tk design.Palette, label string) (ui.Element, bool) {
 	}
 	pressPose(b)
 	b.Children(func() { text(c, label, design.SizeCallout, 500, tk.Text) })
-	return b, clickSound(b.Clicked())
+	return b, b.Clicked()
 }
 
 // iconButton is a round, quiet target for one action.
@@ -195,7 +185,7 @@ func iconButton(c *ui.Context, tk design.Palette, icon *ui.SVG, size, box float3
 	b.Children(func() {
 		ui.Icon(c, icon).FontSize(size).TextColor(col)
 	})
-	return b, clickSound(b.Clicked())
+	return b, b.Clicked()
 }
 
 // pill is a small label on a tinted ground, for a streak, a count, a word's
@@ -255,7 +245,6 @@ func choiceRow(c *ui.Context, tk design.Palette, key string, options []string, c
 				})
 				if b.Clicked() && !sel {
 					chosen, picked = i, true
-					sfx.Click()
 				}
 			}
 		})
@@ -316,7 +305,6 @@ func amountPicker(c *ui.Context, tk design.Palette, key string, options []Amount
 			})
 			if cell.Clicked() && !sel {
 				chosen, picked = o.XP, true
-				sfx.Click()
 			}
 		}
 	})
@@ -421,11 +409,7 @@ func speakerButton(c *ui.Context, tk design.Palette, size float32) (ui.Element, 
 	b.Children(func() {
 		ui.Icon(c, lucide.Volume2()).FontSize(size * 0.42).TextColor(tk.Text)
 	})
-	clicked := b.Clicked()
-	if clicked {
-		sfx.Click()
-	}
-	return b, clicked
+	return b, b.Clicked()
 }
 
 // hairline is a one-pixel separator that does not read as a border.

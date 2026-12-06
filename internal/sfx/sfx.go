@@ -1,7 +1,6 @@
-// Package sfx is the small sound layer: a click, a right answer, a wrong
-// one, and the chime that ends a run. The sounds are synthesised once at
-// start, so the app carries no audio files and never reads the disk to make
-// a noise.
+// Package sfx is the small sound layer: a right answer, a wrong one, and the
+// chime that ends a run. The sounds are synthesised once at start, so the
+// app carries no audio files and never reads the disk to make a noise.
 package sfx
 
 import (
@@ -14,7 +13,6 @@ import (
 const rate = 44100
 
 type kit struct {
-	click   *audio.Sound
 	correct *audio.Sound
 	wrong   *audio.Sound
 	done    *audio.Sound
@@ -32,7 +30,6 @@ var (
 func Start() {
 	once.Do(func() {
 		sounds = kit{
-			click:   render([]note{{freq: 1500, dur: .035, vol: .16}, {freq: 980, at: .018, dur: .03, vol: .12}}),
 			correct: render([]note{{freq: 1046.5, dur: .10, vol: .22}, {freq: 1318.5, at: .055, dur: .14, vol: .20}, {freq: 1568, at: .11, dur: .16, vol: .14}}),
 			wrong:   render([]note{{freq: 246.9, dur: .10, vol: .20}, {freq: 185, at: .085, dur: .16, vol: .18}}),
 			done: render([]note{
@@ -48,9 +45,6 @@ func Start() {
 
 // SetEnabled is the settings switch. It is safe to call at any time.
 func SetEnabled(v bool) { enabled = v }
-
-// Click is the soft tick under a button.
-func Click() { play(sounds.click, .8) }
 
 // Correct is the two-step rise under a right answer.
 func Correct() { play(sounds.correct, 1) }

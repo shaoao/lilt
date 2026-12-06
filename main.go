@@ -176,6 +176,9 @@ func debug(win *mygo.Window, app *views.App) {
 			app.DebugStreak(v)
 		}
 	}
+	if os.Getenv("LILT_EXIT") != "" {
+		app.DebugExitAsk()
+	}
 	if os.Getenv("LILT_WRONG") != "" {
 		app.DebugAnswer(false)
 	}

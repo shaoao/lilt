@@ -116,21 +116,9 @@ func TestLessonPlanIsUsable(t *testing.T) {
 				if len(ex.Tokens) == 0 || len(ex.Solution) == 0 {
 					t.Errorf("%s ex %d: empty build", l.ID, i)
 				}
-			case KindTypeEN, KindSpell:
+			case KindTypeEN:
 				if ex.AnswerText == "" {
 					t.Errorf("%s ex %d: empty answer", l.ID, i)
-				}
-			case KindOdd:
-				if len(ex.Options) < 4 {
-					t.Errorf("%s ex %d: %d odd options", l.ID, i, len(ex.Options))
-				}
-				if ex.Answer < 0 || ex.Answer >= len(ex.Options) {
-					t.Errorf("%s ex %d: odd answer %d out of range", l.ID, i, ex.Answer)
-				}
-				// The odd option is, by construction, a different word from
-				// the one the exercise is filed under.
-				if len(ex.Options) > 0 && ex.Options[ex.Answer].WordID == ex.WordID {
-					t.Errorf("%s ex %d: odd answer is the headword", l.ID, i)
 				}
 			case KindMatch:
 				if len(ex.Pairs) != 4 {
@@ -231,7 +219,7 @@ func TestTestSessionCoversEveryKind(t *testing.T) {
 	for _, ex := range s.Queue {
 		seen[ex.Kind] = true
 	}
-	for _, k := range []Kind{KindTypeEN, KindMatch, KindBuild, KindSentenceZH, KindOdd, KindSpell} {
+	for _, k := range []Kind{KindTypeEN, KindMatch, KindBuild, KindSentenceZH} {
 		if !seen[k] {
 			t.Errorf("the bench does not generate kind %v", k)
 		}
@@ -274,7 +262,7 @@ func TestPerfectRunFinishes(t *testing.T) {
 		}
 		switch ex.Kind {
 		case KindIntro:
-		case KindTypeEN, KindSpell:
+		case KindTypeEN:
 			s.Typed = ex.AnswerText
 		case KindBuild:
 			s.Built = nil
@@ -320,8 +308,6 @@ func TestMissRequeues(t *testing.T) {
 	prog := NewProgress(now)
 	l := firstLesson()
 	s := NewLessonSession(l, prog, now, 3)
-	before := s.Total
-
 	// Skip the introduction card: it has no options to get wrong.
 	for {
 		ex, ok := s.Current()
@@ -329,6 +315,10 @@ func TestMissRequeues(t *testing.T) {
 			t.Fatal("no question in the lesson")
 		}
 		if ex.Kind != KindIntro {
+			if len(ex.Options) == 0 {
+				s.Skip(now)
+				continue
+			}
 			s.Pick((ex.Answer + 1) % len(ex.Options))
 			break
 		}
@@ -336,6 +326,7 @@ func TestMissRequeues(t *testing.T) {
 		s.Advance(now)
 	}
 	ex, _ := s.Current()
+	before := s.Total
 	a, ok := s.Submit(now)
 	if ok {
 		t.Fatal("a wrong answer counted as correct")

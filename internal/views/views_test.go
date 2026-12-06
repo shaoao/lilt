@@ -101,7 +101,7 @@ func TestLessonRunsThroughEveryExercise(t *testing.T) {
 		switch ex.Kind {
 		case domain.KindIntro:
 			s.Skip(tt.Now())
-		case domain.KindTypeEN, domain.KindSpell:
+		case domain.KindTypeEN:
 			s.Typed = ex.AnswerText
 			a.submit()
 			tt.Frame()
@@ -142,7 +142,7 @@ func TestLessonRunsThroughEveryExercise(t *testing.T) {
 	tt.Frame()
 	for _, k := range []domain.Kind{
 		domain.KindIntro, domain.KindMatch, domain.KindTypeEN,
-		domain.KindBuild, domain.KindSentenceZH, domain.KindOdd,
+		domain.KindBuild, domain.KindSentenceZH,
 	} {
 		if !seen[k] {
 			t.Errorf("the lesson never asked a %v", k)
@@ -340,6 +340,7 @@ func TestClosingALessonComesHomeSafely(t *testing.T) {
 	a, tt := newTestApp(t)
 	l := lessonAt(t, 0)
 	a.startLesson(l.ID)
+	a.sess.Correct = 3 // enough answered for the pause to be worth showing
 	tt.Frame()
 	if a.sess == nil {
 		t.Fatal("the lesson did not start")
@@ -355,8 +356,11 @@ func TestClosingALessonComesHomeSafely(t *testing.T) {
 	if err := tt.Click("退出本课"); err != nil {
 		t.Fatalf("confirm exit: %v", err)
 	}
-	// The frame that caught the click still draws the lesson; the next one
-	// applies the end of it.
+	// The frame that caught the click still draws the lesson; it then
+	// contracts away before the session ends.
+	tt.Frame()
+	time.Sleep(300 * time.Millisecond)
+	tt.Frame()
 	tt.Frame()
 	if a.sess != nil {
 		t.Fatal("the lesson did not end")
@@ -833,7 +837,7 @@ func choiceQuestion(t *testing.T, a *App, tt *ui.Tester) (domain.Exercise, bool)
 		switch ex.Kind {
 		case domain.KindIntro:
 			a.skipIntro()
-		case domain.KindTypeEN, domain.KindSpell:
+		case domain.KindTypeEN:
 			a.sess.Typed = ex.AnswerText
 			a.submit()
 			tt.Frame()
@@ -852,8 +856,9 @@ func choiceQuestion(t *testing.T, a *App, tt *ui.Tester) (domain.Exercise, bool)
 			a.advance()
 		case domain.KindMatch:
 			a.sess.SolveMatch()
-			tt.Frame()
-			a.checkMatch()
+			// The hold is a beat for the eye; a test has no eye, and
+			// waiting it out would make the run depend on wall time.
+			a.matchAt = time.Now().Add(-2 * time.Second)
 			tt.Frame()
 			a.advance()
 		default:
@@ -900,9 +905,10 @@ func digitKeyFor(n int) ui.Key {
 	return ui.Key0
 }
 
-// TestLockedLessonSaysHowToUnlock keeps the lock honest: the lesson behind
-// the next one cannot be opened, and tapping it says why.
-func TestLockedLessonSaysHowToUnlock(t *testing.T) {
+// TestLockedLessonPointsAtTheJumpTest keeps the lock honest: the lesson
+// behind the next one cannot be opened, and tapping it points at the
+// placement block rather than explaining the lock in a line of text.
+func TestLockedLessonPointsAtTheJumpTest(t *testing.T) {
 	a, tt := newTestApp(t)
 	a.DebugUnit(2)
 	tt.Frame()
@@ -916,8 +922,11 @@ func TestLockedLessonSaysHowToUnlock(t *testing.T) {
 	if a.sess != nil {
 		t.Fatal("a locked lesson started")
 	}
-	if !tt.HasText("完整以上的全部内容才可以解锁哦") {
-		t.Error("the lock did not explain itself")
+	if a.jumpHintAt.IsZero() {
+		t.Error("the lock did not point at the placement test")
+	}
+	if a.note != "" {
+		t.Error("the lock fell back to a note")
 	}
 }
 
@@ -1006,7 +1015,7 @@ func TestTheResultOffersTheWordsJustMissed(t *testing.T) {
 				}
 				s.Pick(pick)
 				a.submit()
-			case ex.Kind == domain.KindTypeEN || ex.Kind == domain.KindSpell:
+			case ex.Kind == domain.KindTypeEN:
 				if !missed {
 					s.Typed = "wrong"
 					missed = true
@@ -1188,7 +1197,7 @@ func TestBuildChipFliesInAndBack(t *testing.T) {
 	if len(a.sess.Built) != 1 {
 		t.Fatalf("clicking a piece put %d in the line, want 1", len(a.sess.Built))
 	}
-	if a.fly == nil {
+	if a.fly.stage == 0 {
 		t.Error("the piece did not fly into the line")
 	}
 	time.Sleep(360 * time.Millisecond)
@@ -1200,7 +1209,7 @@ func TestBuildChipFliesInAndBack(t *testing.T) {
 	if len(a.sess.Built) != 0 {
 		t.Fatalf("clicking the placed piece left %d in the line, want 0", len(a.sess.Built))
 	}
-	if a.fly == nil {
+	if a.fly.stage == 0 {
 		t.Error("the piece did not fly back out")
 	}
 }

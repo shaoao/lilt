@@ -118,7 +118,6 @@ func (a *App) accentDot(c *ui.Context, tk design.Palette, key, name string) {
 	pressPose(b)
 	if b.Clicked() && !selected {
 		a.Prog.Settings.Accent = key
-		sfx.Click()
 		a.save()
 	}
 }
@@ -229,7 +228,7 @@ func (a *App) setStudy(c *ui.Context, tk design.Palette) {
 
 		sound := a.Prog.Settings.Sound
 		a.switchRow(c, tk, &sound, "音效",
-			"答对、答错、按钮和完成课时都有一声轻提示音。")
+			"只在答对、答错和完成课时发声，平时操作保持安静。")
 		if sound != a.Prog.Settings.Sound {
 			a.Prog.Settings.Sound = sound
 			sfx.SetEnabled(sound)
@@ -267,7 +266,40 @@ func (a *App) switchRow(c *ui.Context, tk design.Palette, v *bool, title, note s
 			text(c, title, design.SizeBody, 500, tk.Text)
 			text(c, note, design.SizeCaption, 400, tk.Faint)
 		})
-		ui.Switch(c, v)
+		state := "关"
+		if *v {
+			state = "开"
+		}
+		text(c, state, design.SizeMicro, 600, pick(tk.Muted, tk.Faint, *v))
+		// A switch of the app's own, filled with the learner's accent when
+		// on: a white pill on a white card said neither on nor off without
+		// reading the knob, which is exactly what a switch is meant to save.
+		sw := ui.ButtonBase(c).Key("sw:" + title).Width(46).Height(28).Radius(14).
+			Row().AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		sw.Label(title)
+		on := *v
+		track := tk.Well
+		if on {
+			track = tk.Accent
+		}
+		sw.Background(sw.AnimateColor("track", track, design.Cross))
+		pressPose(sw)
+		sw.Children(func() {
+			knobCol := tk.Muted
+			if on {
+				knobCol = tk.AccentText
+			}
+			x := float32(0)
+			if on {
+				x = 18
+			}
+			knob := ui.Box(c).Size(24, 24).Radius(12).Background(knobCol)
+			knob.Shadow(0, 2, 5, -1, ui.RGBA(0, 0, 0, 0.28))
+			knob.Translate(2+knob.AnimateTo("knob:"+title, x, design.Settle), 0)
+		})
+		if sw.Clicked() {
+			*v = !*v
+		}
 	})
 }
 

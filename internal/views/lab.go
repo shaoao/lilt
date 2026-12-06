@@ -55,9 +55,6 @@ func (a *App) kindRow(c *ui.Context, tk design.Palette, k domain.Kind) {
 		ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				text(c, k.KindName(), design.SizeBody, 600, tk.Text)
-				if k == domain.KindOdd || k == domain.KindSpell {
-					chip(c, tk, "新", nil, tk.AccentText, tk.Accent)
-				}
 			})
 			text(c, k.KindNote(), design.SizeCaption, 400, tk.Muted)
 		})

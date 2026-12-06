@@ -8,7 +8,6 @@ import (
 
 	"lilt/internal/design"
 	"lilt/internal/domain"
-	"lilt/internal/sfx"
 )
 
 // The unit page: the second level of the course. A unit is twelve lessons,
@@ -58,8 +57,27 @@ func (a *App) unitPage(c *ui.Context, tk design.Palette) {
 				// none left. A unit further along offers its placement test
 				// instead of a lesson it cannot open yet.
 				if ahead {
-					ui.Column(c).Gap(10).Padding(16).Radius(14).
-						Background(tk.Well).Children(func() {
+					// A tap on a locked lesson does not scold; it points
+					// here. The block glows and gives one small nod, which
+					// is the whole answer to "why can I not open this?".
+					hint := time.Since(a.jumpHintAt) < 1200*time.Millisecond
+					block := ui.Column(c).Gap(10).Padding(16).Radius(14)
+					bg := tk.Well
+					if hint {
+						bg = tk.WarmTint
+						c.After(time.Until(a.jumpHintAt.Add(1200*time.Millisecond)) + time.Millisecond)
+					}
+					block.Background(block.AnimateColor("bg", bg, design.Cross)).
+						Border(1, tk.Border)
+					if hint {
+						nudge := block.Keyframes("jump-hint", []ui.Keyframe{
+							{Value: 0},
+							{At: 140 * time.Millisecond, Value: 1, Ease: ui.EaseOut},
+							{At: 520 * time.Millisecond, Value: 0, Ease: ui.EaseIn},
+						}, ui.KeyframeOptions{Run: uint64(a.jumpHintAt.UnixNano())})
+						block.Scale(1+0.02*nudge, 1+0.02*nudge)
+					}
+					block.Children(func() {
 						text(c, "这一段还没解锁", design.SizeBody, 600, tk.Text)
 						text(c, "完成上一段，或通过一次跳级测试，就可以直接从这里开始；通过后前面的课时都算学过。",
 							design.SizeCaption, 400, tk.Muted)
@@ -207,11 +225,13 @@ func (a *App) lessonRow(c *ui.Context, tk design.Palette, l domain.Lesson, done,
 	})
 
 	if unlocked && row.Clicked() {
-		sfx.Click()
 		a.startLesson(l.ID)
 	} else if !unlocked && row.Clicked() {
-		a.note = "完整以上的全部内容才可以解锁哦"
-		a.noteAt = time.Now()
+		// Point at the placement test instead of explaining the lock: the
+		// block above is the way through, so it is the thing that moves —
+		// and the page glides back to it if the row was below the fold.
+		a.jumpHintAt = time.Now()
+		a.unitScroll.ScrollTo(0, 0, ui.Smooth)
 	}
 }
 

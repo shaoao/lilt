@@ -151,15 +151,12 @@ type App struct {
 	lookupHit    domain.Hit
 	lookupAnchor ui.Rect
 	lookupUntil  time.Time
-	lookupOut    time.Time
 	lookupH      float32
 
 	// The build exercise's moving pieces: the chip in flight, the rects
-	// the bank and the line left them at, and the chip being dragged.
-	fly        *tokenFlight
+	// the line left them at, and the chip being dragged.
+	fly        flyState
 	buildKey   string
-	bankRects  map[string]ui.Rect
-	lineRect   ui.Rect
 	builtRects []ui.Rect
 	dragRects  []ui.Rect
 	dragActive bool
@@ -167,6 +164,13 @@ type App struct {
 	dragKey    int
 	dragDX     float32
 	dragDY     float32
+	// dragBuiltX and dragBuiltY are the translation the last frame painted,
+	// as opposed to dragDX and dragDY, which the newest pointer event set.
+	// The pointer's local position is measured after the painted one, so a
+	// burst of events before a frame must add back that one, not each
+	// other's.
+	dragBuiltX float32
+	dragBuiltY float32
 	dragMoved  bool
 	dragFrom   int
 	dragTo     int
@@ -174,6 +178,11 @@ type App struct {
 	pressSet   bool
 	pressX     float32
 	pressY     float32
+	// pendingToggle is a piece taken out of the line by a click, applied
+	// after the line has been walked. Changing the built slice during the
+	// walk would leave the loop reading a slot that the removal moved.
+	pendingToggle int
+	pendingFrom   ui.Rect
 
 	// appearance is "system", "light" or "dark", mirrored from the
 	// settings so the top bar can flip it without a page turn.
@@ -214,8 +223,15 @@ type App struct {
 	// exitAsk is the confirmation sheet shown when a lesson is closed
 	// before it is finished.
 	exitAsk bool
+	// exiting is the contraction a lesson plays as it is closed: the page
+	// shrinks towards its middle and fades, then the session ends.
+	exiting bool
+	exitAt  time.Time
 	// jump is the placement test in progress, if any.
 	jump *jumpTarget
+	// jumpHintAt is when a locked lesson was tapped: the placement block on
+	// the unit page nudges itself so the learner sees the way forward.
+	jumpHintAt time.Time
 	// studyMark is when the running session last banked its minutes.
 	studyMark time.Time
 
@@ -282,8 +298,9 @@ func (a *App) View(c *ui.Context) {
 		a.finish()
 	}
 
-	// The transition out of a run is applied here, at the top of a frame,
-	// and never inside the frame that asked for it.
+	// The end of a run is applied here, at the top of a frame, and never
+	// inside the frame that asked for it. By now the contraction has
+	// played to its end, so the page can be cleared without a flash.
 	if a.leaving {
 		a.leaving = false
 		if a.sess != nil {
@@ -292,8 +309,23 @@ func (a *App) View(c *ui.Context) {
 			a.sess = nil
 		}
 		a.exitAsk = false
+		a.exiting = false
 		a.jump = nil
 		a.save()
+	}
+
+	// A closing lesson shrinks away first. The session is kept until the
+	// contraction has played, so every frame of the exit still has a page
+	// to draw and its pose stays applied.
+	if a.exiting {
+		if time.Since(a.exitAt) >= 240*time.Millisecond {
+			a.leaving = true
+		} else {
+			c.AnimationFrame()
+		}
+		a.lesson(c, tk)
+		a.lookupLayer(c, tk)
+		return
 	}
 
 	if a.sess != nil {
@@ -408,7 +440,6 @@ func (a *App) backButton(c *ui.Context, tk design.Palette) {
 		ui.Icon(c, lucide.ChevronLeft()).FontSize(18).TextColor(col)
 	})
 	if b.Clicked() && can {
-		sfx.Click()
 		a.back()
 	}
 }
@@ -432,7 +463,6 @@ func (a *App) avatarButton(c *ui.Context, tk design.Palette) {
 		text(c, initial(a.Prog.Settings.Name), 12, 700, tk.AccentText)
 	})
 	if b.Clicked() {
-		sfx.Click()
 		a.goTo(ScreenProfile)
 	}
 }
@@ -462,7 +492,6 @@ func (a *App) gearButton(c *ui.Context, tk design.Palette) {
 		g.Rotate(g.AnimateTo("turn", turn, design.Snap))
 	})
 	if b.Clicked() {
-		sfx.Click()
 		a.goTo(ScreenSettings)
 	}
 }
@@ -493,7 +522,6 @@ func (a *App) navItem(c *ui.Context, tk design.Palette, label string, s Screen, 
 		}
 	})
 	if b.Clicked() {
-		sfx.Click()
 		a.tabTo(s)
 	}
 }
@@ -629,6 +657,10 @@ func (a *App) DebugBook(id string) {
 		a.Prog.Settings.Book = id
 	}
 }
+
+// DebugExitAsk opens the exit sheet on the running lesson, for the
+// screenshot harness: the sheet only appears after a click otherwise.
+func (a *App) DebugExitAsk() { a.exitAsk = true }
 
 // DebugStreak puts the streak banner on screen, for the screenshot harness:
 // the real one only appears between two answers, which a still frame cannot
@@ -779,7 +811,7 @@ func (a *App) playThrough() {
 				wrong = true
 			}
 			a.submit()
-		case domain.KindTypeEN, domain.KindSpell:
+		case domain.KindTypeEN:
 			if wrong {
 				s.Typed = ex.AnswerText
 			} else {
@@ -847,8 +879,6 @@ func (a *App) DebugExercise(kind string) {
 		"build":     domain.KindBuild,
 		"match":     domain.KindMatch,
 		"sentence":  domain.KindSentenceZH,
-		"odd":       domain.KindOdd,
-		"spell":     domain.KindSpell,
 	}
 	k, ok := want[kind]
 	if !ok || a.sess == nil {
@@ -865,7 +895,7 @@ func (a *App) DebugExercise(kind string) {
 		switch ex.Kind {
 		case domain.KindIntro:
 			a.sess.Skip(time.Now())
-		case domain.KindTypeEN, domain.KindSpell:
+		case domain.KindTypeEN:
 			a.sess.Typed = ex.AnswerText
 			a.submit()
 			a.advance()
