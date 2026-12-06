@@ -452,6 +452,9 @@ func (a *App) onlineRow(c *ui.Context, tk design.Palette, b online.Book) {
 				if b.Category != "" {
 					meta = b.Category + " · " + meta
 				}
+				if b.Updated != "" {
+					meta += " · 更新 " + b.Updated
+				}
 				text(c, meta, design.SizeMicro, 400, tk.Faint).SingleLine().NoWrap()
 			})
 		})
