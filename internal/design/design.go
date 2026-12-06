@@ -229,6 +229,9 @@ var (
 // points takes two builds: pose it away, ask for the next frame, and pose
 // it home in that one. This is the helper that hides that from every page.
 func Enter(c *ui.Context, e ui.Element, key string, from ui.Pose, a ui.Animation) {
+	if still {
+		return
+	}
 	entered := ui.Local(e, key, func() bool { return false })
 	p := ui.Pose{}
 	if !*entered {
@@ -237,6 +240,18 @@ func Enter(c *ui.Context, e ui.Element, key string, from ui.Pose, a ui.Animation
 	}
 	e.AnimatePose(p, a)
 }
+
+// still suppresses every entrance, for a still capture. A screenshot only
+// sees the frames the window happened to draw, so an entrance caught halfway
+// looks like a bug that is not there; a capture asks for the settled state
+// instead. Nothing sets it in a normal run.
+var still bool
+
+// SetStill turns entrances off, or back on.
+func SetStill(v bool) { still = v }
+
+// Still reports whether entrances are off.
+func Still() bool { return still }
 
 // RiseIn is the standard entrance: a little up, a little in.
 func RiseIn(c *ui.Context, e ui.Element) {

@@ -1,6 +1,9 @@
 package views
 
 import (
+	"strings"
+	"time"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
@@ -8,41 +11,68 @@ import (
 	"lilt/internal/domain"
 )
 
-// 词库 is the shelf: every word list the app carries, what each one holds,
-// and how far the learner already is in it.
+// 词库 is the shelf: every word book the app carries, one file each.
 //
-// A learner does not study "the dictionary". They study 中考, or 四级, or
-// 考研, and they change their mind about which one matters. So the shelf is
-// not a settings drop-down: it is a page with the books on it, the one being
-// walked at the top, and each book's own progress kept the way a bookmark
-// keeps a place.
+// A learner does not study "the dictionary". They study 中考, or 四级, or NCE,
+// and they change their mind about which one matters. So the shelf is a place
+// of its own — the second tab in the top bar, not a control on the path — and
+// every book on it answers the same four questions before it is opened: what
+// is it for, how many words, how long it takes, and how hard it gets.
+
+// minutesOf is how long a book takes, from its lessons: a lesson is four to
+// seven words, and roughly three minutes with the feedback.
+func minutesOf(d domain.Dict) int { return d.Lessons * 3 }
+
+// spanWords writes a duration the way a person plans with it.
+func spanWords(minutes int) string {
+	if minutes < 60 {
+		return "约 " + itoa(max(1, minutes)) + " 分钟"
+	}
+	h := float32(minutes) / 60
+	if h < 10 {
+		return "约 " + itoa(int(h)) + " 小时"
+	}
+	return "约 " + itoa(int(h+0.5)) + " 小时"
+}
 
 func (a *App) booksPage(c *ui.Context, tk design.Palette) {
 	cur, _ := a.dict()
+	total := len(domain.Dicts())
+
 	ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.booksScroll).Children(func() {
-		ui.Column(c).FillWidth().MaxWidth(760).PaddingX(24).PaddingTop(12).PaddingBottom(64).
-			Gap(18).AlignSelf(ui.Center).Children(func() {
+		ui.Column(c).FillWidth().MaxWidth(760).PaddingX(24).PaddingTop(20).PaddingBottom(64).
+			Gap(16).AlignSelf(ui.Center).Children(func() {
+
 			ui.Column(c).Gap(4).Children(func() {
 				text(c, "词库", design.SizeTitle, 700, tk.Text)
-				text(c, "九本词书，选一本开始。每本各自记着学到哪一课，换回来就在原处。",
+				text(c, itoa(total)+" 本书，一本书一个文件。选一本开始，换回来还在原处。",
 					design.SizeCallout, 400, tk.Muted)
 			})
 
 			a.shelfCurrent(c, tk, cur)
 			a.shelf(c, tk, cur.ID)
 
-			text(c, "词表由 ECDICT（MIT）生成，共 "+itoa(domain.WordCount())+
-				" 个词，按考试所属分组；每组之内按使用频率排序，一个单元十二课，难词在后。",
-				design.SizeMicro, 400, tk.Faint)
+			ui.Column(c).Gap(3).PaddingTop(4).Children(func() {
+				text(c, "每行下面的那条是难度分布：墨越重，词越难（入门 · 常见 · 进阶 · 挑战）。",
+					design.SizeMicro, 400, tk.Faint)
+				text(c, "词书来自 TypeWords（typewords.cc，MIT），每本是 books/ 下的一个 JSON 文件。",
+					design.SizeMicro, 400, tk.Faint)
+				text(c, "自己的词表放进 "+bookFolderHint()+"，重启后就会出现在这里。",
+					design.SizeMicro, 400, tk.Faint)
+			})
 		})
 	})
 }
+
+// bookFolderHint names the folder a learner's own books go in, without
+// pretending to know the whole path on every machine.
+func bookFolderHint() string { return "Application Support/Lilt/books" }
 
 // shelfCurrent is the book being walked: the one thing on this page that is
 // not a choice but a continuation.
 func (a *App) shelfCurrent(c *ui.Context, tk design.Palette, cur domain.Dict) {
 	done, total, known := a.Prog.DictProgress(cur)
-	box := card(c, tk).Padding(18).Gap(14)
+	box := card(c, tk).Padding(18).Gap(12)
 	design.RiseIn(c, box)
 
 	next, hasNext := domain.LessonByID(a.Prog.NextLessonID())
@@ -50,11 +80,11 @@ func (a *App) shelfCurrent(c *ui.Context, tk design.Palette, cur domain.Dict) {
 	box.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(16).Children(func() {
 			ui.Column(c).Shrink(0).Children(func() {
-				r := ring(c, tk, float32(done)/float32(max(1, total)), 56, 5)
+				r := ring(c, tk, float32(done)/float32(max(1, total)), 54, 5)
 				r.Children(func() {
 					ui.Box(c).Fill().Center().Children(func() {
 						text(c, itoa(int(100*float32(done)/float32(max(1, total))))+"%",
-							13, 700, tk.Text)
+							12, 700, tk.Text)
 					})
 				})
 			})
@@ -72,7 +102,6 @@ func (a *App) shelfCurrent(c *ui.Context, tk design.Palette, cur domain.Dict) {
 			if hasNext {
 				btn, clicked := primaryAt(c, tk, "继续", true, 44)
 				btn.PaddingX(20)
-				_ = btn
 				if clicked {
 					a.startLesson(next.ID)
 				}
@@ -83,13 +112,12 @@ func (a *App) shelfCurrent(c *ui.Context, tk design.Palette, cur domain.Dict) {
 	})
 }
 
-// shelf lists the books in groups. Grouping is what makes nine of them
-// readable: they are not nine equal choices, they are three stages of one
-// road. The book being walked is not repeated here — it is the card above,
-// and the same book twice on one screen is the kind of clutter this page is
-// meant to avoid.
+// shelf lists the books in groups. Grouping is what makes thirteen of them
+// readable: they are not thirteen equal choices, they are stages of one road.
+// The book being walked is not repeated here — it is the card above, and the
+// same book twice on one screen is the clutter this page exists to avoid.
 func (a *App) shelf(c *ui.Context, tk design.Palette, current string) {
-	groups := []string{"起步", "升学", "大学", "留学", "进阶"}
+	groups := []string{"起步", "升学", "大学", "经典", "留学", "进阶", "兴趣", "我的"}
 	run := uint64(1)
 	for _, g := range groups {
 		var in []domain.Dict
@@ -104,84 +132,388 @@ func (a *App) shelf(c *ui.Context, tk design.Palette, current string) {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			text(c, g, design.SizeMicro, 600, tk.Faint).LetterSpacing(1.2)
 			for i, d := range in {
-				card := a.bookCard(c, tk, d, d.ID == current)
-				stagger(card, run, i)
+				row := a.bookRow(c, tk, d)
+				stagger(row, run, i)
 				run++
 			}
 		})
 	}
 }
 
-// bookCard is one word list: what it holds, how much of it is met, and where
-// the learner would continue inside it.
-func (a *App) bookCard(c *ui.Context, tk design.Palette, d domain.Dict, selected bool) ui.Element {
+// bookRow is one book on the shelf: what it is, what it asks, and how far the
+// learner already is. A row rather than a tile: thirteen of these need to read
+// as a list, the way a shelf does, not as a grid of equal cards.
+func (a *App) bookRow(c *ui.Context, tk design.Palette, d domain.Dict) ui.Element {
 	done, total, known := a.Prog.DictProgress(d)
-
-	card := ui.ButtonBase(c).Key("book" + d.ID).FillWidth().Padding(16).
-		Radius(design.RadiusCard).Column().Gap(12).Cursor(ui.CursorPointer)
-	card.Label(d.Title)
-	card.Border(1, tk.Border)
-	bg := tk.Surface
-	if selected {
-		bg = tk.Raised
-		card.BorderColor(tk.BorderStrong)
+	if total == 0 {
+		total = d.Lessons
 	}
-	card.Background(card.AnimateColor("bg", bg, design.Cross))
-	if card.Hovered() && !selected {
-		card.Background(card.AnimateColor("bg", tk.Raised, design.Cross))
+
+	row := ui.ButtonBase(c).Key("book" + d.ID).FillWidth().Padding(14).
+		Radius(design.RadiusCard).Row().AlignItems(ui.Center).Gap(14).
+		Cursor(ui.CursorPointer)
+	row.Label(d.Title)
+	row.Tooltip("打开 " + d.Title)
+	row.Border(1, tk.Border).Background(tk.Surface)
+	row.Background(row.AnimateColor("bg", tk.Surface, design.Cross))
+	if row.Hovered() {
+		row.Background(row.AnimateColor("bg", tk.Raised, design.Cross))
+		row.BorderColor(row.AnimateColor("bd", tk.BorderStrong, design.Cross))
 	}
-	pressPose(card)
+	pressPose(row)
 
-	card.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(14).Children(func() {
-			ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-					text(c, d.Title, design.SizeBody, 600, tk.Text)
-					if selected {
-						pill(c, tk, "正在学", lucide.Check(), tk.Success, tk.SuccessTint)
-					}
-				})
-				text(c, d.Sub, design.SizeCaption, 400, tk.Muted).SingleLine().NoWrap()
-			})
-
-			// The numbers: what the book holds, and how much of it the
-			// learner already carries. The second one is the honest
-			// measure of a book that mostly overlaps the easier ones.
-			ui.Column(c).Shrink(0).AlignItems(ui.End).Gap(2).Children(func() {
-				text(c, itoa(d.Words)+" 词", design.SizeCaption, 600, tk.Text)
-				text(c, "已认识 "+itoa(min(known, d.Words)), design.SizeMicro, 400, tk.Faint)
-			})
-
-			ui.Icon(c, lucide.ChevronRight()).FontSize(15).TextColor(tk.Faint)
+	row.Children(func() {
+		// The spine: a monogram, so thirteen rows are told apart before they
+		// are read.
+		spine := ui.Box(c).Size(44, 44).Radius(12).Center().Shrink(0)
+		spine.Background(tk.Well)
+		spine.Children(func() {
+			text(c, initial(d.Title), 15, 700, tk.Muted)
 		})
 
-		p := bar(c, tk, float32(done)/float32(max(1, total)), "book"+d.ID)
-		p.FillWidth()
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			text(c, itoa(done)+" / "+itoa(total)+" 课", design.SizeMicro, 400, tk.Faint)
-			ui.Spacer(c).Grow(1)
-			if selected {
-				text(c, "一起在学的就是这本", design.SizeMicro, 400, tk.Success)
-			} else {
-				text(c, "换到这本", design.SizeMicro, 500, tk.Muted)
+		ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+				text(c, d.Title, design.SizeBody, 600, tk.Text).SingleLine().NoWrap()
+				if done > 0 && done < total {
+					chip(c, tk, "学到 "+itoa(done)+" 课", nil, tk.Muted, tk.Well)
+				}
+				if known > 0 {
+					chip(c, tk, "已认识 "+itoa(min(known, d.Words)), nil, tk.Muted, tk.Well)
+				}
+			})
+			text(c, d.Sub+" · "+itoa(d.Words)+" 词 · "+itoa(d.Lessons)+" 课 · "+
+				spanWords(minutesOf(d)), design.SizeCaption, 400, tk.Muted).SingleLine().NoWrap()
+			a.difficultyBar(c, tk, d, "row"+d.ID)
+		})
+
+		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(10).Children(func() {
+			if done > 0 {
+				text(c, itoa(int(100*float32(done)/float32(max(1, total))))+"%",
+					design.SizeCaption, 600, tk.Text)
 			}
+			ui.Icon(c, lucide.ChevronRight()).FontSize(15).TextColor(tk.Faint)
 		})
 	})
 
-	if card.Clicked() && !selected {
-		a.switchBook(d)
+	if row.Clicked() {
+		a.openDict(d.ID)
 	}
-	return card
+	return row
 }
 
-// switchBook changes the list under the path and goes back to it. The trail
-// is cleared rather than kept: the path is the root, and a shelf behind the
-// path is a page nobody wants to return to.
+// stageNames is the four buckets a book's words are counted in.
+var stageNames = [4]string{"入门", "常见", "进阶", "挑战"}
+
+// stageTones is the colour of each bucket: the more ink a segment carries, the
+// harder the word. Monochrome on purpose — a difficulty bar that needed four
+// colours would be saying more than it knows.
+func stageTones(tk design.Palette) [4]ui.Color {
+	return [4]ui.Color{tk.Faint, tk.Muted, tk.Text, tk.Ink}
+}
+
+// difficultyBar is the four buckets of a book as one bar, light to dark, easy
+// to hard. The segments are separated by a hairline of the page rather than
+// butted together, so the bar reads as four parts instead of a gradient.
+func (a *App) difficultyBar(c *ui.Context, tk design.Palette, d domain.Dict, key string) ui.Element {
+	total := 0
+	for _, n := range d.Stages {
+		total += n
+	}
+	box := ui.Box(c).FillWidth().Height(6).Radius(3).Clip()
+	if total == 0 {
+		return box
+	}
+	tones := stageTones(tk)
+	v := box.AnimateTo(key, 1, design.Settle)
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		// Only the parts that are present get width; the dividers are
+		// then spread across those, never after the last one.
+		present := 0
+		for _, n := range d.Stages {
+			if n > 0 {
+				present++
+			}
+		}
+		x := r.X
+		w := r.W * v
+		seen := 0
+		for i, n := range d.Stages {
+			if n == 0 {
+				continue
+			}
+			seg := w * float32(n) / float32(total)
+			seen++
+			draw := seg
+			if seen < present {
+				draw -= 2
+			}
+			p.Fill(ui.Rect{X: x, Y: r.Y, W: max(1, draw), H: r.H}, tones[i], 2)
+			x += seg
+		}
+	})
+	return box
+}
+
+// openDict opens a book's own page rather than switching to it: looking at a
+// book and committing to it are two different intentions, and a shelf that
+// treats them as one is a shelf that switches books by accident.
+func (a *App) openDict(id string) {
+	if _, ok := domain.DictByID(id); !ok {
+		return
+	}
+	a.dictOpen = id
+	a.dictScroll = ui.ScrollState{}
+	a.goTo(ScreenDict)
+}
+
+// dictPage is one book: what is in it, how hard it gets, the first words it
+// will teach, and the one button that starts or continues it.
+func (a *App) dictPage(c *ui.Context, tk design.Palette) {
+	d, ok := domain.DictByID(a.dictOpen)
+	if !ok {
+		a.tabTo(ScreenBooks)
+		return
+	}
+	done, total, known := a.Prog.DictProgress(d)
+	if total == 0 {
+		total = d.Lessons
+	}
+	cur, _ := a.dict()
+	studying := cur.ID == d.ID
+	next, hasNext := domain.LessonByID(a.Prog.NextLessonIn(d.ID))
+
+	ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.dictScroll).Children(func() {
+		ui.Column(c).FillWidth().MaxWidth(760).PaddingX(24).PaddingTop(20).PaddingBottom(64).
+			Gap(18).AlignSelf(ui.Center).Children(func() {
+
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(14).Children(func() {
+				ui.Column(c).Shrink(0).Children(func() {
+					a.monogram(c, tk, d, 56, studying)
+				})
+				ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+						text(c, d.Title, design.SizeTitle, 700, tk.Text)
+						if studying {
+							chip(c, tk, "正在学", lucide.Check(), tk.Success, tk.SuccessTint)
+						}
+					})
+					text(c, d.Sub, design.SizeCallout, 400, tk.Muted)
+				})
+			})
+
+			ui.Row(c).FillWidth().Gap(10).Children(func() {
+				a.statBox(c, tk, "词", itoa(d.Words))
+				a.statBox(c, tk, "课", itoa(d.Lessons))
+				a.statBox(c, tk, "时长", spanWords(minutesOf(d)))
+				a.statBox(c, tk, "已认识", itoa(min(known, d.Words)))
+			})
+
+			// The one action. A book already being walked continues; a book
+			// not yet started starts; a finished book says so.
+			ui.Row(c).FillWidth().Gap(10).Children(func() {
+				label, enabled := "开始学这本", true
+				switch {
+				case studying && hasNext:
+					label = "继续 · " + next.Title
+				case studying && !hasNext:
+					label, enabled = "这本书学完了", false
+				case done > 0:
+					label = "接着学这本"
+				}
+				btn, clicked := primary(c, tk, label, enabled)
+				btn.Grow(1)
+				if clicked && enabled {
+					if !studying {
+						a.switchBook(d)
+					}
+					if hasNext {
+						a.startLesson(next.ID)
+					}
+				}
+				if studying && hasNext {
+					if _, back := quiet(c, tk, "复习这本书"); back {
+						a.startReviewOf(d.ID)
+					}
+				}
+			})
+			if a.note != "" && time.Since(a.noteAt) < 3*time.Second {
+				text(c, a.note, design.SizeCaption, 400, tk.Error)
+			}
+			if studying && !hasNext {
+				text(c, "这本书的词已经走完一遍。复习会按记忆曲线把它们带回来，也可以换一本新的。",
+					design.SizeCaption, 400, tk.Faint)
+			}
+
+			// What it asks of a learner, in four buckets.
+			card(c, tk).Padding(16).Gap(10).Children(func() {
+				text(c, "难度分布", design.SizeCaption, 600, tk.Muted)
+				a.difficultyBar(c, tk, d, "detail"+d.ID)
+				tones := stageTones(tk)
+				ui.Row(c).FillWidth().Gap(14).Children(func() {
+					for i, n := range d.Stages {
+						ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+							ui.Box(c).Size(7, 7).Radius(2).Background(tones[i]).Shrink(0)
+							text(c, stageNames[i]+" "+itoa(n), design.SizeMicro, 400, tk.Muted)
+						})
+					}
+				})
+			})
+
+			// The first words, so the choice is made on words rather than on a
+			// title.
+			preview := domain.BookWordsPreview(d.ID, 12)
+			card(c, tk).Padding(16).Gap(10).Children(func() {
+				ui.Row(c).FillWidth().Children(func() {
+					text(c, "这本书的前 "+itoa(len(preview))+" 个词", design.SizeCaption, 600, tk.Muted)
+					ui.Spacer(c).Grow(1)
+					text(c, "按书里的顺序", design.SizeMicro, 400, tk.Faint)
+				})
+				for i := 0; i < len(preview); i += 2 {
+					ui.Row(c).FillWidth().Gap(18).Children(func() {
+						for j := i; j < min(i+2, len(preview)); j++ {
+							w := preview[j]
+							ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
+								ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+									text(c, w.EN, design.SizeBody, 600, tk.Text)
+									if w.IPA != "" {
+										text(c, w.IPA, design.SizeMicro, 400, tk.Faint)
+									}
+								})
+								text(c, w.ZH, design.SizeCaption, 400, tk.Muted).SingleLine().NoWrap()
+							})
+						}
+					})
+				}
+			})
+
+			// The first units, as doors: a learner who wants to start in the
+			// middle of a book can see where the middle is.
+			if len(d.Units) > 0 {
+				ui.Column(c).FillWidth().Gap(8).Children(func() {
+					ui.Row(c).FillWidth().Children(func() {
+						text(c, "单元", design.SizeCaption, 600, tk.Muted)
+						ui.Spacer(c).Grow(1)
+						text(c, itoa(len(d.Units))+" 个 · 一个单元十二课", design.SizeMicro, 400, tk.Faint)
+					})
+					shown := 0
+					for _, idx := range d.Units {
+						if shown == 6 {
+							break
+						}
+						u, ok := domain.UnitByIndex(idx)
+						if !ok {
+							continue
+						}
+						shown++
+						if a.unitRow(c, tk, u) {
+							a.unitOpen = u.Index
+							a.goTo(ScreenUnit)
+						}
+					}
+					if len(d.Units) > shown {
+						text(c, "还有 "+itoa(len(d.Units)-shown)+" 个单元，开始后在路径里看",
+							design.SizeMicro, 400, tk.Faint)
+					}
+				})
+			}
+
+			text(c, "文件 "+d.ID+".json · 来自 "+d.Source, design.SizeMicro, 400, tk.Faint)
+		})
+	})
+}
+
+// monogram is a book's spine: its first character on a well, ink when it is
+// the book being walked.
+func (a *App) monogram(c *ui.Context, tk design.Palette, d domain.Dict, size float32, active bool) ui.Element {
+	box := ui.Box(c).Size(size, size).Radius(14).Center()
+	bg, fg := tk.Well, tk.Muted
+	if active {
+		bg, fg = tk.Ink, tk.InkText
+	}
+	box.Background(bg)
+	box.Children(func() {
+		text(c, initial(d.Title), size*0.36, 700, fg)
+	})
+	return box
+}
+
+// statBox is one number with its label, on the well: the four facts a learner
+// compares books by.
+func (a *App) statBox(c *ui.Context, tk design.Palette, label, value string) {
+	ui.Column(c).Grow(1).Basis(0).Gap(2).Padding(12).Radius(design.RadiusField).
+		Background(tk.Well).Children(func() {
+		text(c, label, design.SizeMicro, 400, tk.Faint)
+		text(c, value, design.SizeBody, 600, tk.Text).SingleLine().NoWrap()
+	})
+}
+
+// unitRow is one unit of a book's own page: the same information as the
+// path's card, one line shorter.
+func (a *App) unitRow(c *ui.Context, tk design.Palette, u domain.Unit) bool {
+	done, total := a.unitProgress(u)
+	row := ui.ButtonBase(c).Key("dunit"+itoa(u.Index)).FillWidth().Padding(12, 14).
+		Radius(12).Row().AlignItems(ui.Center).Gap(12).Cursor(ui.CursorPointer)
+	row.Label(u.Title)
+	row.Border(1, tk.Border).Background(tk.Surface)
+	if row.Hovered() {
+		row.Background(row.AnimateColor("bg", tk.Raised, design.Cross))
+	}
+	pressPose(row)
+
+	row.Children(func() {
+		// The book's name is on the page above; repeating it in all
+		// forty-one rows would be the same word forty-one times.
+		ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
+			text(c, unitShort(u.Title), design.SizeBody, 500, tk.Text).SingleLine().NoWrap()
+			text(c, itoa(len(u.Lessons))+" 节 · "+u.Stage, design.SizeMicro, 400, tk.Faint)
+		})
+		text(c, itoa(done)+"/"+itoa(total), design.SizeCaption, 500, tk.Muted)
+		ui.Icon(c, lucide.ChevronRight()).FontSize(14).TextColor(tk.Faint)
+	})
+	return row.Clicked()
+}
+
+// unitShort is a unit's name without the book's name in front of it.
+func unitShort(title string) string {
+	if _, after, ok := strings.Cut(title, " · "); ok {
+		return after
+	}
+	return title
+}
+
+// switchBook changes the list the path walks. The shelf stays where it is: a
+// learner who just chose a book should see it marked as the one being walked,
+// not be thrown back to the path without knowing whether the choice landed.
 func (a *App) switchBook(d domain.Dict) {
 	a.Prog.Settings.Book = d.ID
 	a.save()
 	a.homeScroll = ui.ScrollState{}
 	a.booksScroll = ui.ScrollState{}
-	a.noteNow("已换到 " + d.Title)
-	a.goHome()
+}
+
+// startReviewOf runs a review built from one book's words only.
+func (a *App) startReviewOf(book string) {
+	now := time.Now()
+	ids := a.Prog.DueIDsIn(book, now, 20)
+	if len(ids) == 0 {
+		a.noteMove("这本书今天没有到期的词")
+		return
+	}
+	a.sess = domain.NewReviewSession(ids, a.Prog, now, int(now.UnixNano()%9973),
+		"复习 · "+bookTitle(book))
+	a.sessionStarted(now)
+}
+
+func bookTitle(book string) string {
+	if d, ok := domain.DictByID(book); ok {
+		return d.Title
+	}
+	return book
+}
+
+// noteMove shows a line where the learner is looking, rather than three pages
+// away in the settings they are not on.
+func (a *App) noteMove(s string) {
+	a.note = s
+	a.noteAt = time.Now()
 }

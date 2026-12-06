@@ -30,17 +30,33 @@ func newTestApp(t *testing.T) (*App, *ui.Tester) {
 	return a, tt
 }
 
+// lessonAt is the i-th lesson of the opening book, looked up rather than
+// written down: the shelf is data, and a test that hardcodes a lesson id goes
+// stale the moment the shelf is rebuilt.
+func lessonAt(t *testing.T, i int) domain.Lesson {
+	t.Helper()
+	ls := domain.LessonsIn(domain.BookIntro)
+	if i >= len(ls) {
+		t.Fatalf("the opening book has %d lessons, wanted #%d", len(ls), i)
+	}
+	return ls[i]
+}
+
 // TestScreensRender builds every page in both appearances.
 func TestScreensRender(t *testing.T) {
 	a, tt := newTestApp(t)
 	for _, dark := range []bool{true, false} {
 		tt.SetDark(dark)
 		for _, s := range []Screen{ScreenHome, ScreenReview, ScreenStats, ScreenProfile,
-			ScreenSettings, ScreenUnit, ScreenBooks} {
-			if s == ScreenUnit {
+			ScreenSettings, ScreenUnit, ScreenBooks, ScreenDict} {
+			switch s {
+			case ScreenUnit:
 				// A unit page needs a unit to be about.
 				a.DebugShow("unit")
-			} else {
+			case ScreenDict:
+				// So does a book's page.
+				a.openDict(domain.Dicts()[0].ID)
+			default:
 				a.screen = s
 			}
 			tt.Frame()
@@ -56,7 +72,7 @@ func TestHomeHasItsPieces(t *testing.T) {
 	a, tt := newTestApp(t)
 	a.screen = ScreenHome
 	tt.Frame()
-	for _, want := range []string{"继续学习", "开口与日常", "学习路径"} {
+	for _, want := range []string{"继续学习", "学习路径", domain.Units[0].Title} {
 		if !tt.HasText(want) {
 			t.Errorf("home is missing %q", want)
 		}
@@ -68,7 +84,7 @@ func TestHomeHasItsPieces(t *testing.T) {
 // checks the run reaches its result screen.
 func TestLessonRunsThroughEveryExercise(t *testing.T) {
 	a, tt := newTestApp(t)
-	l, _ := domain.LessonByID("u1l1")
+	l := lessonAt(t, 0)
 	a.startLesson(l.ID)
 
 	seen := map[domain.Kind]bool{}
@@ -137,7 +153,7 @@ func TestLessonRunsThroughEveryExercise(t *testing.T) {
 // the miss lengthens the run.
 func TestWrongAnswersShowAVerdict(t *testing.T) {
 	a, tt := newTestApp(t)
-	l, _ := domain.LessonByID("u1l2")
+	l := lessonAt(t, 1)
 	a.startLesson(l.ID)
 
 	for {
@@ -157,8 +173,15 @@ func TestWrongAnswersShowAVerdict(t *testing.T) {
 		a.sess.Pick((ex.Answer + 1) % len(ex.Options))
 		a.submit()
 		tt.Frame()
-		if !tt.HasText("再试一次") {
+		if !tt.HasText("正确答案") {
 			t.Error("no verdict after a wrong answer")
+		}
+		// The verdict offers the three corrections, so a wrong answer is
+		// something to act on rather than only something to read.
+		for _, want := range []string{"太简单", "太难", "报错", "继续"} {
+			if !tt.HasText(want) {
+				t.Errorf("the verdict offers no %q", want)
+			}
 		}
 		if a.sess.Total != before+1 {
 			t.Errorf("total %d after a miss, want %d", a.sess.Total, before+1)
@@ -181,7 +204,7 @@ func TestBuildExerciseRenders(t *testing.T) {
 		}
 		a.Prog.Cards[id] = c
 	}
-	l, _ := domain.LessonByID("u1l1")
+	l := lessonAt(t, 0)
 	a.startLesson(l.ID)
 	tt.Frame()
 
@@ -309,10 +332,7 @@ func TestProgressSurvivesARestart(t *testing.T) {
 // gone.
 func TestClosingALessonComesHomeSafely(t *testing.T) {
 	a, tt := newTestApp(t)
-	l, ok := domain.LessonByID("u1l1")
-	if !ok {
-		t.Fatal("no first lesson")
-	}
+	l := lessonAt(t, 0)
 	a.startLesson(l.ID)
 	tt.Frame()
 	if a.sess == nil {
@@ -448,19 +468,36 @@ func TestChoosingABookChangesThePath(t *testing.T) {
 		t.Error("the exam bands are not offered")
 	}
 	if err := tt.Click("中考核心"); err != nil {
-		t.Fatalf("choose a book: %v", err)
+		t.Fatalf("open a book: %v", err)
 	}
 	tt.Frame()
-	if a.Prog.Settings.Book != "zk" {
+	// A row is a door, not a switch: it opens the book's own page, where
+	// what the book holds and what it costs in evenings are both visible
+	// before anything is committed to.
+	if a.screen != ScreenDict || a.dictOpen != "zhongkaohexin" {
+		t.Fatalf("the book did not open: screen %d, book %q", a.screen, a.dictOpen)
+	}
+	if !tt.HasText("中考核心") {
+		t.Error("the book's page does not say which book it is")
+	}
+	if err := tt.Click("开始学这本"); err != nil {
+		t.Fatalf("start the book: %v", err)
+	}
+	tt.Frame()
+	if a.Prog.Settings.Book != "zhongkaohexin" {
 		t.Errorf("the book is %q after choosing 中考", a.Prog.Settings.Book)
 	}
-	if a.screen != ScreenHome {
-		t.Error("choosing a book did not come back to the path")
+	if a.screen != ScreenDict {
+		t.Error("choosing a book threw the learner out of the shelf")
 	}
-	// The path now starts in that book's first unit, which has twelve
-	// lessons of its own.
-	next, _ := domain.LessonByID(a.Prog.NextLessonID())
-	if u, ok := domain.UnitByIndex(next.Unit); !ok || u.Book != "zk" {
+	// The path now starts in that book's first unit.
+	a.screen = ScreenHome
+	tt.Frame()
+	next, ok := domain.LessonByID(a.Prog.NextLessonID())
+	if !ok {
+		t.Fatalf("the path offers no lesson: %q", a.Prog.NextLessonID())
+	}
+	if u, ok := domain.UnitByIndex(next.Unit); !ok || u.Book != "zhongkaohexin" {
 		t.Errorf("the path offers lesson %q in unit %d", next.ID, next.Unit)
 	}
 }
@@ -476,7 +513,7 @@ func TestLessonLengthsVary(t *testing.T) {
 		t.Errorf("lessons come in %d sizes", len(sizes))
 	}
 	for size := range sizes {
-		if size < 3 || size > 8 {
+		if size < 3 || size > 10 {
 			t.Errorf("a lesson of %d words is not a sitting", size)
 		}
 	}
@@ -512,7 +549,7 @@ func TestProfileShowsTheWork(t *testing.T) {
 func TestProfileBadgesSayHowFarAlong(t *testing.T) {
 	a, tt := newTestApp(t)
 	a.screen = ScreenProfile
-	l, _ := domain.LessonByID("u1l1")
+	l := lessonAt(t, 0)
 	a.Prog.Lessons[l.ID] = domain.LessonRecord{Done: 1, Best: 1, Perfect: true}
 	tt.Frame()
 	if !tt.HasText("1 / 1") {
@@ -587,10 +624,10 @@ func TestAMistakeInAMatchingBoardIsNotAFailure(t *testing.T) {
 	if a.sess.Phase != domain.PhaseFeedback {
 		t.Fatalf("the board was not judged: phase %v", a.sess.Phase)
 	}
-	if !tt.HasText("正确") {
+	if !tt.HasText("真棒") {
 		t.Error("a cleared board does not read as correct")
 	}
-	if tt.HasText("再试一次") {
+	if tt.HasText("正确答案") {
 		t.Error("a cleared board still reads as a failure")
 	}
 	if tt.HasText("已配对") {
@@ -632,32 +669,41 @@ func TestTheArrowWalksBack(t *testing.T) {
 func TestTheShelfShowsEveryBookAndItsProgress(t *testing.T) {
 	a, tt := newTestApp(t)
 	// Finish a lesson of the opening, so there is progress to show.
-	l, _ := domain.LessonByID("u1l1")
+	l := lessonAt(t, 0)
 	a.Prog.FinishLesson(l.ID, 1, true, time.Now())
 	a.screen = ScreenBooks
+	// What the current book's card should say, computed rather than
+	// written down: the shelf is data and the test should follow it.
+	_, total, known := a.Prog.DictProgress(domain.Dicts()[0])
+	want := "1 / " + itoa(total) + " 课 · 已认识 " + itoa(known) + " 词"
 	for _, dark := range []bool{true, false} {
 		tt.SetDark(dark)
 		tt.Frame()
-		for _, want := range []string{"词库", "正在学", "起步", "中考核心", "高考核心", "GRE 核心"} {
+		for _, want := range []string{"词库", "正在学", "起步", "升学", "中考核心", "高考 3500", "GRE 核心"} {
 			if !tt.HasText(want) {
 				t.Errorf("the shelf in dark=%v is missing %q", dark, want)
 			}
 		}
-		// Progress inside the current book is on the page.
-		if !tt.HasText("1 / 24 课") {
-			t.Errorf("the shelf in dark=%v does not show the book's progress", dark)
+		// Progress inside the current book is on the page: the lesson
+		// number reached, and how much of the book is already known.
+		if !tt.HasText(want) {
+			t.Errorf("the shelf in dark=%v does not show %q", dark, want)
 		}
 	}
 	// Choosing from the shelf really moves the path.
 	if err := tt.Click("四级核心"); err != nil {
-		t.Fatalf("choose a book: %v", err)
+		t.Fatalf("open a book: %v", err)
+	}
+	tt.Frame()
+	if a.screen != ScreenDict {
+		t.Fatalf("the book opened on screen %d", a.screen)
+	}
+	if err := tt.Click("开始学这本"); err != nil {
+		t.Fatalf("start the book: %v", err)
 	}
 	tt.Frame()
 	if a.Prog.Settings.Book != "cet4" {
 		t.Errorf("the shelf set the book to %q", a.Prog.Settings.Book)
-	}
-	if a.screen != ScreenHome {
-		t.Error("choosing a book did not go back to the path")
 	}
 }
 
@@ -677,4 +723,136 @@ func TestTheGoalIsChosenInAmounts(t *testing.T) {
 	if a.Prog.Settings.Goal != 50 {
 		t.Errorf("the goal is %d after choosing 疯狂", a.Prog.Settings.Goal)
 	}
+}
+
+// TestNumberKeysAnswer checks a choice question can be answered with 1-4, so
+// a learner can keep both hands on the keyboard and their eyes on the word.
+func TestNumberKeysAnswer(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.startLesson(lessonAt(t, 0).ID)
+
+	// Walk to a question that is answered by picking, skipping the
+	// introduction on the way.
+	ex, ok := choiceQuestion(t, a, tt)
+	if !ok {
+		t.Fatal("the lesson never asked a choice question")
+	}
+	tt.Frame()
+	tt.Key(0, ui.Key1)
+	tt.Frame()
+	if a.sess == nil || a.sess.Phase != domain.PhaseFeedback {
+		t.Fatalf("pressing 1 did not answer: phase %v", phaseOf(a))
+	}
+	// The first option is not always the right one, so the verdict may be
+	// either colour; what matters is that the key was the answer and that
+	// it was judged against the option it named.
+	if a.sess.Picked != 0 {
+		t.Errorf("pressing 1 picked option %d", a.sess.Picked)
+	}
+	if got, want := a.sess.Answers[len(a.sess.Answers)-1].Correct, ex.Options[0].WordID == ex.WordID; got != want {
+		t.Errorf("option 1 scored %v, and it is right=%v", got, want)
+	}
+
+	// And space takes the verdict away, which is the other half of not
+	// reaching for the mouse.
+	before := a.sess.At
+	tt.Key(0, ui.KeySpace)
+	tt.Frame()
+	if a.sess != nil && phaseOf(a) == domain.PhaseFeedback {
+		t.Error("space did not move past the verdict")
+	}
+	if a.sess != nil && a.sess.At == before {
+		t.Error("space did not advance the question")
+	}
+}
+
+// TestNumberKeysPairTheBoard checks a matching board can be played from the
+// keyboard: numbers 1-4 are the left column, 5-8 the right.
+func TestNumberKeysPairTheBoard(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.DebugShow("lesson")
+	a.DebugExercise("match")
+	if a.sess == nil {
+		t.Fatal("the lesson did not start")
+	}
+	ex, ok := a.sess.Current()
+	if !ok || ex.Kind != domain.KindMatch {
+		t.Fatalf("not a matching board: %v", ex.Kind)
+	}
+	tt.Frame()
+
+	// Pair the first row by keyboard: its word, then the meaning that
+	// belongs to it, which is dealt to some other row.
+	tt.Key(0, ui.Key1)
+	tt.Frame()
+	cell := -1
+	for k := range ex.Shuffle {
+		if domain.PairAt(ex, 1, k) == domain.PairAt(ex, 0, 0) {
+			cell = k
+		}
+	}
+	if cell < 0 {
+		t.Fatal("the first word has no meaning on the board")
+	}
+	tt.Key(0, digitKeyFor(cell+5))
+	tt.Frame()
+	if !a.sess.Matched[0] {
+		t.Errorf("pairing by keyboard left pair 0 unmatched (cell %d)", cell)
+	}
+}
+
+// choiceQuestion walks the running lesson to the first question answered by
+// picking one option.
+func choiceQuestion(t *testing.T, a *App, tt *ui.Tester) (domain.Exercise, bool) {
+	t.Helper()
+	for guard := 0; guard < 30; guard++ {
+		if a.sess == nil {
+			return domain.Exercise{}, false
+		}
+		ex, ok := a.sess.Current()
+		if !ok {
+			return domain.Exercise{}, false
+		}
+		if canPick(ex.Kind) {
+			return ex, true
+		}
+		if ex.Kind == domain.KindIntro {
+			a.skipIntro()
+		}
+		tt.Frame()
+	}
+	return domain.Exercise{}, false
+}
+
+// phaseOf is the phase of the running session, or a value that is not a
+// phase when there is none.
+func phaseOf(a *App) domain.Phase {
+	if a.sess == nil {
+		return domain.Phase(-1)
+	}
+	return a.sess.Phase
+}
+
+// digitKeyFor maps a number to the key above the letters, for tests that
+// press a specific cell of a board.
+func digitKeyFor(n int) ui.Key {
+	switch n {
+	case 1:
+		return ui.Key1
+	case 2:
+		return ui.Key2
+	case 3:
+		return ui.Key3
+	case 4:
+		return ui.Key4
+	case 5:
+		return ui.Key5
+	case 6:
+		return ui.Key6
+	case 7:
+		return ui.Key7
+	case 8:
+		return ui.Key8
+	}
+	return ui.Key0
 }

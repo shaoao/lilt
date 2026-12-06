@@ -31,6 +31,11 @@ const (
 	KindBuild
 	// KindMatch asks the learner to pair four words with their meanings.
 	KindMatch
+	// KindSentenceZH shows an English sentence and asks which Chinese one
+	// says the same thing. It is the only kind that asks about a whole
+	// sentence rather than a word, which is where comprehension actually
+	// lives.
+	KindSentenceZH
 )
 
 // Instruction is the line above an exercise.
@@ -52,6 +57,8 @@ func (k Kind) Instruction() string {
 		return "把句子排好"
 	case KindMatch:
 		return "配对"
+	case KindSentenceZH:
+		return "这句话是什么意思？"
 	}
 	return ""
 }
@@ -68,6 +75,8 @@ func (k Kind) Expected() time.Duration {
 		return 18 * time.Second
 	case KindMatch:
 		return 24 * time.Second
+	case KindSentenceZH:
+		return 12 * time.Second
 	case KindFill:
 		return 9 * time.Second
 	default:
@@ -275,9 +284,14 @@ func plan(words []string, prog *Progress, now time.Time, seed int, withIntro boo
 		var kinds []Kind
 		switch tier {
 		case 0:
-			kinds = []Kind{KindChooseZH, KindListen}
+			// A word met for the first time is met three times: what it
+			// means, what it sounds like, and the sentence it lives in.
+			// The last one is the step from a word to language, and it
+			// costs nothing here because the introduction has just shown
+			// the sentence with its translation.
+			kinds = []Kind{KindChooseZH, KindListen, KindSentenceZH}
 		case 1:
-			kinds = []Kind{KindChooseEN, KindFill}
+			kinds = []Kind{KindChooseEN, KindSentenceZH, KindFill}
 		case 2:
 			kinds = []Kind{KindFill, KindTypeEN}
 			// A word with a sentence can also be put back together: the
@@ -320,6 +334,52 @@ func plan(words []string, prog *Progress, now time.Time, seed int, withIntro boo
 		if !any {
 			break
 		}
+	}
+	return spreadApart(out)
+}
+
+// spreadApart moves a question that ended up immediately after another
+// question about the same word.
+//
+// Dealing the rounds out keeps a word from being drilled five times in a row,
+// but the last word of a round can still land on its own tail when its run is
+// longer than the ones around it: two questions about one word, side by side,
+// which is exactly the pattern the dealing was there to avoid.
+func spreadApart(q []Exercise) []Exercise {
+	out := slices.Clone(q)
+	for i := 1; i < len(out); i++ {
+		if out[i].WordID == "" || out[i].WordID != out[i-1].WordID {
+			continue
+		}
+		dup := out[i]
+		rest := slices.Delete(out, i, i+1)
+
+		// A slot is usable when neither side of it is another question
+		// about the same word. The search starts from where the question
+		// was, so the order the rounds were dealt in survives, and falls
+		// back to the whole queue because the last word of a round has
+		// nothing after it to move into.
+		at := -1
+		for _, from := range []int{i, 0} {
+			for k := from; k <= len(rest) && at < 0; k++ {
+				if k > 0 && rest[k-1].WordID == dup.WordID {
+					continue
+				}
+				if k < len(rest) && rest[k].WordID == dup.WordID {
+					continue
+				}
+				at = k
+			}
+			if at >= 0 {
+				break
+			}
+		}
+		if at < 0 {
+			rest = append(rest, dup)
+		} else {
+			rest = slices.Insert(rest, at, dup)
+		}
+		out = rest
 	}
 	return out
 }
@@ -421,6 +481,32 @@ func buildExercise(k Kind, w Word, seed int) (Exercise, bool) {
 		opts := []Option{{Text: w.EN, WordID: w.EN}}
 		for _, d := range Distractors(w, 3, seed) {
 			opts = append(opts, Option{Text: d.EN, WordID: d.EN})
+		}
+		if len(opts) < 3 {
+			return ex, false
+		}
+		ex.Options, ex.Answer = shuffleOptions(opts, seed)
+	case KindSentenceZH:
+		// A sentence the word lives in, and four Chinese sentences to
+		// choose from. The other three are real translations of other
+		// entries, never invented: a made-up wrong sentence would be a
+		// grammar lesson hiding inside a vocabulary question.
+		if w.Example == "" || w.ExampleZH == "" {
+			return ex, false
+		}
+		ex.Head = w.Example
+		ex.Body = w.ExampleZH
+		ex.AnswerText = w.ExampleZH
+		ex.Say = w.Example
+		opts := []Option{{Text: w.ExampleZH, WordID: w.EN}}
+		for _, d := range Distractors(w, 9, seed) {
+			if d.ExampleZH == "" || d.ExampleZH == w.ExampleZH {
+				continue
+			}
+			opts = append(opts, Option{Text: d.ExampleZH, WordID: d.EN})
+			if len(opts) >= 4 {
+				break
+			}
 		}
 		if len(opts) < 3 {
 			return ex, false

@@ -52,6 +52,12 @@ func (a *App) resultView(c *ui.Context, tk design.Palette) {
 					a.statCell(c, tk, clock(r.Spent), "用时")
 				})
 
+				// A small goal that outlives this sitting. The run is
+				// over; the streak is the reason to come back tomorrow,
+				// so it is the last thing on the screen before the way
+				// out.
+				a.streakCard(c, tk)
+
 				if len(r.NewWords) > 0 {
 					ui.Column(c).FillWidth().Gap(8).Padding(16).Radius(design.RadiusCard).
 						Background(tk.Surface).Border(1, tk.Border).Children(func() {
@@ -89,6 +95,57 @@ func (a *App) levelUp(c *ui.Context, tk design.Palette, r *Result) {
 	})
 }
 
+// streakCard is the streak ladder at the end of a run: how many days in a
+// row, and how far the next rung is. A learner who has just finished a
+// lesson has no reason to open the profile page, so the one long goal that
+// is not about today is shown here instead.
+func (a *App) streakCard(c *ui.Context, tk design.Palette) {
+	streak := a.Prog.Streak
+	next, left, done := domain.StreakLadder(streak)
+
+	box := ui.Column(c).FillWidth().Padding(16).Radius(design.RadiusCard).
+		Background(tk.Surface).Border(1, tk.Border).Gap(10)
+	design.RiseIn(c, box)
+	box.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Icon(c, lucide.Flame()).FontSize(15).TextColor(tk.Warm)
+			text(c, "连学 "+itoa(streak)+" 天", design.SizeBody, 600, tk.Text)
+			ui.Spacer(c).Grow(1)
+			switch {
+			case next.Days > 0:
+				text(c, "再 "+itoa(left)+" 天 · "+next.Name, design.SizeCaption, 500, tk.Muted)
+			default:
+				text(c, "这一梯已经走完", design.SizeCaption, 500, tk.Success)
+			}
+		})
+
+		// One track, filled by the days walked towards the next rung.
+		// Segments would be prettier and would say less: what matters is
+		// how much of the way is behind you.
+		track := ui.Box(c).FillWidth().Height(5).Radius(3).Background(tk.Well).
+			Clip()
+		share := float32(1)
+		if next.Days > 0 {
+			share = float32(streak) / float32(next.Days)
+		}
+		share = min(1, max(0, share))
+		track.Children(func() {
+			ui.Box(c).Height(5).Radius(3).WidthPercent(share * 100).Background(tk.Ink)
+		})
+
+		line := "走完 " + itoa(domain.StreakGoals[0].Days) + " 天就有第一个名字。"
+		switch {
+		case done > 0 && next.Days > 0:
+			line = "已经走完 " + itoa(done) + " 梯（" + domain.StreakGoals[done-1].Name +
+				"），下一梯是 " + itoa(next.Days) + " 天。"
+		case done > 0:
+			line = "四梯都走完了，连续 " + itoa(domain.StreakGoals[len(domain.StreakGoals)-1].Days) +
+				" 天以上不再加新的名字。"
+		}
+		text(c, line, design.SizeMicro, 400, tk.Faint)
+	})
+}
+
 // statCell is one of the three numbers under the ring.
 func (a *App) statCell(c *ui.Context, tk design.Palette, value, label string) {
 	ui.Column(c).Grow(1).Basis(0).PaddingY(14).Radius(design.RadiusCard).
@@ -114,6 +171,14 @@ func (a *App) resultActions(c *ui.Context, tk design.Palette) {
 		if _, ok := quiet(c, tk, "回到路径"); ok {
 			a.result = nil
 			a.goHome()
+		}
+		// The words just missed, offered straight back. A result screen
+		// that only says "next lesson" makes a learner carry the misses
+		// to tomorrow; these are the ones worth five more minutes now.
+		if ids := r.Wrong; len(ids) > 0 && r.LessonID != "review" {
+			if _, ok := quiet(c, tk, "重练 "+itoa(len(ids))+" 个错词"); ok {
+				a.startPractice(ids, "重练错词")
+			}
 		}
 		if hasNext && r.LessonID != "review" {
 			btn, clicked := primary(c, tk, "下一课 · "+next.Title, true)
@@ -154,6 +219,11 @@ func pad(n int) string {
 // a moment, which suits a page with no colour to spare, and it costs one
 // keyframe per piece rather than a frame from the view.
 func ink(c *ui.Context, tk design.Palette, started time.Time) {
+	if design.Still() {
+		// The burst is motion; a still frame would show it as paper
+		// scattered across the middle of the page.
+		return
+	}
 	elapsed := time.Since(started)
 	if elapsed > 1400*time.Millisecond {
 		return

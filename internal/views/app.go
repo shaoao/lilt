@@ -23,8 +23,10 @@ const (
 	ScreenSettings
 	// ScreenUnit is one unit's own page: the second level of the course.
 	ScreenUnit
-	// ScreenBooks chooses which word list the path shows.
+	// ScreenBooks is the shelf: every word book the app carries.
 	ScreenBooks
+	// ScreenDict is one book's own page: what it holds, and the way in.
+	ScreenDict
 )
 
 // Result is what a finished session came to.
@@ -37,7 +39,12 @@ type Result struct {
 	XP       int
 	Spent    time.Duration
 	NewWords []string
-	Perfect  bool
+	// Wrong is the words this run got wrong, in the order they were
+	// missed. The screen offers them back as a short run of their own,
+	// because the words a learner just failed are the ones worth ten more
+	// minutes.
+	Wrong   []string
+	Perfect bool
 	// Level is the rank after this run and PrevLevel before it, so the
 	// screen can say when one was earned.
 	Level     int
@@ -79,12 +86,16 @@ type App struct {
 	statsScroll    ui.ScrollState
 	settingsScroll ui.ScrollState
 	lessonScroll   ui.ScrollState
+	dictScroll     ui.ScrollState
 	unitScroll     ui.ScrollState
 	booksScroll    ui.ScrollState
 
 	// unitOpen is the unit whose page is showing, and going back returns to
 	// the path where the learner left it.
 	unitOpen int
+
+	// dictOpen is the word book whose page is showing.
+	dictOpen string
 
 	// appearance is "system", "light" or "dark", mirrored from the
 	// settings so the top bar can flip it without a page turn.
@@ -129,6 +140,10 @@ type App struct {
 	// It is not a record, it is a pulse: it says the lesson is going well
 	// while it is going well, and says nothing at all otherwise.
 	run int
+
+	// runAt is when the count last reached a milestone, so the banner can
+	// show for a moment and then leave without needing a timer of its own.
+	runAt time.Time
 }
 
 // matchHold is how long a finished matching board stays on screen before it
@@ -160,6 +175,13 @@ func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.S
 func (a *App) View(c *ui.Context) {
 	tk := a.palette(c)
 	c.SetTheme(tk.Theme())
+
+	// A run that has answered everything but has not been advanced yet has
+	// nothing left to draw. Closing it here rather than rendering an empty
+	// question is what keeps a finished session from showing a blank page.
+	if a.sess != nil && a.sess.Phase == domain.PhaseDone {
+		a.finish()
+	}
 
 	// The transition out of a run is applied here, at the top of a frame,
 	// and never inside the frame that asked for it.
@@ -212,6 +234,8 @@ func (a *App) chrome(c *ui.Context, tk design.Palette) {
 				a.unitPage(c, tk)
 			case ScreenBooks:
 				a.booksPage(c, tk)
+			case ScreenDict:
+				a.dictPage(c, tk)
 			case ScreenSettings:
 				a.settingsPage(c, tk)
 			}
@@ -232,6 +256,7 @@ func (a *App) topBar(c *ui.Context, tk design.Palette) {
 
 	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
 		a.navItem(c, tk, "学习", ScreenHome, 0)
+		a.navItem(c, tk, "词库", ScreenBooks, 0)
 		a.navItem(c, tk, "复习", ScreenReview, a.Prog.DueCount(time.Now()))
 		a.navItem(c, tk, "统计", ScreenStats, 0)
 	})
@@ -354,19 +379,22 @@ func (a *App) navItem(c *ui.Context, tk design.Palette, label string, s Screen, 
 		}
 	})
 	if b.Clicked() {
-		a.goTo(s)
+		a.tabTo(s)
 	}
 }
 
-// navActive reports whether a nav item is the page the learner is on. The
-// two levels below the path belong to it, so a learner who opened a unit
-// still sees 学习 as the place they are.
+// navActive reports whether a nav item is the place the learner is. A page
+// one level down belongs to the tab above it: a unit page is 学习, a book's
+// page is 词库.
 func (a *App) navActive(s Screen) bool {
 	if a.screen == s {
 		return true
 	}
-	if s == ScreenHome {
-		return a.screen == ScreenUnit || a.screen == ScreenBooks
+	switch s {
+	case ScreenHome:
+		return a.screen == ScreenUnit
+	case ScreenBooks:
+		return a.screen == ScreenDict
 	}
 	return false
 }
@@ -381,6 +409,18 @@ func (a *App) flipAppearance() {
 	}
 	a.Prog.Settings.Appearance = a.appearance
 	a.save()
+}
+
+// tabTo moves between the four places a learner can always reach. They are
+// siblings, not a stack: a tab has no "previous tab", so moving to one clears
+// the trail rather than pushing onto it, and the arrow stays quiet on the
+// page it lands on.
+func (a *App) tabTo(s Screen) {
+	if a.screen == s {
+		return
+	}
+	a.screen = s
+	a.hist = nil
 }
 
 // goTo moves to a page, keeping the one left behind so the arrow can come
@@ -468,6 +508,21 @@ func (a *App) DebugBook(id string) {
 	}
 }
 
+// DebugStreak puts the streak banner on screen, for the screenshot harness:
+// the real one only appears between two answers, which a still frame cannot
+// catch.
+func (a *App) DebugStreak(n int) {
+	a.run = n
+	a.runAt = time.Now()
+}
+
+// DebugDict opens a book's own page, for the screenshot harness.
+func (a *App) DebugDict(id string) {
+	if _, ok := domain.DictByID(id); ok {
+		a.openDict(id)
+	}
+}
+
 // DebugShow jumps to a page by name, for the screenshot harness.
 func (a *App) DebugShow(name string) {
 	switch name {
@@ -481,6 +536,8 @@ func (a *App) DebugShow(name string) {
 		a.screen = ScreenProfile
 	case "books":
 		a.screen = ScreenBooks
+	case "dict":
+		a.openDict(a.Prog.Settings.Book)
 	case "unit":
 		if id := a.Prog.NextLessonID(); id != "" {
 			if l, ok := domain.LessonByID(id); ok {
@@ -526,6 +583,7 @@ func (a *App) DebugExercise(kind string) {
 		"fill":      domain.KindFill,
 		"build":     domain.KindBuild,
 		"match":     domain.KindMatch,
+		"sentence":  domain.KindSentenceZH,
 	}
 	k, ok := want[kind]
 	if !ok || a.sess == nil {

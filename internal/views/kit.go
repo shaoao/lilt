@@ -133,27 +133,33 @@ func chip(c *ui.Context, tk design.Palette, label string, icon *ui.SVG, fg, bg u
 // bar, because it is the same act — saying where you want to be.
 func choiceRow(c *ui.Context, tk design.Palette, key string, options []string, current int) (int, bool) {
 	chosen, picked := current, false
-	ui.Row(c).Gap(6).Children(func() {
-		for i, label := range options {
-			sel := i == current
-			b := ui.ButtonBase(c).Key(key + label).Height(34).PaddingX(14).Radius(10).
-				Row().AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
-			b.Label(label)
-			bg, fg, weight := ui.Transparent, tk.Muted, 500
-			if sel {
-				bg, fg, weight = tk.Ink, tk.InkText, 600
-			} else if b.Hovered() {
-				bg = tk.Well
+	// The choices sit in a well, the way a segmented control does: two or
+	// three labels floating on a page read as text, and a label on a
+	// track reads as something that can be moved.
+	track := ui.Row(c).Padding(3).Radius(13).Background(tk.Well).AlignSelf(ui.Start)
+	track.Children(func() {
+		ui.Row(c).Gap(2).Children(func() {
+			for i, label := range options {
+				sel := i == current
+				b := ui.ButtonBase(c).Key(key + label).Height(28).PaddingX(14).Radius(10).
+					Row().AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+				b.Label(label)
+				bg, fg, weight := ui.Transparent, tk.Muted, 500
+				if sel {
+					bg, fg, weight = tk.Ink, tk.InkText, 600
+				} else if b.Hovered() {
+					bg = tk.Raised
+				}
+				b.Background(b.AnimateColor("bg", bg, design.Cross))
+				pressPose(b)
+				b.Children(func() {
+					text(c, label, design.SizeCaption, weight, b.AnimateColor("fg", fg, design.Cross))
+				})
+				if b.Clicked() && !sel {
+					chosen, picked = i, true
+				}
 			}
-			b.Background(b.AnimateColor("bg", bg, design.Cross))
-			pressPose(b)
-			b.Children(func() {
-				text(c, label, design.SizeCaption, weight, b.AnimateColor("fg", fg, design.Cross))
-			})
-			if b.Clicked() && !sel {
-				chosen, picked = i, true
-			}
-		}
+		})
 	})
 	return chosen, picked
 }
@@ -336,6 +342,9 @@ func scrollPage(c *ui.Context, st *ui.ScrollState, maxWidth float32) ui.Element 
 // run changes when the question does, which is what makes the sequence play
 // again on the next question rather than only on the first.
 func stagger(e ui.Element, run uint64, i int) {
+	if design.Still() {
+		return
+	}
 	v := e.Keyframes("deal", []ui.Keyframe{
 		{Value: 0},
 		{At: 240 * time.Millisecond, Value: 1, Ease: ui.EaseOut},
@@ -375,9 +384,20 @@ const (
 // border carries the choice, and the mark that writes itself in carries the
 // confirmation, so no state is told by colour alone.
 func option(c *ui.Context, tk design.Palette, key any, label, sub string, st TileState, height float32) (ui.Element, bool) {
-	t := ui.ButtonBase(c).Key(key).Height(height).PaddingX(18).PaddingY(8).
-		Radius(design.RadiusField).Row().AlignItems(ui.Center).Justify(ui.Center).
-		Cursor(ui.CursorPointer)
+	return optionN(c, tk, key, label, sub, st, height, 0)
+}
+
+// optionN is option with a shortcut number in front of the text. The number is
+// not decoration: it is what makes 1-4 a real way to answer, so a learner can
+// keep both hands on the keyboard and their eyes on the question.
+func optionN(c *ui.Context, tk design.Palette, key any, label, sub string, st TileState, height float32, num int) (ui.Element, bool) {
+	// The content is left-aligned rather than centred: a number in a
+	// centred row moves with the length of the text, and four numbers at
+	// four different heights is a list that cannot be scanned with the eye
+	// or answered with the fingers without looking down.
+	t := ui.ButtonBase(c).Key(key).Height(height).PaddingX(14).PaddingY(8).
+		Radius(design.RadiusField).Row().AlignItems(ui.Center).Justify(ui.Start).
+		Gap(12).Cursor(ui.CursorPointer)
 
 	bg, bd, fg := tk.Surface, tk.Border, tk.Text
 	mark := ui.Color{}
@@ -429,10 +449,27 @@ func option(c *ui.Context, tk design.Palette, key any, label, sub string, st Til
 	}
 
 	t.Children(func() {
-		ui.Column(c).Gap(2).AlignItems(ui.Center).Children(func() {
-			text(c, label, design.SizeBody, 500, fg).TextAlign(ui.Center)
+		if num > 0 {
+			badge := ui.Box(c).Size(22, 22).Radius(7).Center().Shrink(0)
+			numBg, numFg := ui.Transparent, tk.Faint
+			switch st {
+			case TileSelected:
+				numBg, numFg = tk.Ink, tk.InkText
+			case TileCorrect, TileMatched:
+				numBg, numFg = tk.Success, tk.Bg
+			case TileWrong:
+				numBg, numFg = tk.Error, tk.Bg
+			}
+			badge.Background(badge.AnimateColor("bg", numBg, design.Cross))
+			badge.Border(1, tk.Border)
+			badge.Children(func() {
+				text(c, itoa(num), design.SizeMicro, 600, numFg)
+			})
+		}
+		ui.Column(c).Gap(2).Grow(1).Basis(0).AlignItems(ui.Start).Children(func() {
+			text(c, label, design.SizeBody, 500, fg).TextAlign(ui.Start)
 			if sub != "" {
-				text(c, sub, design.SizeCaption, 400, tk.Faint)
+				text(c, sub, design.SizeCaption, 400, tk.Faint).TextAlign(ui.Start)
 			}
 		})
 		if mark != (ui.Color{}) {

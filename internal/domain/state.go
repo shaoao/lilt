@@ -31,6 +31,11 @@ type Settings struct {
 	Name string `json:"name"`
 	// Book is the word list the path is showing.
 	Book string `json:"book"`
+	// SkipKnown lets a book walk past a lesson whose words the learner
+	// already owns from another book. Off by default, because a second
+	// pass over familiar words is worth something when it is chosen and
+	// worth nothing when it is not.
+	SkipKnown bool `json:"skip_known"`
 }
 
 // DefaultSettings is what a new learner starts with.
@@ -230,12 +235,33 @@ func (p *Progress) NextLessonID() string {
 // learner back where they stopped, without a second pointer to keep in step
 // with the first.
 func (p *Progress) NextLessonIn(book string) string {
+	now := time.Now()
 	for _, l := range LessonsIn(book) {
-		if !p.LessonDone(l.ID) {
-			return l.ID
+		if p.LessonDone(l.ID) {
+			continue
 		}
+		if p.Settings.SkipKnown && p.LessonKnown(l, now) {
+			continue
+		}
+		return l.ID
 	}
 	return ""
+}
+
+// LessonKnown reports whether every word of a lesson is already settled, so
+// the lesson would teach nothing. It is what SkipKnown walks past, and what
+// lets a learner who studied 高考 last year start a 四级 book where it is
+// actually new.
+func (p *Progress) LessonKnown(l Lesson, now time.Time) bool {
+	if len(l.Words) == 0 {
+		return false
+	}
+	for _, id := range l.Words {
+		if p.Tier(id, now) < 3 {
+			return false
+		}
+	}
+	return true
 }
 
 // DictProgress counts what a book still has ahead of it: lessons finished out
@@ -429,4 +455,45 @@ func Load(path string, now time.Time) (*Progress, error) {
 		p.Version = 1
 	}
 	return &p, nil
+}
+
+// DueIDsIn is DueIDs limited to the words one book teaches, which is what the
+// book's own page offers when a learner wants to review that book alone.
+func (p *Progress) DueIDsIn(book string, now time.Time, limit int) []string {
+	out := make([]string, 0, limit)
+	for _, id := range p.DueIDs(now, len(p.Cards)) {
+		if slices.Contains(wordBooks[id], book) {
+			out = append(out, id)
+			if len(out) == limit {
+				break
+			}
+		}
+	}
+	return out
+}
+
+// Ease marks a word as too easy for the learner. The card's stability is
+// doubled and its next review pushed out, which is the same thing a clean
+// recall after a long gap would have done. It is what the 「太简单」 button
+// under a correct answer means: the schedule was wrong about this word, and
+// the learner is correcting it.
+func (p *Progress) Ease(id string, now time.Time) {
+	if id == "" {
+		return
+	}
+	c := p.Card(id)
+	if c.State == StateNew {
+		c.State = StateLearning
+	}
+	if c.Stability < 3 {
+		c.Stability = 3
+	} else {
+		c.Stability *= 2
+	}
+	c.Reps++
+	c.Interval = max(c.Interval*2, 4)
+	c.Last = now.Unix()
+	c.Due = now.AddDate(0, 0, int(c.Interval)).Unix()
+	p.Cards[id] = c
+	p.dirty = true
 }

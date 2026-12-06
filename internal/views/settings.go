@@ -136,17 +136,42 @@ func (a *App) setVoice(c *ui.Context, tk design.Palette) {
 func (a *App) setStudy(c *ui.Context, tk design.Palette) {
 	group(c, tk, "学习", func() {
 		on := a.Prog.Settings.SpeakOnOpen
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
-				text(c, "自动朗读", design.SizeBody, 500, tk.Text)
-				text(c, "新词出现时自动读一遍；听音题总会读。", design.SizeCaption, 400, tk.Faint)
-			})
-			ui.Switch(c, &on)
-		})
+		a.switchRow(c, tk, &on, "自动朗读",
+			"新词出现时自动读一遍；听音题总会读。")
 		if on != a.Prog.Settings.SpeakOnOpen {
 			a.Prog.Settings.SpeakOnOpen = on
 			a.save()
 		}
+
+		// A hairline rather than more space: two switches with a line
+		// between them read as two settings, where two switches next to
+		// each other read as one setting with a long caption.
+		ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+
+		// A book of three thousand words has a thousand the learner
+		// already knows. Walking those costs evenings and teaches
+		// nothing, so the path can step over them — but only when the
+		// learner says so, because a lesson that skips words can also
+		// skip the one word they were unsure of.
+		skip := a.Prog.Settings.SkipKnown
+		a.switchRow(c, tk, &skip, "跳过已会的词",
+			"一条课时里全都会了就直接跳过，不占今天的时间。")
+		if skip != a.Prog.Settings.SkipKnown {
+			a.Prog.Settings.SkipKnown = skip
+			a.save()
+		}
+		text(c, "认识的标准是这个词已经连着答对三次以上。", design.SizeMicro, 400, tk.Faint)
+	})
+}
+
+// switchRow is a labelled switch with one line of explanation under it.
+func (a *App) switchRow(c *ui.Context, tk design.Palette, v *bool, title, note string) {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+		ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
+			text(c, title, design.SizeBody, 500, tk.Text)
+			text(c, note, design.SizeCaption, 400, tk.Faint)
+		})
+		ui.Switch(c, v)
 	})
 }
 
@@ -176,6 +201,30 @@ func (a *App) setBook(c *ui.Context, tk design.Palette) {
 		})
 		if row.Clicked() {
 			a.goTo(ScreenBooks)
+		}
+		// The folder is the shelf. Saying where it is and opening it is
+		// the difference between a feature and a manual.
+		dir := domain.UserBookDir()
+		if dir == "" {
+			text(c, "自己的词表可以放成一个 JSON 文件，重启后出现在这里。",
+				design.SizeMicro, 400, tk.Faint)
+			return
+		}
+		row2 := ui.ButtonBase(c).Key("settings-folder").FillWidth().Padding(12).Radius(12).
+			Row().AlignItems(ui.Center).Gap(12).Cursor(ui.CursorPointer)
+		if row2.Hovered() {
+			row2.Background(row2.AnimateColor("bg", tk.Well, design.Cross))
+		}
+		row2.Label("词书文件夹")
+		row2.Children(func() {
+			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
+				text(c, "词书文件夹", design.SizeBody, 600, tk.Text)
+				text(c, "放一个 JSON 文件进去，它就是书架上的下一本。", design.SizeCaption, 400, tk.Faint)
+			})
+			ui.Icon(c, lucide.FolderOpen()).FontSize(15).TextColor(tk.Faint)
+		})
+		if row2.Clicked() {
+			c.OpenURL("file://" + dir)
 		}
 		text(c, "换一本不会丢进度：每节课都有自己的编号，换回来还在原来的位置。",
 			design.SizeMicro, 400, tk.Faint)
@@ -236,7 +285,9 @@ func (a *App) setAbout(c *ui.Context, tk design.Palette) {
 		})
 		text(c, "纯 Go 写成的英语课程：MyGo 画在 GPU 上，没有网页。",
 			design.SizeCaption, 400, tk.Muted)
-		text(c, "词表来自 ECDICT（MIT），例句来自 Tatoeba 中英对照（CC-BY 2.0 FR）。",
+		text(c, "词书来自 TypeWords（typewords.cc，MIT）：一本书就是一个 JSON 文件，",
+			design.SizeMicro, 400, tk.Faint)
+		text(c, "内置 "+itoa(len(domain.Dicts()))+" 本，也可以把自己的一本放进文件夹。",
 			design.SizeMicro, 400, tk.Faint)
 
 		rel := domain.Latest()

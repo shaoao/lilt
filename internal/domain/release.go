@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "1.4.1"
+const Version = "1.4.2"
 
 // Release is one round of work worth telling a learner about.
 type Release struct {
@@ -19,6 +19,22 @@ type Release struct {
 
 // Releases is the whole list, newest first.
 var Releases = []Release{
+	{
+		Version: "1.4.2",
+		Title:   "词书就是文件",
+		Lines: []string{
+			"词库成为第四个一级菜单：学习 / 词库 / 复习 / 统计",
+			"词书变成文件：13 本书，一本书一个 JSON，放在 books 文件夹里；自己的词表放进去，重启就出现在书架上",
+			"每本书有自己的详情页：词数、课数、时长、已认识、难度分布、前 12 个词、全部单元",
+			"点选项就是回答：选完立刻判对错，不用再点按钮",
+			"键盘可用：1–4 选答案、1–8 配对、空格检查与继续、回车检查拼写",
+			"新增整句中译题：给一句英文，选出它的中文",
+			"连对 5 题浮出连胜提示，结算页加连胜目标与「重练这几个错词」",
+			"设置里可开「跳过已会的词」，并直接打开词书文件夹",
+			"修掉：下一课会跳到别的书、课时答完出现空白页、同一课连着考同一个词、到期数三处口径不一",
+			"规模：13971 个词、6594 节课、555 个单元、12547 条例句",
+		},
+	},
 	{
 		Version: "1.4.1",
 		Title:   "词库与对错",

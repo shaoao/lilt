@@ -237,6 +237,22 @@ func (s *Session) SolveMatch() {
 	}
 }
 
+// WrongWords lists the words the run got wrong, once each, in the order they
+// were first missed. The result offers to practise them again, which is the
+// only moment the mistakes are still worth anything.
+func (s *Session) WrongWords() []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(s.Answers))
+	for _, a := range s.Answers {
+		if a.Correct || a.WordID == "" || seen[a.WordID] || a.Kind == KindIntro {
+			continue
+		}
+		seen[a.WordID] = true
+		out = append(out, a.WordID)
+	}
+	return out
+}
+
 // CanSubmit reports whether the current answer is ready to be judged.
 func (s *Session) CanSubmit() bool {
 	ex, ok := s.Current()
@@ -408,4 +424,26 @@ func (s *Session) Words() []string {
 		}
 	}
 	return out
+}
+
+// RequeueCurrent puts the exercise just answered back on the queue, for a
+// learner who says it was too hard. The words come round again in this
+// sitting rather than whenever the schedule would have brought them.
+func (s *Session) RequeueCurrent() bool {
+	ex, ok := s.Current()
+	if !ok {
+		return false
+	}
+	if s.retries == nil {
+		s.retries = map[string]int{}
+	}
+	if s.retries[ex.WordID] >= 3 {
+		return false
+	}
+	s.retries[ex.WordID]++
+	again := ex
+	again.ID = ex.ID + "·hard"
+	again.Retry = true
+	s.requeue(again)
+	return true
 }

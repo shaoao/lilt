@@ -150,7 +150,7 @@ func TestLessonPlanIsUsable(t *testing.T) {
 func TestPerfectRunFinishes(t *testing.T) {
 	now := time.Now()
 	prog := NewProgress(now)
-	l, _ := LessonByID("u1l1")
+	l := firstLesson()
 	s := NewLessonSession(l, prog, now, 3)
 
 	for guard := 0; s.Phase != PhaseDone && guard < 200; guard++ {
@@ -204,7 +204,7 @@ func TestPerfectRunFinishes(t *testing.T) {
 func TestMissRequeues(t *testing.T) {
 	now := time.Now()
 	prog := NewProgress(now)
-	l, _ := LessonByID("u1l1")
+	l := firstLesson()
 	s := NewLessonSession(l, prog, now, 3)
 	before := s.Total
 
@@ -313,7 +313,7 @@ func board(t *testing.T, s *Session) Exercise {
 func TestMatchIsSolvableRowByRow(t *testing.T) {
 	now := time.Now()
 	prog := NewProgress(now)
-	l, _ := LessonByID("u1l1")
+	l := firstLesson()
 	s := NewLessonSession(l, prog, now, 3)
 	ex := board(t, s)
 
@@ -357,7 +357,7 @@ func TestMatchIsSolvableRowByRow(t *testing.T) {
 func TestMatchAcceptsEitherOrder(t *testing.T) {
 	now := time.Now()
 	prog := NewProgress(now)
-	l, _ := LessonByID("u1l1")
+	l := firstLesson()
 	s := NewLessonSession(l, prog, now, 3)
 	ex := board(t, s)
 
@@ -415,7 +415,7 @@ func TestMatchAcceptsEitherOrder(t *testing.T) {
 func TestAMissedPairStillPassesTheBoard(t *testing.T) {
 	now := time.Now()
 	prog := NewProgress(now)
-	l, _ := LessonByID("u1l1")
+	l := firstLesson()
 	s := NewLessonSession(l, prog, now, 3)
 	ex := board(t, s)
 
@@ -461,7 +461,7 @@ func TestAMissedPairStillPassesTheBoard(t *testing.T) {
 func TestACleanBoardStillEarnsAGoodGrade(t *testing.T) {
 	now := time.Now()
 	prog := NewProgress(now)
-	l, _ := LessonByID("u1l1")
+	l := firstLesson()
 	s := NewLessonSession(l, prog, now, 3)
 	board(t, s)
 	s.SolveMatch()
@@ -474,7 +474,7 @@ func TestACleanBoardStillEarnsAGoodGrade(t *testing.T) {
 	}
 }
 
-// TestEveryBookHasItsOwnLessons checks the shelf is real: nine books, each
+// TestEveryBookHasItsOwnLessons checks the shelf is real: thirteen books, each
 // with lessons of its own, and no book sharing a lesson id with another.
 func TestEveryBookHasItsOwnLessons(t *testing.T) {
 	seen := map[string]string{}
@@ -491,12 +491,15 @@ func TestEveryBookHasItsOwnLessons(t *testing.T) {
 				t.Fatalf("lesson %q appears in both %s and %s", l.ID, other, d.ID)
 			}
 			seen[l.ID] = d.ID
-			if len(l.Words) == 0 || len(l.Words) > 8 {
+			// A lesson is a handful of words: the sizes vary a little
+			// and a short tail is folded into the lesson before it, so
+			// ten is the ceiling rather than the rule.
+			if len(l.Words) == 0 || len(l.Words) > 10 {
 				t.Fatalf("%s lesson %q holds %d words", d.ID, l.ID, len(l.Words))
 			}
 		}
 	}
-	if len(Dicts()) < 8 {
+	if len(Dicts()) < 13 {
 		t.Errorf("the shelf holds %d books", len(Dicts()))
 	}
 }
@@ -507,9 +510,9 @@ func TestEveryBookHasItsOwnLessons(t *testing.T) {
 func TestSwitchingBooksKeepsItsPlace(t *testing.T) {
 	now := time.Now()
 	p := NewProgress(now)
-	first := LessonsIn("zk")[0]
-	if p.NextLessonIn("zk") != first.ID {
-		t.Fatalf("a fresh book starts at %q", p.NextLessonIn("zk"))
+	first := LessonsIn("zhongkaohexin")[0]
+	if p.NextLessonIn("zhongkaohexin") != first.ID {
+		t.Fatalf("a fresh book starts at %q", p.NextLessonIn("zhongkaohexin"))
 	}
 	p.FinishLesson(first.ID, 1, true, now)
 
@@ -518,16 +521,70 @@ func TestSwitchingBooksKeepsItsPlace(t *testing.T) {
 	if got, want := p.NextLessonID(), LessonsIn("cet4")[0].ID; got != want {
 		t.Errorf("after switching, the path offers %q, want %q", got, want)
 	}
-	if p.NextLessonIn("zk") == first.ID {
+	if p.NextLessonIn("zhongkaohexin") == first.ID {
 		t.Error("the finished lesson is offered again")
 	}
 
 	// And back, where the bookmark still is.
-	p.Settings.Book = "zk"
-	if got, want := p.NextLessonID(), LessonsIn("zk")[1].ID; got != want {
+	p.Settings.Book = "zhongkaohexin"
+	if got, want := p.NextLessonID(), LessonsIn("zhongkaohexin")[1].ID; got != want {
 		t.Errorf("the book resumes at %q, want the lesson after the one finished", got)
 	}
 	if got, want := p.NextLessonIn("cet4"), LessonsIn("cet4")[0].ID; got != want {
 		t.Errorf("the other book lost its place: %q, want %q", got, want)
+	}
+}
+
+// firstLesson is the lesson a fresh learner would open: the first of the
+// opening book. It is looked up rather than written down so a change to the
+// shelf's order or naming cannot silently point these tests at nothing.
+func firstLesson() Lesson {
+	ls := LessonsIn(BookIntro)
+	if len(ls) == 0 {
+		panic("the opening book has no lessons")
+	}
+	return ls[0]
+}
+
+// TestSkippingKnownLessons checks the switch in settings is a real rule: a
+// lesson made entirely of words the learner already holds is stepped over,
+// and every other lesson is still offered in order.
+func TestSkippingKnownLessons(t *testing.T) {
+	now := time.Now()
+	p := NewProgress(now)
+	const book = "cet4"
+	lessons := LessonsIn(book)
+	if len(lessons) < 3 {
+		t.Fatalf("the book has %d lessons", len(lessons))
+	}
+	p.Settings.Book = book
+
+	// The first lesson is known: every word reviewed well past the point
+	// where it counts as held.
+	for _, id := range lessons[0].Words {
+		c := NewCard()
+		for i := 0; i < 5; i++ {
+			c, _ = c.Review(Good, now.Add(time.Duration(i)*24*time.Hour))
+		}
+		p.Cards[id] = c
+	}
+	if !p.LessonKnown(lessons[0], now) {
+		t.Fatal("a lesson of held words does not count as known")
+	}
+
+	// By default the path still offers it: a lesson can be worth walking
+	// even when its words are known, and skipping is opt-in.
+	if got := p.NextLessonID(); got != lessons[0].ID {
+		t.Errorf("with skipping off the path offers %q, want %q", got, lessons[0].ID)
+	}
+
+	p.Settings.SkipKnown = true
+	if got, want := p.NextLessonID(), lessons[1].ID; got != want {
+		t.Errorf("with skipping on the path offers %q, want %q", got, want)
+	}
+	// The book's own bookmark still points at the same lesson: skipping is
+	// about what to offer, not about having finished anything.
+	if got := p.NextLessonIn(book); got != lessons[1].ID {
+		t.Errorf("NextLessonIn offers %q", got)
 	}
 }

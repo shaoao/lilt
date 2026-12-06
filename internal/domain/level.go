@@ -145,3 +145,38 @@ func (p *Progress) GoalLine(now time.Time) string {
 		return fmt.Sprintf("离今天的目标还差 %d 经验 · %d/%d", goal-got, got, goal)
 	}
 }
+
+// StreakGoal is one rung of the streak ladder: a number of days and the name
+// that rung carries.
+//
+// The ladder exists because "keep going" is not a goal. A number of days is.
+// The names are deliberately plain — a learner should feel that the tenth day
+// meant something, not that they collected a toy.
+type StreakGoal struct {
+	Days int
+	Name string
+}
+
+// StreakGoals is the ladder, shortest first.
+var StreakGoals = []StreakGoal{
+	{7, "小试牛刀"},
+	{14, "一展锋芒"},
+	{30, "长风破浪"},
+	{50, "势不可挡"},
+}
+
+// StreakLadder says where a learner stands on it: the next rung (zero days
+// when the ladder is done) and which rungs are already behind them.
+func StreakLadder(streak int) (next StreakGoal, left int, done int) {
+	done = 0
+	for _, g := range StreakGoals {
+		if streak >= g.Days {
+			done++
+		}
+	}
+	if done < len(StreakGoals) {
+		next = StreakGoals[done]
+		left = next.Days - streak
+	}
+	return next, left, done
+}

@@ -16,6 +16,10 @@ import (
 
 func (a *App) review(c *ui.Context, tk design.Palette) {
 	now := time.Now()
+	// The page counts every item that is due, and lists the most overdue
+	// sixty. Counting the listed ones would make the page and the badge in
+	// the top bar disagree about the same fact.
+	total := a.Prog.DueCount(now)
 	due := a.Prog.DueIDs(now, 60)
 
 	ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.reviewScroll).Children(func() {
@@ -26,7 +30,7 @@ func (a *App) review(c *ui.Context, tk design.Palette) {
 				text(c, "按记忆曲线到期，越久没见越先出现。", design.SizeCallout, 400, tk.Muted)
 			})
 
-			if len(due) == 0 {
+			if total == 0 {
 				a.reviewEmpty(c, tk, now)
 				return
 			}
@@ -36,8 +40,18 @@ func (a *App) review(c *ui.Context, tk design.Palette) {
 			head.Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(16).Children(func() {
 					ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
-						text(c, itoa(len(due))+" 个词到期", design.SizeHeadline, 700, tk.Text)
-						text(c, "一次复习大约 "+itoa(max(1, len(due)*2/3))+" 分钟", design.SizeCallout, 400, tk.Muted)
+						text(c, itoa(total)+" 个词到期", design.SizeHeadline, 700, tk.Text)
+						// A sitting is capped at twenty: a wall of a
+						// hundred due words is a reason to close the
+						// window, and twenty is a reason to sit down.
+						// The page says which it is, so the button and
+						// the count agree.
+						batch := min(total, reviewBatch)
+						line := "这一次先复习 " + itoa(batch) + " 个，大约 " + itoa(max(1, batch*2/3)) + " 分钟"
+						if total > batch {
+							line += "；剩下的留在后面"
+						}
+						text(c, line, design.SizeCallout, 400, tk.Muted)
 					})
 					btn, clicked := primary(c, tk, "开始复习", true)
 					btn.Width(150)

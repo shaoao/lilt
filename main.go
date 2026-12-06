@@ -11,11 +11,13 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"lilt/internal/design"
 	"lilt/internal/domain"
 	"lilt/internal/speech"
 	"lilt/internal/views"
@@ -23,6 +25,18 @@ import (
 
 func main() {
 	mygo.App.SetName("Lilt")
+
+	// The shelf reads two folders: the books compiled into the program and
+	// the learner's own. The second one is created on first run so the
+	// folder exists to be found, rather than being a path only the source
+	// code mentions.
+	if dir := booksPath(); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			log.Printf("lilt: no book folder: %v", err)
+		} else {
+			domain.SetUserBookDir(dir)
+		}
+	}
 
 	now := time.Now()
 	path := statePath()
@@ -37,10 +51,23 @@ func main() {
 	mygo.App.OnQuit(func() { app.Save() })
 
 	mygo.App.WhenReady(func() {
+		w, h := 1180, 820
+		// A capture can ask for a taller window, which is how a long page
+		// is looked at whole instead of a screen at a time.
+		if size := os.Getenv("LILT_SIZE"); size != "" {
+			if a, b, ok := strings.Cut(size, "x"); ok {
+				if n, err := strconv.Atoi(a); err == nil && n > 0 {
+					w = n
+				}
+				if n, err := strconv.Atoi(b); err == nil && n > 0 {
+					h = n
+				}
+			}
+		}
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:                "Lilt",
-			Width:                1180,
-			Height:               820,
+			Width:                w,
+			Height:               h,
 			MinWidth:             900,
 			MinHeight:            640,
 			TitleBarStyle:        mygo.TitleBarHidden,
@@ -75,6 +102,21 @@ func statePath() string {
 	return "progress.json"
 }
 
+// booksPath is the folder a learner drops their own book files into. It sits
+// beside the record, under the platform's per-user application data.
+func booksPath() string {
+	if dir := os.Getenv("LILT_DATA"); dir != "" {
+		return filepath.Join(dir, "books")
+	}
+	if dir, err := mygo.App.Path(mygo.PathUserData); err == nil && dir != "" {
+		return filepath.Join(dir, "books")
+	}
+	if dir, err := os.UserConfigDir(); err == nil {
+		return filepath.Join(dir, "lilt", "books")
+	}
+	return ""
+}
+
 // debug drives the app from the environment, for the screenshot harness:
 //
 //	LILT_SCREEN=lesson LILT_CAPTURE=/tmp/shot.png go run .
@@ -102,6 +144,14 @@ func debug(win *mygo.Window, app *views.App) {
 	if b := os.Getenv("LILT_BOOK"); b != "" {
 		app.DebugBook(b)
 	}
+	// Opening a book's page directly is how the shelf detail is checked
+	// without clicking through the list first.
+	if d := os.Getenv("LILT_DICT"); d != "" {
+		if _, ok := domain.DictByID(d); ok {
+			app.DebugBook(d)
+			app.DebugDict(d)
+		}
+	}
 	if ap := os.Getenv("LILT_APPEARANCE"); ap != "" {
 		app.DebugAppearance(ap)
 	}
@@ -111,6 +161,11 @@ func debug(win *mygo.Window, app *views.App) {
 	}
 	if kind := os.Getenv("LILT_EX"); kind != "" {
 		app.DebugExercise(kind)
+	}
+	if n := os.Getenv("LILT_STREAK"); n != "" {
+		if v, err := strconv.Atoi(n); err == nil {
+			app.DebugStreak(v)
+		}
 	}
 	if os.Getenv("LILT_WRONG") != "" {
 		app.DebugAnswer(false)
@@ -128,6 +183,9 @@ func debug(win *mygo.Window, app *views.App) {
 	if out == "" {
 		return
 	}
+	// A capture is a still: every entrance in the picture would otherwise
+	// be caught somewhere in the middle of playing.
+	design.SetStill(true)
 	delay := 900 * time.Millisecond
 	if ms, err := strconv.Atoi(os.Getenv("LILT_CAPTURE_MS")); err == nil {
 		delay = time.Duration(ms) * time.Millisecond
