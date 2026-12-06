@@ -18,13 +18,11 @@ import (
 func (a *App) resultView(c *ui.Context, tk design.Palette) {
 	r := a.result
 	ui.Column(c).Fill().Background(tk.Bg).Children(func() {
-		// A practice run is not a lesson, and neither is the kind bench: a
-		// burst of paper belongs to finishing something new. It is also the
-		// most expensive thing on the page, which a page reached often
-		// should not pay for.
-		if r.LessonID != "review" && r.LessonID != "test" {
-			ink(c, tk, r.At)
-		}
+		// Every finished run earns its paper, practice and the kind bench
+		// included: finishing something is the moment worth it, whatever was
+		// being finished. It is drawn under the page and passes the pointer
+		// through, so nothing about the result moves.
+		ink(c, tk, r.At)
 
 		ui.Box(c).Grow(1).Basis(0).Center().Children(func() {
 			col := ui.Column(c).MaxWidth(560).PaddingX(24).Gap(26).AlignItems(ui.Center)
@@ -108,6 +106,12 @@ func (a *App) resultView(c *ui.Context, tk design.Palette) {
 				a.resultActions(c, tk)
 			})
 		})
+
+		// The page keeps the window's handle: with the title bar hidden a
+		// result that covers the window must still be movable. It is drawn
+		// last so nothing full-width under it takes the press first, and it
+		// is only a handle — the result itself sits below its strip.
+		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Height(52).DragWindow()
 	})
 }
 
@@ -358,10 +362,14 @@ func pad(n int) string {
 	return itoa(n)
 }
 
-// ink is the celebration: a burst of small paper in the page's own ink, not
-// in rainbow colours. It reads as the page itself breaking into pieces for
-// a moment, which suits a page with no colour to spare, and it costs one
-// keyframe per piece rather than a frame from the view.
+// ink is the celebration: two small cannons of paper at the bottom corners,
+// in the page's own colours rather than a rainbow. It reads as the page
+// breaking into pieces for a moment, and it is drawn on a layer that passes
+// the pointer through, so it can never take a click from the result.
+//
+// Every piece is one keyframe sequence: a launch, gravity, a tumble and a
+// fade. Nothing is drawn by a timer and no frame is asked for by the view, so
+// the burst costs what the compositor makes of sixty-four small boxes.
 func ink(c *ui.Context, tk design.Palette, started time.Time) {
 	if design.Still() {
 		// The burst is motion; a still frame would show it as paper
@@ -372,44 +380,78 @@ func ink(c *ui.Context, tk design.Palette, started time.Time) {
 	if elapsed > 1400*time.Millisecond {
 		return
 	}
+	tones := [5]ui.Color{tk.Text, tk.Faint, tk.Accent, tk.Warm, tk.Success}
 	layer := ui.Column(c).Absolute().Fill().PassThrough()
 	layer.Children(func() {
-		for i := 0; i < 54; i++ {
-			piece := ui.Box(c).Key(i).Absolute().Size(pieceW(i), pieceH(i)).Radius(1.5)
-			if i%7 == 0 {
-				piece.Background(tk.Faint)
-			} else {
-				piece.Background(tk.Text)
+		for i := 0; i < 84; i++ {
+			side := float32(-1)
+			if i%2 == 0 {
+				side = 1
 			}
-			piece.LeftPercent(50).TopPercent(34)
+			piece := ui.Box(c).Key(i).Absolute().Size(pieceW(i), pieceH(i)).
+				Radius(pieceRadius(i))
+			piece.Background(tones[i%len(tones)])
+			// The two cannons stand just inside the corners, low on the
+			// page, where a hand would hold them.
+			if side > 0 {
+				piece.LeftPercent(12)
+			} else {
+				piece.LeftPercent(88)
+			}
+			piece.TopPercent(92)
 
 			prog := piece.Keyframes("burst", []ui.Keyframe{
 				{Value: 0},
-				{At: 1000 * time.Millisecond, Value: 1, Ease: ui.EaseOut},
+				{At: 1050 * time.Millisecond, Value: 1, Ease: ui.Linear},
 			}, ui.KeyframeOptions{})
 
-			angle := (-90 + (float32(i%13)-6)*12.5) * math.Pi / 180
-			dist := 190 + float32((i*37)%150)
-			dx := float32(math.Cos(float64(angle))) * dist * prog
-			dy := float32(math.Sin(float64(angle)))*dist*prog + 260*prog*prog
+			// A launch upward and inward, then gravity: enough speed to
+			// reach the middle of the page, and a slow enough fall that the
+			// paper is seen turning over rather than dropping.
+			vx := -side * (70 + float32((i*37)%240))
+			vy := -(520 + float32((i*53)%280))
+			x := vx * prog
+			y := vy*prog + 560*prog*prog
 
-			piece.Translate(dx, dy).
-				Rotate(float32((i*53)%360) + prog*float32(220+(i*71)%260)).
-				Opacity(1 - prog*prog)
+			fade := float32(1)
+			if prog > 0.64 {
+				fade = 1 - (prog-0.64)/0.36
+			}
+			piece.Translate(x, y).
+				Rotate(float32((i*47)%360)+prog*float32(200+(i*71)%300)).
+				Scale(1-0.18*prog, 1-0.18*prog).
+				Opacity(max(0, fade))
 		}
 	})
 }
 
 func pieceW(i int) float32 {
-	if i%3 == 0 {
+	switch i % 4 {
+	case 0:
+		return 6
+	case 1:
+		return 4
+	default:
 		return 5
 	}
-	return 4
 }
 
 func pieceH(i int) float32 {
-	if i%5 == 0 {
-		return 4
+	switch i % 4 {
+	case 0:
+		return 10
+	case 1:
+		return 12
+	case 2:
+		return 8
+	default:
+		return 6
 	}
-	return 9
+}
+
+func pieceRadius(i int) float32 {
+	if i%5 == 0 {
+		return 99
+	}
+	return 1.5
 }

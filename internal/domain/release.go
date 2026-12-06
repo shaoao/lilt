@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.12"
+const Version = "0.1.13"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -47,6 +47,20 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 
 // Releases is the whole list, newest first.
 var Releases = []Release{
+	{
+		Version: "0.1.13",
+		Title:   "在线词库",
+		Changes: []Change{
+			{"新功能", "词库页新增「在线词库」：TypeWords 全部 194 本词书（约 27.6 万词、61 MB）从 CDN 按需加载，可搜索、按分类筛选。"},
+			{"新功能", "在线词书显示词数、文件大小、难度和简介；打开即学，进度和内置词书共用；也可以下载到本地离线学习。"},
+			{"优化", "在线清单每次打开都从 GitHub 目录重新读取，仓库里新增的词书不用等新版本就会出现在列表里。"},
+			{"新功能", "词书详情页显示这本书的文件大小，在线与本地都一样。"},
+			{"优化", "输入框的光标不再呼吸闪烁：改成一枚实心竖线，跟着每个字母平滑滑过去，打字更跟手。"},
+			{"优化", "造句的词片重新有了飞行动画：从词片栏飞到句子里的位置，快速、连续，且不再先闪一下文字。"},
+			{"新功能", "每完成一轮答题都放礼花，包括题型测试与复习；两组纸炮从页面下角升起，不闪窗口、不挡操作。"},
+			{"优化", "结果页、词库大列表和所有模糊弹层里都能拖动窗口，任何状态下窗口都跟手。"},
+		},
+	},
 	{
 		Version: "0.1.12",
 		Title:   "更顺的细节",

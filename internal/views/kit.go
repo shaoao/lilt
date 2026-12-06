@@ -444,24 +444,25 @@ func stagger(e ui.Element, run uint64, i int) {
 	e.Opacity(v).Translate(0, (1-v)*10)
 }
 
-// typingCaret draws a soft caret at the end of a text field whose own caret
+// typingCaret draws a solid caret at the end of a text field whose own caret
 // has been hidden with CaretWidth(0). It is placed by the measured width of
-// what has been typed, so it sits exactly after the last letter, and it
-// breathes rather than flickering: the field reads as alive, not as a
-// cursor being redrawn every half second.
+// what has been typed, and it glides to each new letter rather than blinking:
+// the cursor follows the hand, the way the lookup card follows the word it is
+// anchored to, so typing reads as one smooth motion instead of a line that
+// keeps switching itself off.
 func (a *App) typingCaret(c *ui.Context, tk design.Palette, input ui.Element,
 	typed string, size, padX, top, height float32) {
 	if !input.Focused() {
 		return
 	}
 	w, _ := c.MeasureText(0, ui.Span{Text: typed, Size: size, Weight: 400})
-	caret := ui.Box(c).Key("caret").Absolute().Left(padX + w).Top(top).
+	caret := ui.Box(c).Key("caret").Absolute().Top(top).
 		Width(2).Height(height).Radius(1).Background(tk.Text)
-	v := caret.Keyframes("blink", []ui.Keyframe{
-		{Value: 1},
-		{At: 520 * time.Millisecond, Value: 0.08, Ease: ui.EaseInOut},
-	}, ui.KeyframeOptions{Repeat: ui.RepeatForever, Alternate: true, NonMotion: true})
-	caret.Opacity(v)
+	// A short spring, not a fade: a new letter moves the target, and the
+	// caret eases into it with just enough give to feel attached.
+	x := caret.AnimateTo("caretX", padX+w,
+		ui.Animation{Spring: ui.SpringOptions{Duration: 130 * time.Millisecond, Bounce: 0.12}})
+	caret.Left(x)
 }
 
 // gap is a spacer of a number of grid units.

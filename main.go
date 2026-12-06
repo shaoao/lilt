@@ -39,6 +39,15 @@ func main() {
 			domain.SetUserBookDir(dir)
 		}
 	}
+	// The online shelf keeps a book it has opened here, so a book studied
+	// from the network is on the shelf next launch without being downloaded.
+	if dir := onlinePath(); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			log.Printf("lilt: no online cache: %v", err)
+		} else {
+			domain.SetOnlineBookDir(dir)
+		}
+	}
 
 	now := time.Now()
 	path := statePath()
@@ -123,6 +132,21 @@ func booksPath() string {
 	}
 	if dir, err := os.UserConfigDir(); err == nil {
 		return filepath.Join(dir, "lilt", "books")
+	}
+	return ""
+}
+
+// onlinePath is the cache a book opened from the online shelf is kept in. It
+// sits beside the learner's record and their own books.
+func onlinePath() string {
+	if dir := os.Getenv("LILT_DATA"); dir != "" {
+		return filepath.Join(dir, "online")
+	}
+	if dir, err := mygo.App.Path(mygo.PathUserData); err == nil && dir != "" {
+		return filepath.Join(dir, "online")
+	}
+	if dir, err := os.UserConfigDir(); err == nil {
+		return filepath.Join(dir, "lilt", "online")
 	}
 	return ""
 }
@@ -272,8 +296,11 @@ func debug(win *mygo.Window, app *views.App) {
 		return
 	}
 	// A capture is a still: every entrance in the picture would otherwise
-	// be caught somewhere in the middle of playing.
-	design.SetStill(true)
+	// be caught somewhere in the middle of playing. LILT_ANIM keeps the
+	// motion on, which is how the confetti is looked at.
+	if os.Getenv("LILT_ANIM") == "" {
+		design.SetStill(true)
+	}
 	delay := 900 * time.Millisecond
 	if ms, err := strconv.Atoi(os.Getenv("LILT_CAPTURE_MS")); err == nil {
 		delay = time.Duration(ms) * time.Millisecond

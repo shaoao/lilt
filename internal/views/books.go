@@ -44,10 +44,19 @@ func (a *App) booksPage(c *ui.Context, tk design.Palette) {
 		ui.Column(c).FillWidth().MaxWidth(760).PaddingX(24).PaddingTop(20).PaddingBottom(64).
 			Gap(16).AlignSelf(ui.Center).Children(func() {
 
-			ui.Column(c).Gap(4).Children(func() {
-				text(c, "词库", design.SizeTitle, 700, tk.Text)
-				text(c, itoa(total)+" 本书，一本书一个文件。选一本开始，换回来还在原处。",
-					design.SizeCallout, 400, tk.Muted)
+			ui.Row(c).FillWidth().AlignItems(ui.End).Gap(12).Children(func() {
+				ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
+					text(c, "词库", design.SizeTitle, 700, tk.Text)
+					text(c, itoa(total)+" 本书，一本书一个文件。选一本开始，换回来还在原处。",
+						design.SizeCallout, 400, tk.Muted)
+				})
+				btn, clicked := tagButton(c, tk, "online", "在线词库", lucide.Globe())
+				btn.Height(34).PaddingX(12)
+				btn.Label("在线词库")
+				smallTip(c, tk, btn, "从 typewords.cc 加载更多词书")
+				if clicked {
+					a.openOnlineShelf(c)
+				}
 			})
 
 			a.shelfCurrent(c, tk, cur)
@@ -63,6 +72,7 @@ func (a *App) booksPage(c *ui.Context, tk design.Palette) {
 			})
 		})
 	})
+	a.onlinePanel(c, tk)
 }
 
 // bookFolderHint names the folder a learner's own books go in, without
@@ -306,6 +316,7 @@ func (a *App) dictPage(c *ui.Context, tk design.Palette) {
 				a.statBox(c, tk, "词", itoa(d.Words))
 				a.statBox(c, tk, "课", itoa(d.Lessons))
 				a.statBox(c, tk, "时长", spanWords(minutesOf(d)))
+				a.statBox(c, tk, "大小", formatBytes(domain.BookBytes(d.ID)))
 				a.statBox(c, tk, "已认识", itoa(min(known, d.Words)))
 			})
 
@@ -462,6 +473,10 @@ func (a *App) allWords(c *ui.Context, tk design.Palette, d domain.Dict) {
 		sheet := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
 			PassThrough()
 		sheet.Children(func() {
+			// The frost took the page's bar with it; the sheet keeps a
+			// strip of handle at the top so the list can be read without
+			// pinning the window.
+			ui.Box(c).Absolute().Left(0).Top(0).Right(0).Height(36).DragWindow()
 			// The list is the page here, so the sheet takes nearly the
 			// window's height instead of a fixed, short box.
 			winW, winH := c.Size()

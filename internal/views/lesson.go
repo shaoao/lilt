@@ -868,6 +868,8 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 		a.pressSet, a.pressKey = false, -1
 		a.pendingToggle = -1
 		a.chipRun = map[int]uint64{}
+		a.flyFrom = map[int]ui.Rect{}
+		a.bankRects = make([]ui.Rect, len(ex.Tokens))
 	}
 
 	text(c, ex.Head, design.SizeTitle, 700, tk.Text).LineHeight(1.28)
@@ -901,17 +903,22 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 					Shadow(0, 10, 24, -8, ui.RGBA(0, 0, 0, 0.35))
 				a.dragBuiltX, a.dragBuiltY = a.dragDX, a.dragDY
 			} else {
-				// A piece lands where it will read from the first frame it
-				// is drawn. The settle is a short rise and fade over that
-				// place, not a journey from somewhere else, so the line
-				// never shows a gap or a word in the wrong spot.
-				a.chipLand(tc, i)
+				// A piece flies to the place it will read in. The line lays
+				// itself out around it on the first frame, so the flight
+				// waits for that place rather than guessing at it; until it
+				// is known the piece is simply not drawn, which is one frame
+				// and reads as the piece having left the bank.
+				a.chipFly(c, tc, i, bounds)
 			}
 			if clicked && s.Phase == domain.PhaseAnswer && !a.dragMoved && a.pendingToggle < 0 {
 				// Taking a piece out changes the very slice this loop is
 				// walking. The change waits until the walk is over; the
-				// piece still leaves on this frame's click.
+				// piece still leaves on this frame's click, from where it
+				// was standing.
 				a.pendingToggle = i
+				if bounds.W > 0 {
+					a.flyFrom[i] = bounds
+				}
 			}
 		}
 		if len(s.Built) == 0 {
@@ -950,23 +957,35 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 						Border(1, ui.Transparent)
 					slot.Children(func() { text(c, tok, design.SizeBody, 500, tk.Text) })
 					slot.Opacity(0)
+					a.setBankRect(i, slot.LayoutBounds())
 					placed++
 					continue
 				}
+				dst := a.bankRect(i)
 				tc, clicked := tokenChip(c, tk, tok, true, "bank"+itoa(i))
-				if a.chipRun[i] > 0 {
-					// A piece coming back settles into its old place.
-					a.chipLand(tc, i)
-				} else {
+				if src, ok := a.flyFrom[i]; ok {
+					// A piece coming back flies to the slot it left, which
+					// is where the empty placeholder sat last frame.
+					if dst.W > 0 {
+						a.flyTo(tc, i, src, dst)
+					}
+					delete(a.flyFrom, i)
+				} else if a.chipRun[i] == 0 {
 					// The entrance is dealt by the token's own place, not by
 					// how many pieces are still in the bank: taking one piece
 					// out must not make the rest of the row deal itself again.
 					stagger(tc, a.buildEnter, i)
 				}
 				if clicked && s.Phase == domain.PhaseAnswer {
+					src := tc.LayoutBounds()
+					if src.W <= 0 {
+						src = dst
+					}
+					a.flyFrom[i] = src
 					a.chipRun[i]++
 					s.ToggleToken(i)
 				}
+				a.setBankRect(i, tc.LayoutBounds())
 			}
 		})
 		if placed == len(ex.Tokens) {
@@ -975,22 +994,65 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 	})
 }
 
-// chipLand settles a piece that has just been placed or put back. It is a
-// keyframe sequence on translation and opacity rather than a pose, so the
-// piece stands in its final place from the first frame the line draws it:
-// nothing is hidden for a layout pass, and nothing starts from a position
-// that was only guessed at. Only the token that moved replays, because the
-// run is counted per token.
-func (a *App) chipLand(e ui.Element, token int) {
-	if design.Still() {
+// chipFly sends a piece that has just been placed to its place in the line.
+// The line has to be laid out once before the destination is known, so the
+// first frame draws nothing and the flight begins on the next, exactly where
+// the piece was standing. There is no frame in which the word is drawn in the
+// wrong place, which is what made the old settle flash its text.
+func (a *App) chipFly(c *ui.Context, e ui.Element, token int, bounds ui.Rect) {
+	src, ok := a.flyFrom[token]
+	if !ok {
 		return
 	}
-	v := e.Keyframes("land", []ui.Keyframe{
+	if design.Still() || src.W <= 0 {
+		delete(a.flyFrom, token)
+		return
+	}
+	if bounds.W <= 0 {
+		e.Opacity(0)
+		c.Invalidate()
+		return
+	}
+	delete(a.flyFrom, token)
+	a.flyTo(e, token, src, bounds)
+}
+
+// flyTo runs one piece from where it was to where it now belongs. Only the
+// translation moves: the slot in the layout is the destination from the first
+// frame, so nothing else in the line shifts to make room for the flight.
+func (a *App) flyTo(e ui.Element, token int, src, dst ui.Rect) {
+	if design.Still() || src.W <= 0 || dst.W <= 0 {
+		return
+	}
+	dx, dy := src.X-dst.X, src.Y-dst.Y
+	if abs32(dx) < 0.5 && abs32(dy) < 0.5 {
+		return
+	}
+	v := e.Keyframes("fly", []ui.Keyframe{
 		{Value: 0},
-		{At: time.Millisecond, Value: 0},
-		{At: 190 * time.Millisecond, Value: 1, Ease: ui.EaseOut},
+		{At: 210 * time.Millisecond, Value: 1, Ease: ui.EaseOut},
 	}, ui.KeyframeOptions{Run: a.chipRun[token]})
-	e.Translate(0, (1-v)*7).Opacity(0.4 + 0.6*v)
+	e.Translate(dx*(1-v), dy*(1-v)).
+		Shadow(0, 14*(1-v)+2, 30*(1-v)+8, -10, ui.RGBA(0, 0, 0, 0.28*(1-v)))
+}
+
+// bankRect is where a token's cell sat last frame, in the bank or as the
+// empty slot it left.
+func (a *App) bankRect(i int) ui.Rect {
+	if i < 0 || i >= len(a.bankRects) {
+		return ui.Rect{}
+	}
+	return a.bankRects[i]
+}
+
+func (a *App) setBankRect(i int, r ui.Rect) {
+	if i < 0 {
+		return
+	}
+	for len(a.bankRects) <= i {
+		a.bankRects = append(a.bankRects, ui.Rect{})
+	}
+	a.bankRects[i] = r
 }
 
 // chipInput tracks one placed word through a press: a small movement is a
@@ -1293,6 +1355,9 @@ func (a *App) exitSheet(c *ui.Context, tk design.Palette) {
 	ui.Overlay(c, func() {
 		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().PassThrough().
 			Children(func() {
+				// The frost covers the page's own bar, so the sheet carries
+				// the window's handle: a paused lesson is still a window.
+				ui.Box(c).Absolute().Left(0).Top(0).Right(0).Height(64).DragWindow()
 				card := ui.Column(c).Width(348).Padding(28, 26).Gap(18).
 					Radius(design.RadiusPanel).Background(tk.Surface).
 					Border(1, tk.Border).Modal()

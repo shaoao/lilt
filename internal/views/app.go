@@ -8,6 +8,7 @@ import (
 
 	"lilt/internal/design"
 	"lilt/internal/domain"
+	"lilt/internal/online"
 	"lilt/internal/sfx"
 	"lilt/internal/speech"
 )
@@ -166,6 +167,12 @@ type App struct {
 	chipRun    map[int]uint64
 	buildKey   string
 	buildEnter uint64
+	// bankRects is where each token's cell sat last frame, in the bank or as
+	// its empty slot. A piece put back flies to that place; a piece taken out
+	// flies from where it was standing. flyFrom is where a piece that is in
+	// the air started.
+	bankRects []ui.Rect
+	flyFrom   map[int]ui.Rect
 	// typeFocus makes the next spelling field take the keyboard, for the
 	// screenshot harness: a caret only shows in a focused field.
 	typeFocus  bool
@@ -287,6 +294,44 @@ type App struct {
 	deckVX        float32
 	deckLastAt    time.Time
 	deckPressAt   time.Time
+
+	// The online shelf: the list of books the network has, fetched once and
+	// kept, the query and category filtering it, and the book being read or
+	// downloaded. The fetch runs off the frame and comes back on a channel;
+	// nothing built from a frame is touched by another goroutine.
+	onlineOpen  bool
+	onlineQuery string
+	onlineCat   string
+	onlineAt    ui.ListState
+
+	onlineShelf   online.Index
+	onlineReady   bool
+	onlineLoading bool
+	onlineErr     string
+	onlineIdxCh   chan onlineIndexResult
+	onlineBookCh  chan onlineBookResult
+
+	// onlineBusy is the book being fetched for a tap, and onlineAction is
+	// what the tap asked for: "learn" opens it, "download" keeps it.
+	onlineBusy   string
+	onlineAction string
+	onlineNote   string
+	onlineNoteAt time.Time
+}
+
+// onlineIndexResult is the shelf list coming back from the network.
+type onlineIndexResult struct {
+	idx online.Index
+	err string
+}
+
+// onlineBookResult is one book coming back from the network: the file on
+// success, a sentence to show on failure, and which tap asked for it.
+type onlineBookResult struct {
+	id     string
+	action string
+	body   []byte
+	err    string
 }
 
 // matchHold is how long a finished matching board stays on screen before it
@@ -296,11 +341,13 @@ const matchHold = 680 * time.Millisecond
 // New builds the app around a learner's history.
 func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.Speaker) *App {
 	a := &App{
-		Prog:       prog,
-		Voice:      sp,
-		Voices:     voices,
-		SavePath:   path,
-		appearance: prog.Settings.Appearance,
+		Prog:         prog,
+		Voice:        sp,
+		Voices:       voices,
+		SavePath:     path,
+		appearance:   prog.Settings.Appearance,
+		onlineIdxCh:  make(chan onlineIndexResult, 1),
+		onlineBookCh: make(chan onlineBookResult, 1),
 	}
 	if prog.Settings.Voice == "" {
 		// `say` with no voice uses whatever the system is set to, which
@@ -738,6 +785,9 @@ func (a *App) DebugShow(name string) {
 		a.screen = ScreenProfile
 	case "books":
 		a.screen = ScreenBooks
+	case "online":
+		a.screen = ScreenBooks
+		a.onlineOpen = true
 	case "dict":
 		a.openDebugDict()
 	case "dictall":

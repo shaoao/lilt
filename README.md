@@ -192,6 +192,18 @@ python3 scripts/vocab/books.py cet4 gre   # 只拉几本
 
 运行时全部内嵌进二进制（`//go:embed books/*.json`，约 4.3MB），加上用户目录，一共 13 + N 本。
 
+### 在线词库
+
+TypeWords 的**全部 194 本词书**（约 27.6 万词、61 MB）不在二进制里，而是放在仓库的 `books/online/` 下，按类别分文件夹，另有一份 `index.json` 记录每本书的名字、简介、分类、难度、词数、文件大小和路径：
+
+```sh
+python3 scripts/vocab/online_books.py            # 拉全部并重建 index.json
+python3 scripts/vocab/online_books.py --only cet4 gre
+python3 scripts/vocab/online_books.py --index    # 只重建索引
+```
+
+词库页右上角的「在线词库」通过 `cdn.jsdmirror.com` 读取这个目录（`https://cdn.jsdmirror.com/gh/shaoao/lilt@main/books/online/index.json`），每次打开都重新取一遍，所以往文件夹里加了新书、更新了 `index.json` 并推送之后，下一次打开就能看到。在线打开的书会写进 `~/Library/Application Support/Lilt/online/`，和内置书走同一个加载器、同一份进度；「下载」则把同一个文件写进 `books/`，离线也能学。
+
 干扰项不是随机抽的：加载时按 `(等级, 词性)` 建三张索引，出题时优先同级同词性，不够再放宽到同级，最后才用全表；采样用步长跳（`sample`），同一个 `seed` 结果稳定，所以一节课重放一遍选项顺序是一样的。
 
 ## 测试

@@ -164,11 +164,23 @@ var (
 	allLessons    []Lesson
 	byLesson      = map[string]*Lesson{}
 	lessonsByBook = map[string][]Lesson{}
+
+	// bookBytes is how big each book's file is, so the shelf can say what a
+	// book costs before it is opened — the same fact for a built-in book, a
+	// downloaded one and an online one.
+	bookBytes = map[string]int{}
 )
 
 // userBookDir is the folder a learner can drop their own book files into. It
 // is empty in tests and when the app has no data directory.
 var userBookDir string
+
+// onlineBookDir is the folder books fetched from the online shelf are kept
+// in. A book studied online is written here, so the next launch still has it
+// and its progress with it. It is read between the built-in shelf and the
+// learner's own folder: downloading a book writes the same file into the
+// learner's folder, which then wins.
+var onlineBookDir string
 
 // SetUserBookDir points the loader at the learner's own book folder. Files
 // there are read after the built-in ones and may replace a book with the same
@@ -179,9 +191,20 @@ func SetUserBookDir(dir string) {
 	load()
 }
 
+// SetOnlineBookDir points the loader at the cache a book studied online is
+// kept in. It is rebuilt like any other folder: opening a new book online is
+// a file appearing there.
+func SetOnlineBookDir(dir string) {
+	onlineBookDir = dir
+	load()
+}
+
 // UserBookDir is the folder the learner's own books are read from, so the
 // app can show it and open it rather than only describe it.
 func UserBookDir() string { return userBookDir }
+
+// OnlineBookDir is the cache the online shelf writes a studied book into.
+func OnlineBookDir() string { return onlineBookDir }
 
 // loadBookDocs reads every book file: the built-in shelf first, then the
 // learner's own folder. A file that will not parse is skipped rather than
@@ -207,36 +230,45 @@ func loadBookDocs() []bookDoc {
 			if d, ok := decodeBook(b, name); ok {
 				index[d.ID] = len(out)
 				out = append(out, d)
+				bookBytes[d.ID] = len(b)
 			}
 		}
 	}
 
-	if userBookDir != "" {
-		entries, err := os.ReadDir(userBookDir)
-		if err == nil {
-			names := make([]string, 0, len(entries))
-			for _, e := range entries {
-				if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
-					names = append(names, e.Name())
-				}
+	// The two writable folders are read in the order they are trusted: the
+	// online cache first, so a book that was studied online is on the shelf,
+	// then the learner's own folder, so a downloaded copy replaces it.
+	for _, dir := range []string{onlineBookDir, userBookDir} {
+		if dir == "" {
+			continue
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		names := make([]string, 0, len(entries))
+		for _, e := range entries {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+				names = append(names, e.Name())
 			}
-			sort.Strings(names)
-			for _, name := range names {
-				b, err := os.ReadFile(filepath.Join(userBookDir, name))
-				if err != nil {
-					continue
-				}
-				d, ok := decodeBook(b, name)
-				if !ok {
-					continue
-				}
-				if i, ok := index[d.ID]; ok {
-					out[i] = d
-				} else {
-					index[d.ID] = len(out)
-					out = append(out, d)
-				}
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			b, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil {
+				continue
 			}
+			d, ok := decodeBook(b, name)
+			if !ok {
+				continue
+			}
+			if i, ok := index[d.ID]; ok {
+				out[i] = d
+			} else {
+				index[d.ID] = len(out)
+				out = append(out, d)
+			}
+			bookBytes[d.ID] = len(b)
 		}
 	}
 	return out
@@ -283,6 +315,7 @@ func load() {
 	poolsByLevel, poolsByPOS = [7][]Word{}, [7]map[string][]Word{}
 	Units, dicts, allLessons = nil, nil, nil
 	byLesson, lessonsByBook = map[string]*Lesson{}, map[string][]Lesson{}
+	bookBytes = map[string]int{}
 
 	docs := loadBookDocs()
 	if len(docs) == 0 {
@@ -612,6 +645,10 @@ func BookWordsPreview(id string, n int) []Word {
 // BookWordIDs lists a book's words in the order it walks them, as ids.
 // The slice is the book's own and must not be changed.
 func BookWordIDs(id string) []string { return bookList[id] }
+
+// BookBytes is the size of the book's file on disk, or of the embedded file
+// for a built-in book.
+func BookBytes(id string) int { return bookBytes[id] }
 
 // Lookup returns the word with that headword.
 func Lookup(term string) (Word, bool) {

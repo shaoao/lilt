@@ -1,0 +1,210 @@
+// Package online is the shelf that is not in the binary.
+//
+// The app carries a handful of books; TypeWords publishes a few hundred more.
+// They live in the project's GitHub repository under books/online and are
+// served through a CDN, so a learner can browse the whole shelf without any
+// of it taking room in the download until a book is opened.
+package online
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Base is where the shelf lives. It is the jsDelivr mirror of the project's
+// repository: a directory tree on GitHub, addressed like a folder, cached at
+// the edge.
+const Base = "https://cdn.jsdmirror.com/gh/shaoao/lilt@main/books/online"
+
+// Book is one entry of index.json: everything a learner wants to know before
+// opening a book, without downloading any of its words.
+type Book struct {
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	Desc       string   `json:"desc"`
+	Category   string   `json:"category"`
+	Tags       []string `json:"tags"`
+	Difficulty string   `json:"difficulty"`
+	Level      int      `json:"level"`
+	Words      int      `json:"words"`
+	Bytes      int      `json:"bytes"`
+	Path       string   `json:"path"`
+	Updated    string   `json:"updated"`
+}
+
+// Index is the whole shelf as one file.
+type Index struct {
+	Version int    `json:"version"`
+	Updated string `json:"updated"`
+	Total   int    `json:"total"`
+	Words   int    `json:"words"`
+	Bytes   int    `json:"bytes"`
+	Books   []Book `json:"books"`
+}
+
+// client speaks to the CDN without the environment's proxy. A machine whose
+// local proxy is not running would otherwise make every request fail before
+// it left the app, and the CDN is reachable without one.
+var client = &http.Client{
+	Timeout: 40 * time.Second,
+	Transport: &http.Transport{
+		Proxy: nil,
+		DialContext: (&net.Dialer{
+			Timeout:   10 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 20 * time.Second,
+		IdleConnTimeout:       60 * time.Second,
+		MaxIdleConns:          8,
+	},
+}
+
+// FetchIndex reads the shelf list. A successful read is kept at cache so the
+// shelf still opens when the network does not: the cache is the last shelf
+// the learner saw, not an empty page. The URL carries the second, which costs
+// one query and makes a book added to the folder visible on the next open
+// rather than whenever an edge decides to expire.
+func FetchIndex(cache string) (Index, error) {
+	var idx Index
+	body, err := get(Base + "/index.json?t=" + strconv.FormatInt(time.Now().Unix(), 10))
+	if err == nil {
+		if json.Unmarshal(body, &idx) == nil && len(idx.Books) > 0 {
+			if cache != "" {
+				_ = os.MkdirAll(filepath.Dir(cache), 0o755)
+				_ = writeFile(cache, body)
+			}
+			return idx, nil
+		}
+		err = errors.New("词库索引读不出来")
+	}
+	if cache != "" {
+		if b, readErr := os.ReadFile(cache); readErr == nil {
+			if json.Unmarshal(b, &idx) == nil && len(idx.Books) > 0 {
+				return idx, nil
+			}
+		}
+	}
+	return Index{}, err
+}
+
+// FetchBook reads one book's words.
+func FetchBook(rel string) ([]byte, error) {
+	if rel == "" {
+		return nil, errors.New("这本书没有文件")
+	}
+	body, err := get(Base + "/" + escapePath(rel))
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Words []json.RawMessage `json:"words"`
+	}
+	if json.Unmarshal(body, &doc) != nil || len(doc.Words) == 0 {
+		return nil, errors.New("这本书的文件是空的")
+	}
+	return body, nil
+}
+
+// escapePath quotes each segment of a book's path, because a few of the
+// site's file names carry a space.
+func escapePath(p string) string {
+	parts := strings.Split(strings.TrimPrefix(p, "/"), "/")
+	for i := range parts {
+		parts[i] = url.PathEscape(parts[i])
+	}
+	return strings.Join(parts, "/")
+}
+
+// Filename is the name a book is kept under in a folder.
+func Filename(id string) string {
+	if id == "" {
+		id = "book"
+	}
+	return id + ".json"
+}
+
+// Store writes a book file into dir, all at once: a reader in another
+// goroutine, or a reload, must see the whole file or none of it.
+func Store(dir, id string, body []byte) error {
+	if dir == "" {
+		return errors.New("没有词库目录")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	path := filepath.Join(dir, Filename(id))
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, body, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// Has reports whether a book is already kept in dir.
+func Has(dir, id string) bool {
+	if dir == "" {
+		return false
+	}
+	st, err := os.Stat(filepath.Join(dir, Filename(id)))
+	return err == nil && st.Size() > 0
+}
+
+// get fetches a URL and returns its body, with a small retry for the CDN's
+// occasional cold edge.
+func get(url string) ([]byte, error) {
+	var last error
+	for attempt := 0; attempt < 2; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+		req.Header.Set("User-Agent", "lilt-online-shelf/1.0")
+		resp, err := client.Do(req)
+		if err == nil {
+			if resp.StatusCode == http.StatusOK {
+				body, rerr := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+				resp.Body.Close()
+				cancel()
+				if rerr != nil {
+					return nil, rerr
+				}
+				return body, nil
+			}
+			err = fmt.Errorf("%s：%s", url, resp.Status)
+			resp.Body.Close()
+		}
+		cancel()
+		last = err
+		if attempt == 0 {
+			time.Sleep(400 * time.Millisecond)
+		}
+	}
+	if last == nil {
+		last = errors.New("连接不上词库")
+	}
+	return nil, last
+}
+
+// writeFile writes a file through a temporary name, so a half-written cache
+// cannot be read back as a shelf.
+func writeFile(path string, body []byte) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, body, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
