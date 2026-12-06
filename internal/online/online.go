@@ -7,6 +7,7 @@
 package online
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,6 +27,17 @@ import (
 // repository: a directory tree on GitHub, addressed like a folder, cached at
 // the edge.
 const Base = "https://cdn.jsdmirror.com/gh/shaoao/lilt@main/books/online"
+
+// mirrors are the same shelf served by the other jsDelivr edges. One edge
+// sometimes answers 403 for a file it has not cached, while another has it;
+// a request tries them in turn before it gives up, so a book that is on
+// GitHub is a book that opens.
+var mirrors = []string{
+	Base,
+	"https://fastly.jsdelivr.net/gh/shaoao/lilt@main/books/online",
+	"https://gcore.jsdelivr.net/gh/shaoao/lilt@main/books/online",
+	"https://testingcf.jsdelivr.net/gh/shaoao/lilt@main/books/online",
+}
 
 // Book is one entry of index.json: everything a learner wants to know before
 // opening a book, without downloading any of its words.
@@ -78,7 +90,7 @@ var client = &http.Client{
 // rather than whenever an edge decides to expire.
 func FetchIndex(cache string) (Index, error) {
 	var idx Index
-	body, err := get(Base + "/index.json?t=" + strconv.FormatInt(time.Now().Unix(), 10))
+	body, err := fetchShelf("/index.json?t="+strconv.FormatInt(time.Now().Unix(), 10), nil)
 	if err == nil {
 		if json.Unmarshal(body, &idx) == nil && len(idx.Books) > 0 {
 			if cache != "" {
@@ -99,12 +111,44 @@ func FetchIndex(cache string) (Index, error) {
 	return Index{}, err
 }
 
+// Word is one entry of a book, read for the preview. It is only what the
+// screen shows; a book opened for study goes through the app's own loader.
+type Word struct {
+	W    string `json:"w"`
+	IPA  string `json:"ipa"`
+	Pos  string `json:"pos"`
+	ZH   string `json:"zh"`
+	Ex   string `json:"ex"`
+	ExZH string `json:"exzh"`
+}
+
+// ParseWords reads a book file into the words a preview shows.
+func ParseWords(body []byte) ([]Word, error) {
+	var doc struct {
+		Words []Word `json:"words"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, err
+	}
+	if len(doc.Words) == 0 {
+		return nil, errors.New("这本书是空的")
+	}
+	return doc.Words, nil
+}
+
 // FetchBook reads one book's words.
 func FetchBook(rel string) ([]byte, error) {
+	return FetchBookProgress(rel, nil)
+}
+
+// FetchBookProgress reads one book's words and reports how much has arrived,
+// so a download can show its own progress instead of a spinner. The callback
+// is called from the fetching goroutine.
+func FetchBookProgress(rel string, on func(done, total int64)) ([]byte, error) {
 	if rel == "" {
 		return nil, errors.New("这本书没有文件")
 	}
-	body, err := get(Base + "/" + escapePath(rel))
+	body, err := fetchShelf(escapePath(rel), on)
 	if err != nil {
 		return nil, err
 	}
@@ -161,42 +205,96 @@ func Has(dir, id string) bool {
 	return err == nil && st.Size() > 0
 }
 
-// get fetches a URL and returns its body, with a small retry for the CDN's
-// occasional cold edge.
-func get(url string) ([]byte, error) {
+// Remove deletes a book's local copy. A missing file is not an error: the
+// action is "make sure it is not here".
+func Remove(dir, id string) error {
+	if dir == "" {
+		return nil
+	}
+	err := os.Remove(filepath.Join(dir, Filename(id)))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// fetchShelf asks each edge in turn for one file. A miss on one is not a
+// missing book: the other edges share the same repository and usually have
+// it. Two tries per edge covers the cold-cache 403 without making a real
+// failure slow to report.
+func fetchShelf(path string, on func(done, total int64)) ([]byte, error) {
 	var last error
-	for attempt := 0; attempt < 2; attempt++ {
-		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		if err != nil {
-			cancel()
-			return nil, err
-		}
-		req.Header.Set("User-Agent", "lilt-online-shelf/1.0")
-		resp, err := client.Do(req)
-		if err == nil {
-			if resp.StatusCode == http.StatusOK {
-				body, rerr := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
-				resp.Body.Close()
-				cancel()
-				if rerr != nil {
-					return nil, rerr
-				}
+	for _, base := range mirrors {
+		for attempt := 0; attempt < 2; attempt++ {
+			if attempt > 0 {
+				time.Sleep(600 * time.Millisecond)
+			}
+			body, err := get(base+"/"+path, on)
+			if err == nil {
 				return body, nil
 			}
-			err = fmt.Errorf("%s：%s", url, resp.Status)
-			resp.Body.Close()
-		}
-		cancel()
-		last = err
-		if attempt == 0 {
-			time.Sleep(400 * time.Millisecond)
+			last = err
 		}
 	}
 	if last == nil {
 		last = errors.New("连接不上词库")
 	}
 	return nil, last
+}
+
+// get fetches a URL once and returns its body.
+func get(url string, on func(done, total int64)) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "lilt-online-shelf/1.0")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%s：%s", url, resp.Status)
+	}
+	return readBody(resp, on)
+}
+
+// readBody reads a response in chunks, reporting the count after each one.
+func readBody(resp *http.Response, on func(done, total int64)) ([]byte, error) {
+	const limit = 32 << 20
+	total := resp.ContentLength
+	if total < 0 || total > limit {
+		total = 0
+	}
+	var buf bytes.Buffer
+	if total > 0 {
+		buf.Grow(int(total))
+	}
+	chunk := make([]byte, 32<<10)
+	var done int64
+	for {
+		n, err := resp.Body.Read(chunk)
+		if n > 0 {
+			done += int64(n)
+			if done > limit {
+				return nil, errors.New("文件太大了")
+			}
+			buf.Write(chunk[:n])
+			if on != nil {
+				on(done, total)
+			}
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return buf.Bytes(), nil
 }
 
 // writeFile writes a file through a temporary name, so a half-written cache

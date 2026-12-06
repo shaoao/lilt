@@ -50,10 +50,10 @@ func (a *App) booksPage(c *ui.Context, tk design.Palette) {
 					text(c, itoa(total)+" 本书，一本书一个文件。选一本开始，换回来还在原处。",
 						design.SizeCallout, 400, tk.Muted)
 				})
-				btn, clicked := tagButton(c, tk, "online", "在线词库", lucide.Globe())
+				btn, clicked := tagButton(c, tk, "online", "查看在线词库", lucide.Globe())
 				btn.Height(34).PaddingX(12)
-				btn.Label("在线词库")
-				smallTip(c, tk, btn, "从 typewords.cc 加载更多词书")
+				btn.Label("查看在线词库")
+				smallTip(c, tk, btn, "在线浏览更多词书")
 				if clicked {
 					a.openOnlineShelf(c)
 				}
@@ -65,7 +65,7 @@ func (a *App) booksPage(c *ui.Context, tk design.Palette) {
 			ui.Column(c).Gap(3).PaddingTop(4).Children(func() {
 				text(c, "每行下面的那条是难度分布：墨越重，词越难（入门 · 常见 · 进阶 · 挑战）。",
 					design.SizeMicro, 400, tk.Faint)
-				text(c, "词书来自 TypeWords（typewords.cc，MIT），每本是 books/ 下的一个 JSON 文件。",
+				text(c, "想找更多词书，点右上角「查看在线词库」，打开过的会接着上次的进度。",
 					design.SizeMicro, 400, tk.Faint)
 				text(c, "自己的词表放进 "+bookFolderHint()+"，重启后就会出现在这里。",
 					design.SizeMicro, 400, tk.Faint)

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"lilt/internal/domain"
 	"lilt/internal/online"
@@ -91,4 +92,87 @@ func TestOnlineBookDownloads(t *testing.T) {
 		t.Fatalf("downloaded file: %v", err)
 	}
 	tt.Frame()
+}
+
+// TestOnlineBookKeepsItsPlaceWhenAnotherOneStarts is the management promise:
+// switching to another online book does not erase the first one's place.
+func TestOnlineBookKeepsItsPlaceWhenAnotherOneStarts(t *testing.T) {
+	defer domain.SetOnlineBookDir("")
+	defer domain.SetUserBookDir("")
+	a, tt := newTestApp(t)
+
+	const (
+		first  = "tw-online-first"
+		second = "tw-online-second"
+	)
+	dir := t.TempDir()
+	domain.SetOnlineBookDir(dir)
+
+	a.applyOnlineBook(onlineBookResult{id: first, action: "learn", body: bookFile(t, first)})
+	if a.sess == nil {
+		t.Fatal("the first book did not start")
+	}
+	a.Prog.FinishLesson(a.sess.LessonID, 1, true, time.Now())
+	a.sess = nil
+
+	a.applyOnlineBook(onlineBookResult{id: second, action: "learn", body: bookFile(t, second)})
+	if a.sess == nil {
+		t.Fatal("the second book did not start")
+	}
+	done, total, loaded := a.onlineProgress(first)
+	if !loaded || done == 0 || total == 0 {
+		t.Fatalf("first book kept %d/%d lessons (loaded %v)", done, total, loaded)
+	}
+	if a.Prog.Settings.Book != second {
+		t.Fatalf("the current book is %q", a.Prog.Settings.Book)
+	}
+	tt.Frame()
+}
+
+// TestOnlineBookRemovesItsLocalCopy checks the other half of management: the
+// local file can be let go, and a book that was being studied hands the
+// current-book setting back instead of leaving it dangling.
+func TestOnlineBookRemovesItsLocalCopy(t *testing.T) {
+	defer domain.SetOnlineBookDir("")
+	defer domain.SetUserBookDir("")
+	a, tt := newTestApp(t)
+
+	const id = "tw-online-remove"
+	dir := t.TempDir()
+	domain.SetOnlineBookDir(dir)
+	a.applyOnlineBook(onlineBookResult{id: id, action: "learn", body: bookFile(t, id)})
+	if !online.Has(dir, id) {
+		t.Fatal("the studied book was not kept")
+	}
+	a.removeOnlineBook(id)
+	if online.Has(dir, id) {
+		t.Fatal("the local copy is still there")
+	}
+	if _, ok := domain.DictByID(id); ok {
+		t.Fatal("the removed book is still on the shelf")
+	}
+	if _, ok := domain.DictByID(a.Prog.Settings.Book); !ok {
+		t.Fatalf("the current book points at %q", a.Prog.Settings.Book)
+	}
+	tt.Frame()
+}
+
+// TestOnlineTagFilter checks the small tags the shelf is narrowed by.
+func TestOnlineTagFilter(t *testing.T) {
+	a, _ := newTestApp(t)
+	a.onlineShelf = online.Index{Books: []online.Book{
+		{ID: "a", Name: "考研词汇", Category: "中国考试", Tags: []string{"考研"}, Level: 4, Words: 5000},
+		{ID: "b", Name: "大学英语", Category: "中国考试", Tags: []string{"大学英语"}, Level: 3, Words: 2607},
+		{ID: "c", Name: "IELTS", Category: "国际考试", Tags: []string{"IELTS"}, Level: 4, Words: 3575},
+	}}
+	a.onlineCat = "中国考试"
+	a.onlineTag = "考研"
+	got := a.filteredOnlineBooks()
+	if len(got) != 1 || got[0].ID != "a" {
+		t.Fatalf("filtered to %d books", len(got))
+	}
+	groups := a.onlineTagGroups()
+	if len(groups) != 1 || groups[0].Category != "中国考试" || len(groups[0].Tags) != 2 {
+		t.Fatalf("tag groups: %+v", groups)
+	}
 }

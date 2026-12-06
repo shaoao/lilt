@@ -1,6 +1,7 @@
 package views
 
 import (
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -302,6 +303,7 @@ type App struct {
 	onlineOpen  bool
 	onlineQuery string
 	onlineCat   string
+	onlineTag   string
 	onlineAt    ui.ListState
 
 	onlineShelf   online.Index
@@ -311,12 +313,37 @@ type App struct {
 	onlineIdxCh   chan onlineIndexResult
 	onlineBookCh  chan onlineBookResult
 
+	// The filter and row menus: one small sheet at a time, anchored to the
+	// control that opened it.
+	onlineFilterOpen bool
+	onlineFilterAt   ui.Rect
+	onlineMenu       string
+	onlineMenuAt     ui.Rect
+
+	// A book's word list, open over the shelf: which book, its words, and
+	// the query the list is narrowed to.
+	onlinePreview     string
+	onlinePreviewName string
+	onlinePreviewWord []online.Word
+	onlinePreviewQ    string
+	onlinePreviewAt   ui.ListState
+	onlinePreviewErr  string
+
 	// onlineBusy is the book being fetched for a tap, and onlineAction is
-	// what the tap asked for: "learn" opens it, "download" keeps it.
+	// what the tap asked for: "learn" opens it, "download" keeps it,
+	// "preview" shows its words.
 	onlineBusy   string
 	onlineAction string
 	onlineNote   string
 	onlineNoteAt time.Time
+	onlineNoteOK bool
+	onlineSpin   uint64
+
+	// How much of the book being fetched has arrived, read by the row that
+	// asked for it. Atomics because the fetch fills them from its own
+	// goroutine and the frame only reads them.
+	onlineProgDone  atomic.Int64
+	onlineProgTotal atomic.Int64
 }
 
 // onlineIndexResult is the shelf list coming back from the network.

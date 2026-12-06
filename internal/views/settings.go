@@ -541,9 +541,9 @@ func (a *App) setAbout(c *ui.Context, tk design.Palette) {
 		})
 		text(c, "纯 Go 写成的英语课程：MyGo 画在 GPU 上，没有网页。",
 			design.SizeCaption, 400, tk.Muted)
-		text(c, "词书来自 TypeWords（typewords.cc，MIT）：一本书就是一个 JSON 文件，",
+		text(c, "一本书就是一个 JSON 文件，也可以把自己的一本放进文件夹。",
 			design.SizeMicro, 400, tk.Faint)
-		text(c, "内置 "+itoa(len(domain.Dicts()))+" 本，也可以把自己的一本放进文件夹。",
+		text(c, "内置 "+itoa(len(domain.Dicts()))+" 本；更多词书在「词库 → 查看在线词库」里。",
 			design.SizeMicro, 400, tk.Faint)
 
 		rel := domain.Latest()

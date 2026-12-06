@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.13"
+const Version = "0.1.14"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -48,10 +48,23 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first.
 var Releases = []Release{
 	{
+		Version: "0.1.14",
+		Title:   "书架与标签",
+		Changes: []Change{
+			{"新功能", "在线词库开始管理每一本书的进度：中途换到别的书，之前那本会标成「已学 23%」，随时可以回来接着学。"},
+			{"新功能", "不下载也能先看词表：每本书的「…」里有「查看词表」，可以翻词、搜词，再决定学不学。"},
+			{"新功能", "在线词库加了细分标签筛选：中国考试按大学英语、考研、PET…，国际考试按 IELTS、TOEFL、GRE…，青少年英语按人教、外研、冀教…，点「筛选」弹出选择。"},
+			{"优化", "下载有了进度动画：书脊上的环会随着字节填满，右侧显示百分比。"},
+			{"优化", "在线词库的刷新按钮点一下转一圈；学习、管理按钮统一成更小、更克制的样式。"},
+			{"优化", "难度和分类标签有了柔和的颜色层级，不再是一片灰，深浅两套外观都护眼。"},
+			{"修复", "题型测试完成的礼花改回从页面中间爆开的那一种。"},
+		},
+	},
+	{
 		Version: "0.1.13",
 		Title:   "在线词库",
 		Changes: []Change{
-			{"新功能", "词库页新增「在线词库」：TypeWords 全部 194 本词书（约 27.6 万词、61 MB）从 CDN 按需加载，可搜索、按分类筛选。"},
+			{"新功能", "词库页新增「在线词库」：194 本词书（约 27.6 万词、61 MB）从 CDN 按需加载，可搜索、按分类筛选。"},
 			{"新功能", "在线词书显示词数、文件大小、难度和简介；打开即学，进度和内置词书共用；也可以下载到本地离线学习。"},
 			{"优化", "在线清单每次打开都从 GitHub 目录重新读取，仓库里新增的词书不用等新版本就会出现在列表里。"},
 			{"新功能", "词书详情页显示这本书的文件大小，在线与本地都一样。"},
