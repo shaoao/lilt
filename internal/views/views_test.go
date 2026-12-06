@@ -856,3 +856,72 @@ func digitKeyFor(n int) ui.Key {
 	}
 	return ui.Key0
 }
+
+// TestTheResultOffersTheWordsJustMissed checks the end of a run hands back
+// the words that were got wrong, which is the shortest path between a
+// mistake and its repair.
+func TestTheResultOffersTheWordsJustMissed(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.startLesson(lessonAt(t, 0).ID)
+
+	// One wrong answer, then right ones to the end.
+	missed := false
+	for guard := 0; a.sess != nil && guard < 400; guard++ {
+		s := a.sess
+		ex, ok := s.Current()
+		if !ok {
+			t.Fatalf("no question at %d of %d", s.At, s.Total)
+		}
+		if missed && ex.Kind == domain.KindIntro {
+			a.skipIntro()
+		} else {
+			switch {
+			case ex.Kind == domain.KindMatch:
+				s.SolveMatch()
+				a.checkMatch()
+				tt.Advance(600 * time.Millisecond)
+				tt.Frame()
+			case len(ex.Options) > 1:
+				pick := ex.Answer
+				if !missed {
+					pick = (ex.Answer + 1) % len(ex.Options)
+					missed = true
+				}
+				s.Pick(pick)
+				a.submit()
+			case ex.Kind == domain.KindTypeEN:
+				if !missed {
+					s.Typed = "wrong"
+					missed = true
+				} else {
+					s.Typed = ex.AnswerText
+				}
+				a.submit()
+			default:
+				a.skipIntro()
+			}
+		}
+		if a.sess != nil && phaseOf(a) == domain.PhaseFeedback {
+			tt.Frame()
+			a.advance()
+		}
+		tt.Advance(400 * time.Millisecond)
+	}
+	if !missed {
+		t.Fatal("the run never got a word wrong")
+	}
+	if a.result == nil {
+		t.Fatal("the run did not reach a result")
+	}
+	if len(a.result.Wrong) == 0 {
+		t.Fatal("a run with a miss recorded no wrong words")
+	}
+	tt.Frame()
+	if !tt.HasText("重练 " + itoa(len(a.result.Wrong)) + " 个错词") {
+		t.Errorf("the result does not offer the %d words just missed", len(a.result.Wrong))
+	}
+	// And the streak ladder is there: a goal that outlives this sitting.
+	if !tt.HasText("连学 ") {
+		t.Error("the result does not show the streak")
+	}
+}
