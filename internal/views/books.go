@@ -1,6 +1,7 @@
 package views
 
 import (
+	"sort"
 	"strings"
 	"time"
 
@@ -59,7 +60,7 @@ func (a *App) booksPage(c *ui.Context, tk design.Palette) {
 				}
 			})
 
-			a.shelfCurrent(c, tk, cur)
+			a.recentSection(c, tk)
 			a.shelf(c, tk, cur.ID)
 
 			ui.Column(c).Gap(3).PaddingTop(4).Children(func() {
@@ -79,45 +80,166 @@ func (a *App) booksPage(c *ui.Context, tk design.Palette) {
 // pretending to know the whole path on every machine.
 func bookFolderHint() string { return "Application Support/Lilt/books" }
 
-// shelfCurrent is the book being walked: the one thing on this page that is
-// not a choice but a continuation.
-func (a *App) shelfCurrent(c *ui.Context, tk design.Palette, cur domain.Dict) {
-	done, total, known := a.Prog.DictProgress(cur)
-	box := card(c, tk).Padding(18).Gap(12)
-	design.RiseIn(c, box)
+// recentEntry is one book in the last-studied list.
+type recentEntry struct {
+	d       domain.Dict
+	last    int64
+	online  bool
+	current bool
+}
 
-	next, hasNext := domain.LessonByID(a.Prog.NextLessonID())
+// recentBooks is the few books worth continuing, newest first. The book being
+// walked is always one of them; the rest are whatever was studied last. A
+// pinned book leads, because a pin is the learner saying it is what matters.
+func (a *App) recentBooks(limit int) []recentEntry {
+	cur := a.Prog.Settings.Book
+	var out []recentEntry
+	for _, d := range domain.Dicts() {
+		last := a.bookLastAt(d.ID)
+		done, _, known := a.Prog.DictProgress(d)
+		current := d.ID == cur
+		if !current && last == 0 && done == 0 && known == 0 {
+			continue
+		}
+		out = append(out, recentEntry{
+			d:       d,
+			last:    last,
+			online:  domain.BookOrigin(d.ID) == domain.OriginOnline,
+			current: current,
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		pi, pj := a.Prog.Settings.BookPinned(out[i].d.ID), a.Prog.Settings.BookPinned(out[j].d.ID)
+		if pi != pj {
+			return pi
+		}
+		if out[i].current != out[j].current {
+			return out[i].current
+		}
+		return out[i].last > out[j].last
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out
+}
 
-	box.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(16).Children(func() {
-			ui.Column(c).Shrink(0).Children(func() {
-				r := ring(c, tk, float32(done)/float32(max(1, total)), 54, 5)
-				r.Children(func() {
-					ui.Box(c).Fill().Center().Children(func() {
-						text(c, itoa(int(100*float32(done)/float32(max(1, total))))+"%",
-							12, 700, tk.Text)
-					})
-				})
+// recentSection is the top of the shelf: the books a learner is already in
+// the middle of, stacked rather than spread across the page, with the one
+// being walked carrying the accent.
+func (a *App) recentSection(c *ui.Context, tk design.Palette) {
+	entries := a.recentBooks(3)
+	if len(entries) == 0 {
+		return
+	}
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			text(c, "最近在学", design.SizeMicro, 600, tk.Faint).LetterSpacing(1.2)
+			ui.Box(c).Grow(1)
+			n := a.Prog.Settings.DailyWordCount()
+			text(c, "每天 "+itoa(n)+" 词 · "+spanWords(dailyMinutes(n)),
+				design.SizeMicro, 400, tk.Faint)
+		})
+		for _, e := range entries {
+			a.recentRow(c, tk, e)
+		}
+	})
+}
+
+// recentRow is one book to come back to: what it is, how far it got, and the
+// two things to do with it — look at it, or go on with it.
+func (a *App) recentRow(c *ui.Context, tk design.Palette, e recentEntry) {
+	done, total, known := a.Prog.DictProgress(e.d)
+	if total == 0 {
+		total = e.d.Lessons
+	}
+	pct := float32(0)
+	if total > 0 {
+		pct = float32(done) / float32(total)
+	}
+	next, hasNext := domain.LessonByID(a.Prog.NextLessonIn(e.d.ID))
+	pinned := a.Prog.Settings.BookPinned(e.d.ID)
+
+	row := ui.Row(c).FillWidth().Padding(12).Gap(12).Radius(design.RadiusCard).
+		AlignItems(ui.Center)
+	bg, border := tk.Surface, tk.Border
+	if e.current {
+		bg, border = accentTint(tk), tk.Accent
+	}
+	row.Background(bg).Border(1, border)
+	if e.current && !tk.Dark {
+		row.Shadow(0, 6, 20, -8, ui.RGBA(0, 0, 0, 0.10))
+	}
+
+	var toneFg, toneBg = tk.Muted, tk.Well
+	if e.online {
+		toneFg, toneBg = levelTone(tk, 2, "")
+	}
+
+	row.Children(func() {
+		// The spine carries the book's initial in the colour of its kind:
+		// the accent for the one being walked, blue for online books, and
+		// the quiet well for the rest.
+		tileBg, tileFg := tk.Well, tk.Muted
+		switch {
+		case e.current:
+			tileBg, tileFg = tk.Accent, tk.AccentText
+		case e.online:
+			tileBg, tileFg = toneBg, toneFg
+		}
+		ui.Box(c).Size(42, 42).Radius(12).Center().Shrink(0).Background(tileBg).
+			Children(func() {
+				text(c, initial(e.d.Title), 15, 700, tileFg)
 			})
 
-			ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
-				text(c, "正在学", design.SizeMicro, 600, tk.Faint).LetterSpacing(1)
-				text(c, cur.Title, design.SizeHeadline, 700, tk.Text)
-				line := itoa(done) + " / " + itoa(total) + " 课 · 已认识 " + itoa(known) + " 词"
-				if hasNext {
-					line = next.Title + " · " + line
+		ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+				text(c, e.d.Title, design.SizeBody, 600, tk.Text).SingleLine().NoWrap()
+				if e.current {
+					chip(c, tk, "正在学", lucide.Check(), tk.Success, tk.SuccessTint)
 				}
-				text(c, line, design.SizeCaption, 400, tk.Muted).SingleLine().NoWrap()
+				if e.online {
+					chip(c, tk, "在线", lucide.Globe(), toneFg, toneBg)
+				} else {
+					chip(c, tk, "本地", nil, tk.Muted, tk.Well)
+				}
+				if pinned {
+					chip(c, tk, "置顶", lucide.Pin(), tk.Muted, tk.Well)
+				}
 			})
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Box(c).Grow(1).Basis(0).Children(func() {
+					bar(c, tk, pct, "recent"+e.d.ID)
+				})
+				text(c, itoa(done)+" / "+itoa(total)+" 课 · 已认识 "+itoa(min(known, e.d.Words))+" 词",
+					design.SizeMicro, 400, tk.Faint).SingleLine().NoWrap()
+			})
+		})
 
+		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
+			pinCol := tk.Muted
+			if pinned {
+				pinCol = tk.Accent
+			}
+			pin, clicked := iconButton(c, tk, pinIcon(pinned), 14, 28, pinCol)
+			pin.Label("置顶 " + e.d.Title)
+			if clicked {
+				a.Prog.TogglePin(e.d.ID)
+				a.save()
+			}
+			info, clicked := iconButton(c, tk, lucide.Info(), 15, 28, tk.Muted)
+			info.Label("查看 " + e.d.Title + " 的详细信息")
+			if clicked {
+				a.openDict(e.d.ID)
+			}
 			if hasNext {
-				btn, clicked := primaryAt(c, tk, "继续", true, 44)
-				btn.PaddingX(20)
+				btn, clicked := miniButton(c, tk, "recentgo"+e.d.ID, "继续", true, 28)
+				btn.Label("继续 " + e.d.Title)
 				if clicked {
 					a.startLesson(next.ID)
 				}
-			} else {
-				pill(c, tk, "这本书学完了", lucide.Check(), tk.Success, tk.SuccessTint)
+			} else if done > 0 {
+				chip(c, tk, "学完", nil, tk.Success, tk.SuccessTint)
 			}
 		})
 	})
@@ -310,6 +432,21 @@ func (a *App) dictPage(c *ui.Context, tk design.Palette) {
 					})
 					text(c, d.Sub, design.SizeCallout, 400, tk.Muted)
 				})
+				// Keeping a book at the top of the shelf is a small,
+				// reversible choice, so it sits beside the title rather than
+				// in a menu.
+				pinned := a.Prog.Settings.BookPinned(d.ID)
+				pinCol := tk.Muted
+				if pinned {
+					pinCol = tk.Accent
+				}
+				pin, clicked := iconButton(c, tk, pinIcon(pinned), 16, 32, pinCol)
+				pin.Label("置顶 " + d.Title)
+				smallTip(c, tk, pin, "常用置顶")
+				if clicked {
+					a.Prog.TogglePin(d.ID)
+					a.save()
+				}
 			})
 
 			ui.Row(c).FillWidth().Gap(10).Children(func() {

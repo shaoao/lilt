@@ -823,3 +823,37 @@ func TestForecastStartsToday(t *testing.T) {
 		t.Errorf("forecast counts %d cards, want 3", total)
 	}
 }
+
+// TestPinsAndTheDailyPlan checks the two small preferences the shelf leans
+// on: a pin is a toggle that leads the list, and a record written before
+// the daily plan existed still reads as twenty words.
+func TestPinsAndTheDailyPlan(t *testing.T) {
+	p := NewProgress(time.Now())
+	if got := p.Settings.DailyWordCount(); got != 20 {
+		t.Errorf("a new record plans %d words a day, want 20", got)
+	}
+	if !p.TogglePin("a") || !p.Settings.BookPinned("a") {
+		t.Fatal("pinning a book did not take")
+	}
+	p.TogglePin("b")
+	if got := p.Settings.Pinned; len(got) != 2 || got[0] != "b" || got[1] != "a" {
+		t.Fatalf("pins are %v, want the newest first", got)
+	}
+	if p.TogglePin("a") {
+		t.Error("toggling off reported a pin")
+	}
+	if p.Settings.BookPinned("a") {
+		t.Error("a book stayed pinned after being toggled off")
+	}
+}
+
+// TestBooksRememberWhereTheyCameFrom checks the shelf can tell the books
+// that shipped with the app from the ones fetched online.
+func TestBooksRememberWhereTheyCameFrom(t *testing.T) {
+	if got := BookOrigin(BookIntro); got != OriginBuiltin {
+		t.Errorf("the opening book's origin is %q, want %q", got, OriginBuiltin)
+	}
+	if got := BookOrigin("no-such-book"); got != "" {
+		t.Errorf("an unknown book has origin %q, want empty", got)
+	}
+}

@@ -2,6 +2,7 @@ package views
 
 import (
 	"errors"
+	"math"
 	"os"
 	"sort"
 	"strings"
@@ -33,10 +34,13 @@ const onlineRowHeight = 84
 // it is asked for.
 func (a *App) openOnlineShelf(c *ui.Context) {
 	a.onlineOpen = true
+	a.onlineClosing = false
+	a.onlineManage = false
+	a.onlineManageAt = ui.ScrollState{}
+	a.onlinePageAt = time.Time{}
 	a.onlineAt = ui.ListState{}
 	a.onlineTag = ""
 	a.onlineFilterOpen = false
-	a.onlineMenu = ""
 	a.leavePreview()
 	if !a.onlineReady && !a.onlineLoading {
 		a.startOnlineIndex()
@@ -46,9 +50,9 @@ func (a *App) openOnlineShelf(c *ui.Context) {
 
 // startOnlineIndex reads the shelf list off the frame. It is restarted by the
 // refresh control, which is how a book added to the folder after a release
-// shows up without relaunching the app.
+// shows up without relaunching the app. Opening the panel does not turn the
+// refresh control: only a tap does.
 func (a *App) startOnlineIndex() {
-	a.onlineSpin++
 	if a.onlineLoading {
 		return
 	}
@@ -69,6 +73,15 @@ func (a *App) startOnlineIndex() {
 		default:
 		}
 	}()
+}
+
+// refreshOnline reads the list again on a tap. The one turn of the icon is
+// the feedback; the shelf itself stays where it is until the new list
+// arrives, so a refresh never blanks a list the learner is reading.
+func (a *App) refreshOnline() {
+	a.onlineSpin++
+	a.onlineSpinAt = time.Now()
+	a.startOnlineIndex()
 }
 
 // pollOnline folds whatever the network has finished into the view. It runs
@@ -112,8 +125,15 @@ func (a *App) startOnlineBook(b online.Book, action string) {
 	a.onlineBusy, a.onlineAction = b.ID, action
 	a.onlineProgDone.Store(0)
 	a.onlineProgTotal.Store(0)
+	// The index already knows how big the file is. When an edge answers
+	// without a length — a compressed or chunked reply — the ring still
+	// has a denominator, so a download never looks stuck at zero.
+	expected := int64(b.Bytes)
 	go func() {
 		body, err := online.FetchBookProgress(b.Path, func(done, total int64) {
+			if total <= 0 {
+				total = expected
+			}
 			a.onlineProgDone.Store(done)
 			a.onlineProgTotal.Store(total)
 		})
@@ -188,10 +208,12 @@ func (a *App) openOnlineBook(id string) {
 		return
 	}
 	a.onlineOpen = false
+	a.onlineClosing = false
+	a.onlineManage = false
+	a.onlinePageAt = time.Time{}
 	a.onlineQuery = ""
 	a.onlineCat = ""
 	a.onlineTag = ""
-	a.onlineMenu = ""
 	a.onlineFilterOpen = false
 	a.leavePreview()
 	a.Prog.Settings.Book = id
@@ -218,18 +240,33 @@ func (a *App) leavePreview() {
 	a.onlinePreviewQ = ""
 	a.onlinePreviewErr = ""
 	a.onlinePreviewAt = ui.ListState{}
+	a.onlinePreviewFromManage = false
+}
+
+// backFromPreview returns to the page the word list was opened from: the
+// management page when it was opened there, the shelf otherwise.
+func (a *App) backFromPreview() {
+	fromManage := a.onlinePreviewFromManage
+	a.leavePreview()
+	if fromManage {
+		a.onlineManage = true
+		a.onlineManageAt = ui.ScrollState{}
+	}
+	a.enterOnlinePage(-18)
 }
 
 // onlinePreviewBook opens a book's word list. A book already on disk opens
 // at once; one that has never been here is fetched first.
 func (a *App) openOnlinePreview(b online.Book) {
-	a.onlineMenu = ""
 	a.onlineFilterOpen = false
+	a.onlinePreviewFromManage = a.onlineManage
+	a.onlineManage = false
 	a.onlinePreview = b.ID
 	a.onlinePreviewName = b.Name
 	a.onlinePreviewQ = ""
 	a.onlinePreviewErr = ""
 	a.onlinePreviewAt = ui.ListState{}
+	a.enterOnlinePage(26)
 	if words, ok := previewFromDisk(b.ID); ok {
 		a.onlinePreviewWord = words
 		return
@@ -260,27 +297,39 @@ func previewFromDisk(id string) ([]online.Word, bool) {
 // word list: a frost, then a sheet on a layer of its own, so the sheet keeps
 // its surface instead of being blurred by the frost under it.
 func (a *App) onlinePanel(c *ui.Context, tk design.Palette) {
-	if !a.onlineOpen {
+	if !a.onlineOpen && !a.onlineClosing {
 		return
 	}
-	if !a.onlineReady && !a.onlineLoading && a.onlineErr == "" {
-		// The panel can be opened by the harness as well as by its button;
-		// either way the first frame is what asks for the list.
-		a.startOnlineIndex()
+	if a.onlineClosing {
+		// The sheet leaves along the path it arrived on: down, a little
+		// smaller, fading. The state is kept until that has played, so the
+		// exit frames still have a sheet to draw.
+		if time.Since(a.onlineCloseAt) >= 190*time.Millisecond {
+			a.clearOnlinePanel()
+			return
+		}
+		c.After(time.Until(a.onlineCloseAt.Add(190 * time.Millisecond)))
 	}
-	a.pollOnline(c)
-	close := func() {
-		a.onlineOpen = false
-		a.onlineQuery = ""
-		a.onlineTag = ""
-		a.onlineMenu = ""
-		a.onlineFilterOpen = false
-		a.leavePreview()
+	if a.onlineOpen && !a.onlineClosing {
+		if !a.onlineReady && !a.onlineLoading && a.onlineErr == "" {
+			// The panel can be opened by the harness as well as by its
+			// button; either way the first frame is what asks for the list.
+			a.startOnlineIndex()
+		}
+		a.pollOnline(c)
 	}
+	close := func() { a.beginOnlineClose() }
 	ui.Overlay(c, func() {
 		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
 		back.Material(glass.Blur{Radius: 18})
-		back.OnClick(close)
+		alpha := float32(1)
+		if a.onlineClosing {
+			alpha = 0
+		}
+		back.Opacity(back.AnimateTo("ofade", alpha, design.Cross))
+		if !a.onlineClosing {
+			back.OnClick(close)
+		}
 	})
 	ui.Overlay(c, func() {
 		sheet := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
@@ -297,7 +346,14 @@ func (a *App) onlinePanel(c *ui.Context, tk design.Palette) {
 				Shadow(0, 30, 80, -30, ui.RGBA(0, 0, 0, 0.45)).Modal()
 			panel.OnClick(func() {})
 			panel.ClipInset(0, 0, 0, 0, design.RadiusPanel)
-			design.Enter(c, panel, "onlineshelf", ui.Pose{Y: 16, Scale: 0.97, Fade: 1}, design.Settle)
+			if a.onlineClosing {
+				if !design.Still() {
+					panel.AnimatePose(ui.Pose{Y: 16, Scale: 0.97, Fade: 1},
+						ui.Animation{Duration: 190 * time.Millisecond, Ease: ui.EaseOut})
+				}
+			} else {
+				design.Enter(c, panel, "onlineshelf", ui.Pose{Y: 16, Scale: 0.97, Fade: 1}, design.Settle)
+			}
 			panel.Children(func() {
 				a.onlineHead(c, tk, close)
 				a.onlineBody(c, tk)
@@ -306,14 +362,52 @@ func (a *App) onlinePanel(c *ui.Context, tk design.Palette) {
 			})
 		})
 		if sheet.OverlayShortcut(0, ui.KeyEscape) {
-			close()
+			// Escape steps back through the panel first: a word list or the
+			// management page returns to the shelf, and only the shelf
+			// itself closes.
+			switch {
+			case a.onlineClosing:
+			case a.onlinePreview != "":
+				a.backFromPreview()
+			case a.onlineManage:
+				a.onlineManage = false
+				a.onlineManageAt = ui.ScrollState{}
+				a.enterOnlinePage(-18)
+			default:
+				close()
+			}
 		}
 	})
+}
+
+// beginOnlineClose dismisses the panel and clearOnlinePanel finishes it once
+// the exit has played.
+func (a *App) beginOnlineClose() {
+	if a.onlineClosing {
+		return
+	}
+	a.onlineClosing = true
+	a.onlineCloseAt = time.Now()
+}
+
+func (a *App) clearOnlinePanel() {
+	a.onlineOpen = false
+	a.onlineClosing = false
+	a.onlinePageAt = time.Time{}
+	a.onlineQuery = ""
+	a.onlineTag = ""
+	a.onlineFilterOpen = false
+	a.onlineManage = false
+	a.leavePreview()
 }
 
 // onlineHead is the panel's title, its numbers, the search field, and the
 // category and tag the list is narrowed to.
 func (a *App) onlineHead(c *ui.Context, tk design.Palette, close func()) {
+	if a.onlineManage {
+		a.onlineManageHead(c, tk, close)
+		return
+	}
 	if a.onlinePreview != "" {
 		a.onlinePreviewHead(c, tk, close)
 		return
@@ -337,7 +431,6 @@ func (a *App) onlineHead(c *ui.Context, tk design.Palette, close func()) {
 				}
 				text(c, line, design.SizeCaption, 400, tk.Faint).SingleLine().NoWrap()
 			})
-			a.onlineRefreshButton(c, tk)
 			if _, clicked := iconButton(c, tk, lucide.X(), 16, 30, tk.Muted); clicked {
 				close()
 			}
@@ -349,8 +442,9 @@ func (a *App) onlineHead(c *ui.Context, tk design.Palette, close func()) {
 		})
 
 		// The categories arrive in the index's own order, which is the order
-		// someone reads an exam shelf in. The filter control sits at the
-		// end of the same line, where a shelf puts its narrowing tools.
+		// someone reads an exam shelf in. The tools sit at the end of the
+		// same line, where a shelf puts its narrowing tools — and outside
+		// the drag strip, so a click on one is a click.
 		cats := append([]string{"全部"}, a.onlineCategories()...)
 		current := 0
 		for i, cat := range cats {
@@ -384,7 +478,6 @@ func (a *App) onlineHead(c *ui.Context, tk design.Palette, close func()) {
 					a.onlineTag = ""
 					a.onlineAt = ui.ListState{}
 					a.onlineFilterOpen = false
-					a.onlineMenu = ""
 				}
 			}
 			ui.Box(c).Grow(1)
@@ -395,9 +488,18 @@ func (a *App) onlineHead(c *ui.Context, tk design.Palette, close func()) {
 				} else {
 					a.onlineFilterAt = fb.LayoutBounds()
 					a.onlineFilterOpen = true
-					a.onlineMenu = ""
 				}
 			}
+			mb, clicked := tagButton(c, tk, "omanage", "管理", lucide.SlidersHorizontal())
+			mb.Height(28).PaddingX(10)
+			smallTip(c, tk, mb, "管理正在学和已下载的词书")
+			if clicked {
+				a.onlineManage = true
+				a.onlineManageAt = ui.ScrollState{}
+				a.onlineFilterOpen = false
+				a.enterOnlinePage(26)
+			}
+			a.onlineRefreshButton(c, tk)
 		})
 	})
 }
@@ -405,7 +507,7 @@ func (a *App) onlineHead(c *ui.Context, tk design.Palette, close func()) {
 // onlineRefreshButton is the small control that reads the list again. A tap
 // turns it one full circle, which is the whole feedback the action needs.
 func (a *App) onlineRefreshButton(c *ui.Context, tk design.Palette) {
-	b := ui.ButtonBase(c).Key("orefresh").Size(30, 30).Radius(9).Center().
+	b := ui.ButtonBase(c).Key("orefresh").Size(28, 28).Radius(9).Center().
 		Cursor(ui.CursorPointer)
 	bg := ui.Transparent
 	if b.Hovered() || b.Pressed() {
@@ -413,18 +515,25 @@ func (a *App) onlineRefreshButton(c *ui.Context, tk design.Palette) {
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
 	pressPose(b)
-	rot := b.Keyframes("spin", []ui.Keyframe{
-		{Value: 0},
-		{At: 520 * time.Millisecond, Value: 360, Ease: ui.EaseOut},
-	}, ui.KeyframeOptions{Run: a.onlineSpin})
+	b.Label("刷新在线词库")
+	smallTip(c, tk, b, "刷新书单")
+	// The icon turns only while a tap is being answered. Gating on the
+	// moment of the tap, rather than on a counter alone, is what keeps the
+	// first open still: a freshly built button would otherwise play its
+	// one turn the moment the panel arrives.
+	rot := float32(0)
+	if !a.onlineSpinAt.IsZero() && time.Since(a.onlineSpinAt) < 560*time.Millisecond {
+		rot = b.Keyframes("spin", []ui.Keyframe{
+			{Value: 0},
+			{At: 520 * time.Millisecond, Value: 360, Ease: ui.EaseOut},
+		}, ui.KeyframeOptions{Run: a.onlineSpin})
+	}
 	b.Rotate(rot)
 	b.Children(func() {
-		ui.Icon(c, lucide.RefreshCw()).FontSize(15).TextColor(tk.Muted)
+		ui.Icon(c, lucide.RefreshCw()).FontSize(14).TextColor(tk.Muted)
 	})
 	if b.Clicked() {
-		// The one turn of the icon is the feedback; the shelf stays where
-		// it is until the new list actually arrives.
-		a.startOnlineIndex()
+		a.refreshOnline()
 	}
 }
 
@@ -453,13 +562,52 @@ func (a *App) onlineFilterButton(c *ui.Context, tk design.Palette) (ui.Element, 
 	return b, b.Clicked()
 }
 
-// onlineBody is the list of books, one book's words, or the state of the
-// fetch when there is no list to show yet.
+// onlineBody is the list of books, the management page, a book's words, or
+// the state of the fetch when there is no list to show yet. The three pages
+// share one frame, so each arrives along the same horizontal path: the
+// management page from the right, the shelf from the left on the way back.
 func (a *App) onlineBody(c *ui.Context, tk design.Palette) {
-	if a.onlinePreview != "" {
-		a.onlinePreviewBody(c, tk)
+	body := ui.Column(c).Grow(1).Basis(0).MinHeight(0)
+	switch {
+	case a.onlineManage:
+		body.Children(func() { a.onlineManageBody(c, tk) })
+	case a.onlinePreview != "":
+		body.Children(func() { a.onlinePreviewBody(c, tk) })
+	default:
+		body.Children(func() { a.onlineShelfBody(c, tk) })
+	}
+	a.slideOnlinePage(c, body)
+}
+
+// slideOnlinePage brings the page that just arrived in from its side, on a
+// short ease-out. The exit is the page being replaced, so animating the
+// arrival is enough to read as one move rather than a cut.
+func (a *App) slideOnlinePage(c *ui.Context, body ui.Element) {
+	if a.onlinePageAt.IsZero() || design.Still() {
 		return
 	}
+	const d = 260 * time.Millisecond
+	age := time.Since(a.onlinePageAt)
+	if age >= d || age < 0 {
+		return
+	}
+	t := float32(age) / float32(d)
+	e := 1 - (1-t)*(1-t)*(1-t)
+	body.Translate(a.onlinePageFrom*(1-e), 0)
+	c.AnimationFrame()
+}
+
+// enterOnlinePage notes a page change so the arriving page slides in. A
+// page opened deeper in the stack comes from the right; going back comes
+// from the left.
+func (a *App) enterOnlinePage(from float32) {
+	a.onlinePageFrom = from
+	a.onlinePageAt = time.Now()
+}
+
+// onlineShelfBody is the shelf itself: the count, the virtual list, and the
+// line that says what the row buttons do.
+func (a *App) onlineShelfBody(c *ui.Context, tk design.Palette) {
 	if !a.onlineReady {
 		a.onlineLoadingBody(c, tk)
 		return
@@ -480,9 +628,283 @@ func (a *App) onlineBody(c *ui.Context, tk design.Palette) {
 		a.onlineRow(c, tk, books[i])
 	}).Grow(1).Basis(0).Padding(0, 12)
 	ui.Box(c).Shrink(0).Padding(8, 20, 14, 20).Background(tk.Surface).Children(func() {
-		text(c, "「…」里可以看词表、下载或移除；学习总是接着上次的进度。",
+		text(c, "每本书右边是词表和下载；学习总是接着上次的进度，已下载的书在「管理」里。",
 			design.SizeMicro, 400, tk.Faint)
 	})
+}
+
+// onlineManageHead is the panel's head on the management page: the way back
+// to the shelf, the two counts, and the way out.
+func (a *App) onlineManageHead(c *ui.Context, tk design.Palette, close func()) {
+	studying, downloaded := 0, 0
+	if a.onlineReady {
+		studying = len(a.onlineStudyingBooks())
+		downloaded = len(a.onlineDownloadedBooks())
+	}
+	ui.Column(c).Shrink(0).Padding(20, 20, 8, 20).Children(func() {
+		row := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10)
+		row.DragWindow()
+		row.Children(func() {
+			if _, clicked := iconButton(c, tk, lucide.ChevronLeft(), 18, 32, tk.Text); clicked {
+				a.onlineManage = false
+				a.onlineManageAt = ui.ScrollState{}
+				a.enterOnlinePage(-18)
+			}
+			ui.Box(c).Size(34, 34).Radius(11).Center().Background(tk.Well).Children(func() {
+				ui.Icon(c, lucide.Library()).FontSize(17).TextColor(tk.Text)
+			})
+			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
+				text(c, "管理", design.SizeHeadline, 700, tk.Text)
+				line := "正在学 " + itoa(studying) + " 本"
+				if downloaded > 0 {
+					line += " · 已下载 " + itoa(downloaded) + " 本"
+				}
+				text(c, line, design.SizeCaption, 400, tk.Faint).SingleLine().NoWrap()
+			})
+			if _, clicked := iconButton(c, tk, lucide.X(), 16, 30, tk.Muted); clicked {
+				close()
+			}
+		})
+	})
+}
+
+// onlineManageBody is the management page: what is being studied, what is
+// kept offline, and the pace the learner wants to keep.
+func (a *App) onlineManageBody(c *ui.Context, tk design.Palette) {
+	if !a.onlineReady {
+		a.onlineLoadingBody(c, tk)
+		return
+	}
+	studying := a.onlineStudyingBooks()
+	downloaded := a.onlineDownloadedBooks()
+	ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.onlineManageAt).Children(func() {
+		ui.Column(c).FillWidth().Padding(16, 20, 20, 24).Gap(20).Children(func() {
+			a.onlineManageGroup(c, tk, "正在学", "打开过、还想接着学的书", studying)
+			a.onlineManageGroup(c, tk, "已下载", "保存在本地，断网也能学", downloaded)
+			a.onlinePlan(c, tk)
+		})
+	})
+}
+
+// onlineManageGroup is one titled section of the management page.
+func (a *App) onlineManageGroup(c *ui.Context, tk design.Palette, title, sub string, books []online.Book) {
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			text(c, title, design.SizeCaption, 600, tk.Text)
+			if len(books) > 0 {
+				text(c, itoa(len(books))+" 本", design.SizeMicro, 400, tk.Faint)
+			}
+			ui.Box(c).Grow(1)
+			text(c, sub, design.SizeMicro, 400, tk.Faint).SingleLine().NoWrap()
+		})
+		if len(books) == 0 {
+			ui.Box(c).FillWidth().Padding(14).Radius(12).Background(tk.Well).Children(func() {
+				text(c, "这里还是空的。", design.SizeCaption, 400, tk.Faint)
+			})
+			return
+		}
+		for _, b := range books {
+			a.onlineManageRow(c, tk, b)
+		}
+	})
+}
+
+// onlineManageRow is one managed book: where it stands, and the four things
+// that can be done with it.
+func (a *App) onlineManageRow(c *ui.Context, tk design.Palette, b online.Book) {
+	d, known := domain.DictByID(b.ID)
+	pinned := a.Prog.Settings.BookPinned(b.ID)
+	downloaded := online.Has(domain.UserBookDir(), b.ID)
+	studying := a.Prog.Settings.Book == b.ID
+	done, total, _ := 0, 0, 0
+	if known {
+		done, total, _ = a.Prog.DictProgress(d)
+	}
+
+	row := ui.Row(c).FillWidth().Padding(10).Gap(12).Radius(12).
+		Background(tk.Surface).Border(1, tk.Border).AlignItems(ui.Center)
+	row.Children(func() {
+		tileBg, tileFg := tk.Well, tk.Text
+		if studying {
+			tileBg, tileFg = tk.Accent, tk.AccentText
+		}
+		ui.Box(c).Size(38, 38).Radius(11).Center().Shrink(0).Background(tileBg).Children(func() {
+			text(c, initial(b.Name), 14, 700, tileFg)
+		})
+
+		ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+				text(c, b.Name, design.SizeBody, 600, tk.Text).SingleLine().NoWrap()
+				if studying {
+					chip(c, tk, "正在学", lucide.Check(), tk.Success, tk.SuccessTint)
+				}
+				if downloaded {
+					chip(c, tk, "已下载", lucide.HardDriveDownload(), tk.Muted, tk.Well)
+				}
+			})
+			line := formatCount(b.Words) + " 词"
+			switch {
+			case total > 0 && done > 0:
+				line += " · 已完成 " + itoa(done) + "/" + itoa(total) + " 课"
+			case total > 0:
+				line += " · 共 " + itoa(total) + " 课，还没开始"
+			}
+			text(c, line, design.SizeMicro, 400, tk.Faint).SingleLine().NoWrap()
+		})
+
+		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
+			pinCol := tk.Muted
+			if pinned {
+				pinCol = tk.Accent
+			}
+			pin, clicked := iconButton(c, tk, pinIcon(pinned), 14, 28, pinCol)
+			if pinned {
+				pin.Label("取消置顶 " + b.Name)
+			} else {
+				pin.Label("置顶 " + b.Name)
+			}
+			if clicked {
+				a.Prog.TogglePin(b.ID)
+				a.save()
+			}
+			view, clicked := iconButton(c, tk, lucide.BookOpen(), 14, 28, tk.Muted)
+			view.Label("查看 " + b.Name + " 的词表")
+			if clicked {
+				a.openOnlinePreview(b)
+			}
+			if downloaded || online.Has(domain.OnlineBookDir(), b.ID) {
+				rm, clicked := iconButton(c, tk, lucide.Trash2(), 14, 28, tk.Error)
+				rm.Label("移除 " + b.Name + " 的本地副本")
+				if clicked {
+					a.removeOnlineBook(b.ID)
+				}
+			}
+			if known {
+				label := "继续"
+				if done == 0 {
+					label = "开始"
+				}
+				btn, clicked := miniButton(c, tk, "olearn"+b.ID, label, true, 28)
+				btn.Label(label + " " + b.Name)
+				if clicked {
+					a.openOnlineBook(b.ID)
+				}
+			}
+		})
+	})
+}
+
+// pinIcon is the glyph that says whether a book is pinned.
+func pinIcon(pinned bool) *ui.SVG {
+	if pinned {
+		return lucide.PinOff()
+	}
+	return lucide.Pin()
+}
+
+// onlinePlan is the learner's pace: how many words a day, and what that
+// works out to. It is a plan, not a limit.
+func (a *App) onlinePlan(c *ui.Context, tk design.Palette) {
+	n := a.Prog.Settings.DailyWordCount()
+	card(c, tk).Padding(16).Gap(10).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			text(c, "每天学多少", design.SizeCaption, 600, tk.Text)
+			ui.Box(c).Grow(1)
+			text(c, "约 "+itoa(dailyMinutes(n))+" 分钟", design.SizeMicro, 400, tk.Faint)
+		})
+		ui.Row(c).FillWidth().Gap(8).Children(func() {
+			for _, words := range []int{10, 20, 30, 50} {
+				sel := n == words
+				b := ui.ButtonBase(c).Key("oplan" + itoa(words)).Height(32).Grow(1).Basis(0).Radius(10).
+					Row().AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+				bg, fg := tk.Well, tk.Muted
+				if sel {
+					bg, fg = tk.Accent, tk.AccentText
+				} else if b.Hovered() {
+					bg = tk.Raised
+				}
+				b.Background(b.AnimateColor("bg", bg, design.Cross))
+				pressPose(b)
+				b.Label(itoa(words) + " 词")
+				b.Children(func() {
+					text(c, itoa(words)+" 词", design.SizeCaption, 600, fg)
+				})
+				if b.Clicked() && !sel {
+					a.Prog.Settings.DailyWords = words
+					a.save()
+				}
+			}
+		})
+		text(c, "这是给自己的节奏，不是一个上限；一天多学少学，进度照记。",
+			design.SizeMicro, 400, tk.Faint)
+	})
+}
+
+// dailyMinutes turns a daily word count into the minutes it takes: about
+// forty seconds a word, counting the listening and the feedback.
+func dailyMinutes(words int) int {
+	return max(1, int(math.Ceil(float64(words)*40/60)))
+}
+
+// onlineStudyingBooks is the online books with something in them: the one
+// being walked, the ones opened earlier, and the ones with a lesson behind
+// them. Merely sharing words with another book does not count — a book is
+// in progress once it has been opened, not once its vocabulary overlaps.
+func (a *App) onlineStudyingBooks() []online.Book {
+	var out []online.Book
+	for _, b := range a.onlineShelf.Books {
+		d, ok := domain.DictByID(b.ID)
+		if !ok {
+			continue
+		}
+		done, _, _ := a.Prog.DictProgress(d)
+		if done > 0 || a.Prog.Settings.Book == b.ID ||
+			online.Has(domain.OnlineBookDir(), b.ID) {
+			out = append(out, b)
+		}
+	}
+	a.sortManaged(out)
+	return out
+}
+
+// onlineDownloadedBooks is the online books kept in the learner's folder.
+func (a *App) onlineDownloadedBooks() []online.Book {
+	var out []online.Book
+	for _, b := range a.onlineShelf.Books {
+		if online.Has(domain.UserBookDir(), b.ID) {
+			out = append(out, b)
+		}
+	}
+	a.sortManaged(out)
+	return out
+}
+
+// sortManaged puts pinned books first, then the one being walked, then the
+// ones touched most recently.
+func (a *App) sortManaged(books []online.Book) {
+	cur := a.Prog.Settings.Book
+	sort.SliceStable(books, func(i, j int) bool {
+		pi, pj := a.Prog.Settings.BookPinned(books[i].ID), a.Prog.Settings.BookPinned(books[j].ID)
+		if pi != pj {
+			return pi
+		}
+		ci, cj := books[i].ID == cur, books[j].ID == cur
+		if ci != cj {
+			return ci
+		}
+		return a.bookLastAt(books[i].ID) > a.bookLastAt(books[j].ID)
+	})
+}
+
+// bookLastAt is when a book was last studied: the newest lesson it finished.
+func (a *App) bookLastAt(id string) int64 {
+	var last int64
+	for _, l := range domain.LessonsIn(id) {
+		if rec := a.Prog.Lessons[l.ID]; rec.LastAt > last {
+			last = rec.LastAt
+		}
+	}
+	return last
 }
 
 // onlineLoadingBody is the wait, and the way out of a failed one.
@@ -537,6 +959,12 @@ func (a *App) filteredOnlineBooks() []online.Book {
 		out = append(out, b)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
+		// A pinned book is the one the learner keeps coming back to, so it
+		// leads the list; the rest climb by how easy they are.
+		pi, pj := a.Prog.Settings.BookPinned(out[i].ID), a.Prog.Settings.BookPinned(out[j].ID)
+		if pi != pj {
+			return pi
+		}
 		if out[i].Level != out[j].Level {
 			return out[i].Level < out[j].Level
 		}
@@ -568,7 +996,8 @@ func bestTag(tags []string) string {
 	return ""
 }
 
-// onlineRow is one book: what it is, what it asks, and the ways in.
+// onlineRow is one book: what it is, what it asks, and the ways in. The
+// ways in are icons that say what they do, not a menu that hides them.
 func (a *App) onlineRow(c *ui.Context, tk design.Palette, b online.Book) {
 	row := ui.Row(c).Key("ob"+b.ID).FillWidth().Height(onlineRowHeight).
 		Padding(0, 10).Gap(12).AlignItems(ui.Center).Radius(12)
@@ -578,12 +1007,14 @@ func (a *App) onlineRow(c *ui.Context, tk design.Palette, b online.Book) {
 
 	busy := a.onlineBusy == b.ID
 	downloading := busy && a.onlineAction == "download"
+	proportion := float32(0)
 	pct := 0
 	if downloading {
 		total := a.onlineProgTotal.Load()
 		done := a.onlineProgDone.Load()
 		if total > 0 {
-			pct = int(done * 100 / total)
+			proportion = min(max(float32(done)/float32(total), 0), 1)
+			pct = int(proportion * 100)
 			if pct > 99 && done < total {
 				pct = 99
 			}
@@ -592,9 +1023,10 @@ func (a *App) onlineRow(c *ui.Context, tk design.Palette, b online.Book) {
 	progress, total, loaded := a.onlineProgress(b.ID)
 	studying := a.Prog.Settings.Book == b.ID
 	downloaded := online.Has(domain.UserBookDir(), b.ID)
+	pinned := a.Prog.Settings.BookPinned(b.ID)
 
 	row.Children(func() {
-		a.onlineSpine(c, tk, b, downloading, float32(pct)/100)
+		a.onlineSpine(c, tk, b, downloading, proportion)
 
 		ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
@@ -609,6 +1041,9 @@ func (a *App) onlineRow(c *ui.Context, tk design.Palette, b online.Book) {
 				}
 				if downloaded {
 					chip(c, tk, "已下载", lucide.HardDriveDownload(), tk.Muted, tk.Well)
+				}
+				if pinned {
+					chip(c, tk, "置顶", lucide.Pin(), tk.Muted, tk.Well)
 				}
 			})
 			desc := b.Desc
@@ -646,12 +1081,26 @@ func (a *App) onlineRow(c *ui.Context, tk design.Palette, b online.Book) {
 				chip(c, tk, label, lucide.ArrowDownToLine(), tk.Text, tk.Well)
 				return
 			}
+			view, clicked := miniIcon(c, tk, "oview"+b.ID, lucide.BookOpen(), 28)
+			view.Label("查看 " + b.Name + " 的词表")
+			smallTip(c, tk, view, "查看词表")
+			if clicked {
+				a.openOnlinePreview(b)
+			}
+			if !downloaded {
+				dl, clicked := miniIcon(c, tk, "odl"+b.ID, lucide.ArrowDownToLine(), 28)
+				dl.Label("下载 " + b.Name)
+				smallTip(c, tk, dl, "下载到本地")
+				if clicked {
+					a.downloadOnlineBook(b)
+				}
+			}
 			label := "学习"
 			if studying || progress > 0 {
 				label = "继续"
 			}
 			btn, clicked := miniButton(c, tk, "olearn"+b.ID, label, true, 28)
-			_ = btn
+			btn.Label(label + " " + b.Name)
 			if clicked {
 				if _, ok := domain.DictByID(b.ID); ok {
 					// Already on the shelf: opening it is not a download.
@@ -660,19 +1109,36 @@ func (a *App) onlineRow(c *ui.Context, tk design.Palette, b online.Book) {
 					a.startOnlineBook(b, "learn")
 				}
 			}
-			more, clicked := miniIcon(c, tk, "omore"+b.ID, lucide.MoreHorizontal(), 28)
-			more.Label("管理 " + b.Name)
-			if clicked {
-				if a.onlineMenu == b.ID {
-					a.onlineMenu = ""
-				} else {
-					a.onlineMenu = b.ID
-					a.onlineMenuAt = more.LayoutBounds()
-					a.onlineFilterOpen = false
-				}
-			}
 		})
 	})
+	if downloading {
+		// The bytes arriving, as one line under the row. The ring on the
+		// spine says what is happening; this says how far along it is
+		// without asking the eye to measure an arc.
+		row.Children(func() {
+			ui.Box(c).Absolute().Left(10).Right(10).Bottom(3).Children(func() {
+				bar(c, tk, proportion, "odlbar"+b.ID)
+			})
+		})
+	}
+}
+
+// downloadOnlineBook keeps a book for offline use: a copy from the online
+// cache when it is already here, a fetch when it is not.
+func (a *App) downloadOnlineBook(b online.Book) {
+	if a.onlineBusy != "" || online.Has(domain.UserBookDir(), b.ID) {
+		return
+	}
+	if online.Has(domain.OnlineBookDir(), b.ID) {
+		if err := copyCached(b.ID); err == nil {
+			domain.SetUserBookDir(domain.UserBookDir())
+			a.setNote("已下载，离线也能学。", true)
+		} else {
+			a.setNote("没下载下来，稍后再试试。", false)
+		}
+		return
+	}
+	a.startOnlineBook(b, "download")
 }
 
 // onlineSpine is the book's initial on its little tile, and while a download
@@ -724,7 +1190,7 @@ func (a *App) onlinePreviewHead(c *ui.Context, tk design.Palette, close func()) 
 		row.DragWindow()
 		row.Children(func() {
 			if _, clicked := iconButton(c, tk, lucide.ChevronLeft(), 18, 32, tk.Text); clicked {
-				a.leavePreview()
+				a.backFromPreview()
 			}
 			ui.Box(c).Size(34, 34).Radius(11).Center().Background(tk.Well).Children(func() {
 				text(c, initial(a.onlinePreviewName), 14, 700, tk.Text)
@@ -872,30 +1338,20 @@ func (a *App) onlineToast(c *ui.Context, tk design.Palette) {
 	})
 }
 
-// onlineSheets draws the filter and row menus over the shelf.
+// onlineSheets draws the tag filter over the shelf. It is the only sheet
+// left: a book's actions are buttons on its row.
 func (a *App) onlineSheets(c *ui.Context, tk design.Palette, panelX, panelY, panelW, panelH float32) {
-	if !a.onlineFilterOpen && a.onlineMenu == "" {
+	if !a.onlineFilterOpen {
 		return
 	}
 	ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).OnClick(func() {
 		a.onlineFilterOpen = false
-		a.onlineMenu = ""
 	})
-	if a.onlineFilterOpen {
-		anchor := a.onlineFilterAt
-		w := float32(360)
-		h := min(float32(320), panelH-160)
-		x, y := popoverAt(anchor, panelX, panelY, panelW, panelH, w, h)
-		a.onlineFilterSheet(c, tk, x, y, w, h)
-	}
-	if a.onlineMenu != "" {
-		anchor := a.onlineMenuAt
-		w := float32(178)
-		items := a.onlineMenuItemCount(a.onlineMenu)
-		h := float32(16 + items*34)
-		x, y := popoverAt(anchor, panelX, panelY, panelW, panelH, w, h)
-		a.onlineRowMenu(c, tk, a.onlineMenu, x, y, w)
-	}
+	anchor := a.onlineFilterAt
+	w := float32(360)
+	h := min(float32(320), panelH-160)
+	x, y := popoverAt(anchor, panelX, panelY, panelW, panelH, w, h)
+	a.onlineFilterSheet(c, tk, x, y, w, h)
 }
 
 // popoverAt puts a sheet under the control that opened it, and flips it above
@@ -1044,86 +1500,10 @@ func (a *App) onlineTagGroups() []tagGroup {
 	return out
 }
 
-// onlineMenuItemCount is how many lines a book's menu has, so its sheet can
-// be sized before it is drawn.
-func (a *App) onlineMenuItemCount(id string) int {
-	n := 2 // 查看词表, 下载到本地
-	if online.Has(domain.UserBookDir(), id) {
-		n = 1
-	}
-	if online.Has(domain.UserBookDir(), id) || online.Has(domain.OnlineBookDir(), id) {
-		n++
-	}
-	return n
-}
-
-// onlineRowMenu is one book's ways in: read its words, keep it, or let the
-// local copy go.
-func (a *App) onlineRowMenu(c *ui.Context, tk design.Palette, id string, x, y, w float32) {
-	b, ok := a.bookByID(id)
-	if !ok {
-		if a.onlineReady {
-			a.onlineMenu = ""
-		}
-		return
-	}
-	downloaded := online.Has(domain.UserBookDir(), id)
-	loaded := downloaded || online.Has(domain.OnlineBookDir(), id)
-
-	card := ui.Column(c).Absolute().Left(x).Top(y).Width(w).Padding(6).Radius(12).
-		Background(tk.Surface).Border(1, tk.Border).
-		Shadow(0, 18, 40, -16, ui.RGBA(0, 0, 0, 0.45)).Modal()
-	card.OnClick(func() {})
-	design.Enter(c, card, "orowmenu:"+id, ui.Pose{Y: 6, Scale: 0.98, Fade: 1}, design.Snap)
-	card.Children(func() {
-		item := func(key, label string, icon *ui.SVG, danger bool) bool {
-			row := ui.ButtonBase(c).Key(key).FillWidth().Height(32).PaddingX(9).Radius(8).
-				Row().AlignItems(ui.Center).Gap(8).Cursor(ui.CursorPointer)
-			row.Label(label)
-			col := tk.Text
-			if danger {
-				col = tk.Error
-			}
-			if row.Hovered() {
-				row.Background(tk.Well)
-			}
-			row.Children(func() {
-				ui.Icon(c, icon).FontSize(14).TextColor(col)
-				text(c, label, 12, 500, col)
-			})
-			return row.Clicked()
-		}
-		if item("omenuview"+id, "查看词表", lucide.BookOpen(), false) {
-			a.openOnlinePreview(b)
-		}
-		if !downloaded {
-			if item("omenudl"+id, "下载到本地", lucide.Download(), false) {
-				a.onlineMenu = ""
-				if loaded {
-					if err := copyCached(id); err == nil {
-						domain.SetUserBookDir(domain.UserBookDir())
-						a.setNote("已下载，离线也能学。", true)
-					} else {
-						a.setNote("没下载下来，稍后再试试。", false)
-					}
-				} else {
-					a.startOnlineBook(b, "download")
-				}
-			}
-		}
-		if loaded {
-			if item("omenurm"+id, "移除本地副本", lucide.Trash2(), true) {
-				a.removeOnlineBook(id)
-			}
-		}
-	})
-}
-
 // removeOnlineBook lets go of the local copy of a book. It is the only way
 // back to a book that is no longer on the shelf, and it never touches what
 // the learner has already learned.
 func (a *App) removeOnlineBook(id string) {
-	a.onlineMenu = ""
 	if a.onlinePreview == id {
 		a.leavePreview()
 	}

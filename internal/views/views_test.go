@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/domain"
+	"lilt/internal/online"
 	"lilt/internal/speech"
 )
 
@@ -1387,5 +1388,100 @@ func TestAllWordsSearchNarrowsTheList(t *testing.T) {
 	}
 	if tt.HasText("找到 120 个") {
 		t.Error("searching for hello kept the full list")
+	}
+}
+
+// TestEnterChecksThenWaitsForAFreshPress is the bug the learner reported:
+// pressing Enter to check a typed answer also continued past the verdict, so
+// the answer was only on screen for a frame. One press does one thing.
+func TestEnterChecksThenWaitsForAFreshPress(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.startLesson(lessonAt(t, 0).ID)
+	a.DebugExercise("type")
+	tt.Frame()
+	s := a.sess
+	ex, ok := s.Current()
+	if !ok || ex.Kind != domain.KindTypeEN {
+		t.Skip("this lesson has no typed question")
+	}
+	s.Typed = ex.AnswerText
+	a.typeFocus = true
+	tt.Frame()
+
+	tt.KeyDown(ui.KeyEnter)
+	tt.Frame()
+	if s.Phase != domain.PhaseFeedback {
+		t.Fatalf("Enter did not check the answer: phase %d", s.Phase)
+	}
+	// The key is still held. The verdict must stay put.
+	tt.Frame()
+	if s.Phase != domain.PhaseFeedback {
+		t.Fatal("holding Enter skipped the verdict")
+	}
+
+	tt.KeyUp(ui.KeyEnter)
+	tt.Frame()
+	tt.KeyDown(ui.KeyEnter)
+	tt.Frame()
+	if s.Phase == domain.PhaseFeedback {
+		t.Fatal("a fresh Enter did not continue")
+	}
+	tt.KeyUp(ui.KeyEnter)
+}
+
+// TestOnlineManagePageShowsThePlan checks the management page draws its two
+// sections and the daily plan without a shelf that needs the network: the
+// books it manages come from the index, but the page must still open.
+func TestOnlineManagePageShowsThePlan(t *testing.T) {
+	a, tt := newTestApp(t)
+	d := domain.Dicts()[0]
+	a.onlineReady = true
+	a.onlineShelf = online.Index{
+		Version: 1, Total: 1, Words: d.Words,
+		Books: []online.Book{{
+			ID: d.ID, Name: d.Title, Category: "中国考试", Tags: []string{"考研"},
+			Difficulty: "基础", Level: 1, Words: d.Words, Bytes: 1024, Path: "x.json",
+		}},
+	}
+	a.Prog.Settings.Book = d.ID
+	a.screen = ScreenBooks
+	a.onlineOpen = true
+	a.onlineManage = true
+	tt.Frame()
+	for _, want := range []string{"管理", "正在学", "已下载", "每天学多少"} {
+		if !tt.HasText(want) {
+			t.Errorf("the management page is missing %q", want)
+		}
+	}
+}
+
+// TestPinnedBooksLeadTheShelf checks a pin is not decoration: it is what
+// puts a book at the top of the list.
+func TestPinnedBooksLeadTheShelf(t *testing.T) {
+	a, tt := newTestApp(t)
+	pinned := "cet4"
+	// A pinned book needs to be one the learner has actually started for it
+	// to be in the recent list at all; the pin is what then puts it first.
+	if ls := domain.LessonsIn(pinned); len(ls) > 0 {
+		a.Prog.FinishLesson(ls[0].ID, 1, true, time.Now())
+	}
+	a.Prog.TogglePin(pinned)
+	if !a.Prog.Settings.BookPinned(pinned) {
+		t.Fatal("the book was not pinned")
+	}
+	books := a.recentBooks(3)
+	if len(books) == 0 || books[0].d.ID != pinned {
+		t.Fatalf("the pinned book did not lead the recent list: %+v", books)
+	}
+	a.screen = ScreenBooks
+	tt.Frame()
+	if !tt.HasText("置顶") {
+		t.Error("the shelf does not mark the pinned book")
+	}
+	if a.Prog.TogglePin(pinned) {
+		t.Error("toggling a pinned book said it was pinned again")
+	}
+	if a.Prog.Settings.BookPinned(pinned) {
+		t.Error("unpinning kept the book pinned")
 	}
 }

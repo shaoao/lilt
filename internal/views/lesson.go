@@ -114,6 +114,7 @@ func (a *App) sessionStarted(now time.Time) {
 	a.buildKey = ""
 	a.pendingToggle = -1
 	a.dragActive = false
+	a.advanceHeld = false
 	a.studyMark = now
 	a.xpAtStart = a.Prog.XP
 	a.newAtStart = nil
@@ -122,6 +123,24 @@ func (a *App) sessionStarted(now time.Time) {
 			a.newAtStart = append(a.newAtStart, id)
 		}
 	}
+	// The first word waits for the page to arrive. Speaking it while the
+	// lesson is still sliding in made the voice run ahead of the question:
+	// the learner heard a word before seeing the screen it belongs to.
+	a.speakAt = now.Add(300 * time.Millisecond)
+}
+
+// pumpSpeech speaks the first question of a run once its page has arrived.
+// The page asks for another frame while the wait is still running, so a
+// still window does not starve the voice.
+func (a *App) pumpSpeech(c *ui.Context) {
+	if a.speakAt.IsZero() {
+		return
+	}
+	if now := time.Now(); now.Before(a.speakAt) {
+		c.After(time.Until(a.speakAt))
+		return
+	}
+	a.speakAt = time.Time{}
 	a.speakQuestion()
 }
 
@@ -196,6 +215,7 @@ func (a *App) advance() {
 		a.finishNext = true
 		return
 	}
+	a.speakAt = time.Time{}
 	a.speakQuestion()
 }
 
@@ -268,6 +288,7 @@ func (a *App) finish() {
 	}
 	a.result = res
 	a.sess = nil
+	a.speakAt = time.Time{}
 	a.jump = nil
 	a.exitAsk = false
 	a.resetDeck()
@@ -291,6 +312,7 @@ func (a *App) lesson(c *ui.Context, tk design.Palette) {
 	if s == nil {
 		return
 	}
+	a.pumpSpeech(c)
 	root := ui.Column(c).Fill().Background(tk.Bg)
 	if a.exiting {
 		// Leaving contracts the page towards its middle, the way a sheet
@@ -1448,6 +1470,7 @@ func (a *App) skipIntro() {
 		a.finishNext = true
 		return
 	}
+	a.speakAt = time.Time{}
 	a.speakQuestion()
 }
 
@@ -1460,6 +1483,13 @@ func (a *App) keys(c *ui.Context, ex domain.Exercise) {
 	if s == nil {
 		return
 	}
+	// Space and Enter both check a written answer and continue past a
+	// verdict, and the same press must not do both. The key is followed
+	// across frames: a verdict only continues on a press that began after
+	// the last one was let go. Advance from the key being held was what
+	// made Enter skip the verdict the instant it submitted.
+	down := c.KeyDown(ui.KeySpace) || c.KeyDown(ui.KeyEnter)
+	defer func() { a.advanceHeld = down }()
 	// The exit sheet owns the keyboard while it is up. Escape goes back to
 	// the lesson, which is the safe half of the choice.
 	if a.exitAsk {
@@ -1487,9 +1517,10 @@ func (a *App) keys(c *ui.Context, ex domain.Exercise) {
 		// to the answer: the verdict gets its frame. KeyDown is used here
 		// because the text field that took the answer may still hold the
 		// focus, and a focused field can swallow the shortcut that Space
-		// would otherwise fire.
+		// would otherwise fire. The press must be a new one, never the
+		// hold that submitted.
 		answeredNow := len(s.Answers) > 0 && s.Answers[len(s.Answers)-1].At.After(a.frameAt)
-		if !answeredNow && (c.KeyDown(ui.KeySpace) || c.KeyDown(ui.KeyEnter)) {
+		if down && !a.advanceHeld && !answeredNow {
 			a.advance()
 		}
 		return

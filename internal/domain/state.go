@@ -55,6 +55,12 @@ type Settings struct {
 	// written before the switch existed still reads as on: nil is the
 	// default, which is yes.
 	DeckAuto *bool `json:"deck_auto,omitempty"`
+	// DailyWords is the pace the learner chose: how many new words a day.
+	// It is a plan, not a cap; lessons are not cut short by it.
+	DailyWords int `json:"daily_words,omitempty"`
+	// Pinned is the books kept at the top of the shelf and the online list,
+	// newest first. A pin is a shortcut, not a schedule.
+	Pinned []string `json:"pinned,omitempty"`
 }
 
 // DeckAutoOn reports whether the review deck turns itself.
@@ -70,8 +76,22 @@ func DefaultSettings() Settings {
 		Appearance: "system", Rate: 150, SpeakOnOpen: true, Sound: true,
 		HoverSpeak: &hover, DeckAuto: &deckAuto,
 		Goal: 20, Name: "学习者", Book: BookIntro,
-		Accent: "ink", ReviewBatch: 20,
+		Accent: "ink", ReviewBatch: 20, DailyWords: 20,
 	}
+}
+
+// DailyWordCount is the day's plan, defaulted for a record written before
+// the choice existed.
+func (s Settings) DailyWordCount() int {
+	if s.DailyWords <= 0 {
+		return 20
+	}
+	return s.DailyWords
+}
+
+// BookPinned reports whether a book is kept at the top of its lists.
+func (s Settings) BookPinned(id string) bool {
+	return slices.Contains(s.Pinned, id)
 }
 
 // SpeakOnHover reports whether showing a lookup card reads the word once.
@@ -246,6 +266,28 @@ func addXP(d DayStat, xp int) DayStat {
 func (p *Progress) LessonDone(id string) bool {
 	rec, ok := p.Lessons[id]
 	return ok && rec.Done > 0
+}
+
+// TogglePin keeps a book at the top of its lists, or lets it go. It returns
+// whether the book is pinned afterwards. The newest pin leads, and the list
+// is capped: a shelf with everything pinned has nothing at the top.
+func (p *Progress) TogglePin(id string) bool {
+	if id == "" {
+		return false
+	}
+	pins := p.Settings.Pinned
+	if i := slices.Index(pins, id); i >= 0 {
+		p.Settings.Pinned = append(pins[:i], pins[i+1:]...)
+		p.dirty = true
+		return false
+	}
+	pins = append([]string{id}, pins...)
+	if len(pins) > 12 {
+		pins = pins[:12]
+	}
+	p.Settings.Pinned = pins
+	p.dirty = true
+	return true
 }
 
 // DoneCount is how many lessons have been finished.

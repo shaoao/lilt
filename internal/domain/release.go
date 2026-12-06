@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.14"
+const Version = "0.1.15"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -47,6 +47,22 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 
 // Releases is the whole list, newest first.
 var Releases = []Release{
+	{
+		Version: "0.1.15",
+		Title:   "正在学与管理",
+		Changes: []Change{
+			{"新功能", "在线词库新增「管理」页：正在学的书、已下载的书、还有每天想学多少词，都在一页里；进入和返回有滑动过渡。"},
+			{"新功能", "词库页顶部新增「最近在学」：最多三本竖着排，正在学的那本带强调色，本地和在线用不同颜色标出来；每本都能直接打开详情或接着学。"},
+			{"新功能", "常用置顶：词书详情和最近在学里都能置顶一本，置顶的书排在在线列表和最近在学的前面。"},
+			{"新功能", "「每天 20 词 · 约 14 分钟」的节奏可以在管理页里选，10 到 50 词，随时改。"},
+			{"优化", "在线词书的每一行改成直接可见的图标按钮：看词表、下载、学习，不再藏进「…」菜单。"},
+			{"优化", "打开在线词库时刷新按钮不再自己转；点它才转一圈，面板打开与关闭也走同一条动画路径。"},
+			{"优化", "下载过程终于看得见：书脊的环、行底的细进度条和百分比一起走，拿到文件长度或是按索引大小估算都能填满。"},
+			{"修复", "回车检查答案后不再直接跳过判词：要松开再按一次才进入下一题。"},
+			{"修复", "进入学习页时，单词发音不再抢在页面进入之前响起。"},
+			{"修复", "刷新按钮点下去没有反应的问题。"},
+		},
+	},
 	{
 		Version: "0.1.14",
 		Title:   "书架与标签",

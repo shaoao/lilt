@@ -251,6 +251,10 @@ func get(url string, on func(done, total int64)) ([]byte, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "lilt-online-shelf/1.0")
+	// Ask for the bytes as they are. Go's transport otherwise negotiates
+	// gzip and hides the length, and a download without a length cannot say
+	// how far along it is.
+	req.Header.Set("Accept-Encoding", "identity")
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

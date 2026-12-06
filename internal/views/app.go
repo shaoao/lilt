@@ -149,6 +149,16 @@ type App struct {
 	// skipped past in it.
 	frameAt time.Time
 
+	// advanceHeld is whether Space or Enter was held in the last frame.
+	// Continue waits for a fresh press: the hold that submitted an answer
+	// must not also skip its verdict.
+	advanceHeld bool
+
+	// speakAt is when the first question of a run may be spoken. The voice
+	// waits for the lesson page to arrive instead of talking over its
+	// entrance.
+	speakAt time.Time
+
 	// The lookup card: the entry it is showing, the word it is anchored
 	// to, and the moment it may close. It lives at window level so it is
 	// not clipped by the sentence's card and can be entered by the
@@ -313,12 +323,28 @@ type App struct {
 	onlineIdxCh   chan onlineIndexResult
 	onlineBookCh  chan onlineBookResult
 
-	// The filter and row menus: one small sheet at a time, anchored to the
-	// control that opened it.
+	// The filter sheet, anchored to the control that opened it. The shelf
+	// itself has no row menu: a row's few actions are icons that say what
+	// they do, and removing a book lives on the management page.
 	onlineFilterOpen bool
 	onlineFilterAt   ui.Rect
-	onlineMenu       string
-	onlineMenuAt     ui.Rect
+
+	// The management page inside the online panel: the books being studied
+	// and the ones kept offline, plus the day's plan.
+	onlineManage   bool
+	onlineManageAt ui.ScrollState
+
+	// A page change inside the panel slides the page that arrives in from
+	// the side it came from: the management page and a word list from the
+	// right, the shelf from the left on the way back.
+	onlinePageAt   time.Time
+	onlinePageFrom float32
+
+	// Closing is a state of its own: the panel leaves along the path it
+	// arrived on, then the state is cleared. Closing instantly made the
+	// sheet vanish rather than dismiss.
+	onlineClosing bool
+	onlineCloseAt time.Time
 
 	// A book's word list, open over the shelf: which book, its words, and
 	// the query the list is narrowed to.
@@ -328,6 +354,9 @@ type App struct {
 	onlinePreviewQ    string
 	onlinePreviewAt   ui.ListState
 	onlinePreviewErr  string
+	// onlinePreviewFromManage remembers where a word list was opened from,
+	// so going back returns there instead of always landing on the shelf.
+	onlinePreviewFromManage bool
 
 	// onlineBusy is the book being fetched for a tap, and onlineAction is
 	// what the tap asked for: "learn" opens it, "download" keeps it,
@@ -338,6 +367,7 @@ type App struct {
 	onlineNoteAt time.Time
 	onlineNoteOK bool
 	onlineSpin   uint64
+	onlineSpinAt time.Time
 
 	// How much of the book being fetched has arrived, read by the row that
 	// asked for it. Atomics because the fetch fills them from its own
@@ -815,6 +845,10 @@ func (a *App) DebugShow(name string) {
 	case "online":
 		a.screen = ScreenBooks
 		a.onlineOpen = true
+	case "online-manage":
+		a.screen = ScreenBooks
+		a.onlineOpen = true
+		a.onlineManage = true
 	case "dict":
 		a.openDebugDict()
 	case "dictall":

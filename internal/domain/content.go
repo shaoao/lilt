@@ -169,7 +169,27 @@ var (
 	// book costs before it is opened — the same fact for a built-in book, a
 	// downloaded one and an online one.
 	bookBytes = map[string]int{}
+
+	// bookOrigin remembers the folder a book was read from, so the shelf can
+	// tell a book that came with the app from one fetched online without
+	// putting a visible label in the file itself.
+	bookOrigin = map[string]string{}
 )
+
+// The places a book can come from.
+const (
+	// OriginBuiltin is a book embedded in the binary.
+	OriginBuiltin = "builtin"
+	// OriginOnline is a book in the cache the online shelf writes to.
+	OriginOnline = "online"
+	// OriginUser is a book in the learner's own folder, whether dropped
+	// there by hand or downloaded from the shelf.
+	OriginUser = "user"
+)
+
+// BookOrigin is where a book was read from, or empty for a book that is not
+// on the shelf.
+func BookOrigin(id string) string { return bookOrigin[id] }
 
 // userBookDir is the folder a learner can drop their own book files into. It
 // is empty in tests and when the app has no data directory.
@@ -231,6 +251,7 @@ func loadBookDocs() []bookDoc {
 				index[d.ID] = len(out)
 				out = append(out, d)
 				bookBytes[d.ID] = len(b)
+				bookOrigin[d.ID] = OriginBuiltin
 			}
 		}
 	}
@@ -241,6 +262,10 @@ func loadBookDocs() []bookDoc {
 	for _, dir := range []string{onlineBookDir, userBookDir} {
 		if dir == "" {
 			continue
+		}
+		origin := OriginOnline
+		if dir == userBookDir {
+			origin = OriginUser
 		}
 		entries, err := os.ReadDir(dir)
 		if err != nil {
@@ -269,6 +294,7 @@ func loadBookDocs() []bookDoc {
 				out = append(out, d)
 			}
 			bookBytes[d.ID] = len(b)
+			bookOrigin[d.ID] = origin
 		}
 	}
 	return out
@@ -316,6 +342,7 @@ func load() {
 	Units, dicts, allLessons = nil, nil, nil
 	byLesson, lessonsByBook = map[string]*Lesson{}, map[string][]Lesson{}
 	bookBytes = map[string]int{}
+	bookOrigin = map[string]string{}
 
 	docs := loadBookDocs()
 	if len(docs) == 0 {

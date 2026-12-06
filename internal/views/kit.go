@@ -326,6 +326,11 @@ func bar(c *ui.Context, tk design.Palette, progress float32, key string) ui.Elem
 	track := ui.Row(c).Height(8).Radius(4).Background(tk.Raised).Clip().AlignItems(ui.Stretch)
 	v := track.AnimateTo(key, progress, design.Settle)
 	track.Children(func() {
+		// A sliver of a percent is a dot, not a length: rounding a single
+		// lesson out of hundreds into a 2px blob reads as a speck of dirt.
+		if v <= 0.004 {
+			return
+		}
 		fill := ui.Box(c).WidthPercent(v * 100).Radius(4).Background(tk.Accent)
 		if v > 0.999 {
 			fill.Radius(4)
