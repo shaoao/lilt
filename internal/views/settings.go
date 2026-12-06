@@ -30,6 +30,7 @@ func (a *App) settingsPage(c *ui.Context, tk design.Palette) {
 			a.setAbout(c, tk)
 		})
 	})
+	a.releasesPanel(c, tk)
 }
 
 // group is one titled panel of settings.
@@ -143,6 +144,16 @@ func (a *App) setStudy(c *ui.Context, tk design.Palette) {
 			a.save()
 		}
 
+		ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+
+		hover := a.Prog.Settings.SpeakOnHover()
+		a.switchRow(c, tk, &hover, "悬停朗读",
+			"把鼠标停在一个词上，查词小窗出现时读一遍。")
+		if hover != a.Prog.Settings.SpeakOnHover() {
+			a.Prog.Settings.HoverSpeak = &hover
+			a.save()
+		}
+
 		// A hairline rather than more space: two switches with a line
 		// between them read as two settings, where two switches next to
 		// each other read as one setting with a long caption.
@@ -231,38 +242,30 @@ func (a *App) setBook(c *ui.Context, tk design.Palette) {
 	})
 }
 
-// setData shows where the record lives and offers to throw it away, behind
-// a second press, because that is the one thing here that cannot be undone.
+// setData shows where the record lives. There is no reset here: a record
+// that can be cleared in two presses is a record a learner can lose by
+// accident, and the history is the one thing in the app that cannot be
+// rebuilt. Every save keeps the previous file as a backup.
 func (a *App) setData(c *ui.Context, tk design.Palette) {
 	group(c, tk, "数据", func() {
 		ui.Column(c).Gap(2).Children(func() {
 			text(c, "学习记录", design.SizeBody, 500, tk.Text)
 			text(c, a.SavePath, design.SizeMicro, 400, tk.Faint)
 		})
-		ui.Row(c).Gap(10).Children(func() {
-			if !a.confirmReset || time.Since(a.confirmAt) > 6*time.Second {
-				a.confirmReset = false
-				if _, ok := quiet(c, tk, "重置学习记录"); ok {
-					a.confirmReset = true
-					a.confirmAt = time.Now()
+		text(c, "记录只增不减，每次保存都会留一份 .bak 备份。",
+			design.SizeMicro, 400, tk.Faint)
+		if a.SavePath != "" {
+			if _, ok := tagButton(c, tk, "opendata", "打开数据文件夹", lucide.FolderOpen()); ok {
+				dir := a.SavePath
+				for i := len(dir) - 1; i >= 0; i-- {
+					if dir[i] == '/' {
+						dir = dir[:i]
+						break
+					}
 				}
-				return
+				c.OpenURL("file://" + dir)
 			}
-			danger := ui.ButtonBase(c).Height(52).PaddingX(24).Radius(16).
-				Row().AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
-			danger.Border(1, tk.Error).Background(tk.ErrorTint)
-			pressPose(danger)
-			danger.Children(func() { text(c, "确认清空全部记录", design.SizeCallout, 600, tk.Error) })
-			if danger.Clicked() {
-				a.Prog = domain.NewProgress(time.Now())
-				a.confirmReset = false
-				a.save()
-				a.noteNow("记录已清空")
-			}
-			if _, ok := quiet(c, tk, "取消"); ok {
-				a.confirmReset = false
-			}
-		})
+		}
 		if a.note != "" && time.Since(a.noteAt) < 3*time.Second {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, lucide.Check()).FontSize(13).TextColor(tk.Success)
@@ -291,8 +294,16 @@ func (a *App) setAbout(c *ui.Context, tk design.Palette) {
 			design.SizeMicro, 400, tk.Faint)
 
 		rel := domain.Latest()
-		ui.Column(c).FillWidth().Gap(6).PaddingTop(4).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			text(c, "更新内容 · "+rel.Title, design.SizeCaption, 600, tk.Muted)
+			ui.Spacer(c).Grow(1)
+			if _, clicked := tagButton(c, tk, "releases", "查看更新", lucide.ChevronRight()); clicked {
+				a.relOpen = true
+				a.relQuery = ""
+				a.relFilter = 0
+			}
+		})
+		ui.Column(c).FillWidth().Gap(6).Children(func() {
 			for _, line := range rel.Lines {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
 					ui.Box(c).Size(5, 5).Radius(3).Background(tk.Faint).Top(7).Shrink(0)

@@ -4,3 +4,4 @@ dist/
 # Screenshots from the capture harness.
 shot*.png
 *.aiff
+.DS_Store

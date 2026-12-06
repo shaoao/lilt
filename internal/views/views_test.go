@@ -2,6 +2,7 @@ package views
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,7 +49,7 @@ func TestScreensRender(t *testing.T) {
 	for _, dark := range []bool{true, false} {
 		tt.SetDark(dark)
 		for _, s := range []Screen{ScreenHome, ScreenReview, ScreenStats, ScreenProfile,
-			ScreenSettings, ScreenUnit, ScreenBooks, ScreenDict} {
+			ScreenSettings, ScreenUnit, ScreenBooks, ScreenDict, ScreenWords} {
 			switch s {
 			case ScreenUnit:
 				// A unit page needs a unit to be about.
@@ -176,12 +177,14 @@ func TestWrongAnswersShowAVerdict(t *testing.T) {
 		if !tt.HasText("正确答案") {
 			t.Error("no verdict after a wrong answer")
 		}
-		// The verdict offers the three corrections, so a wrong answer is
-		// something to act on rather than only something to read.
-		for _, want := range []string{"太简单", "太难", "报错", "继续"} {
-			if !tt.HasText(want) {
-				t.Errorf("the verdict offers no %q", want)
-			}
+		// The verdict carries the way on and the word's leading meaning,
+		// not three correction links: a verdict is something to read and
+		// then leave, not a second question.
+		if !tt.HasText("继续") {
+			t.Error("the verdict offers no way on")
+		}
+		if tt.HasText("太简单") || tt.HasText("太难") || tt.HasText("报错") {
+			t.Error("the verdict still offers the removed corrections")
 		}
 		if a.sess.Total != before+1 {
 			t.Errorf("total %d after a miss, want %d", a.sess.Total, before+1)
@@ -921,5 +924,298 @@ func TestTheResultOffersTheWordsJustMissed(t *testing.T) {
 	// And the streak ladder is there: a goal that outlives this sitting.
 	if !tt.HasText("连学 ") {
 		t.Error("the result does not show the streak")
+	}
+}
+
+// TestSentenceWordsShowLookup rests the pointer on a word of a sentence and
+// checks the lookup card arrives with the word's own record. The card is the
+// one way to look a word up without leaving the sentence it lives in.
+func TestSentenceWordsShowLookup(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.DebugShow("lesson")
+	a.DebugExercise("sentence")
+	tt.Frame()
+
+	// A word of the sentence that the shelf knows, so the card has
+	// something to say.
+	var found ui.Rect
+	var term string
+	for _, tok := range []string{"Bye,", "see", "you", "tomorrow."} {
+		w, ok := domain.Lookup(strings.ToLower(strings.Trim(tok, ".,!?;:")))
+		if !ok || w.IPA == "" {
+			continue
+		}
+		if r, ok := tt.Find(tok); ok {
+			found, term = r, w.IPA
+			break
+		}
+	}
+	if term == "" {
+		t.Skip("no sentence word to hover")
+	}
+	tt.Move(found.X+found.W/2, found.Y+found.H/2)
+	tt.Advance(700 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText(term) {
+		t.Errorf("hovering a word did not show its lookup card (want %q)", term)
+	}
+}
+
+// TestSpaceStillContinuesAfterAClick is the bug that made continuing feel
+// broken: clicking an answer gave that tile the keyboard focus, so Space
+// pressed it again instead of moving on. The tiles are pointer targets now,
+// not buttons, and Space keeps its one meaning.
+func TestSpaceContinuesAfterTypedSubmit(t *testing.T) {
+	a, tt := newTestApp(t)
+	// A one-question review session, so the test is about the key that
+	// follows the answer rather than about which lesson happens to have a
+	// typed exercise today.
+	now := time.Now()
+	a.sess = &domain.Session{
+		ID:       "t",
+		LessonID: "review",
+		Title:    "t",
+		Review:   true,
+		Queue: []domain.Exercise{{
+			ID:         "x",
+			Kind:       domain.KindTypeEN,
+			WordID:     "line",
+			Head:       "线",
+			AnswerText: "line",
+			Say:        "line",
+		}},
+		Total:   1,
+		Started: now,
+		ShownAt: now,
+		Phase:   domain.PhaseAnswer,
+		Picked:  -1,
+	}
+	tt.Frame()
+	a.sess.Typed = "line"
+	a.submit()
+	tt.Frame()
+	if a.sess == nil || a.sess.Phase != domain.PhaseFeedback {
+		t.Fatalf("submitting did not land on a verdict")
+	}
+	tt.Key(0, ui.KeySpace)
+	tt.Frame()
+	if a.sess != nil && a.sess.Phase == domain.PhaseFeedback {
+		t.Error("Space did not continue after checking a typed answer")
+	}
+}
+
+func TestLookupCardStaysWhileThePointerIsInIt(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.DebugShow("lesson")
+	tt.Frame()
+	ex, ok := a.sess.Current()
+	if !ok || ex.Head == "" {
+		t.Skip("no lesson to open")
+	}
+	rect, ok := tt.Find(ex.Head)
+	if !ok {
+		t.Skip("the intro word is not on screen")
+	}
+	tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+	tt.Frame()
+	if !a.lookupOn {
+		t.Fatal("resting on the word did not open its card")
+	}
+	if a.lookupHit.Display != strings.ToLower(ex.Head) {
+		t.Fatalf("card is about %q, want %q", a.lookupHit.Display, ex.Head)
+	}
+	// The pointer crosses the gap and lands inside the card. A tooltip
+	// would close here; the card must stay open.
+	below := ui.Rect{X: a.lookupAnchor.X + 24, Y: a.lookupAnchor.Y + a.lookupAnchor.H + 40}
+	tt.Move(below.X, below.Y)
+	tt.Frame()
+	if !a.lookupOn {
+		t.Error("the card closed as the pointer moved toward it")
+	}
+	// Leaving both closes it, after a beat.
+	tt.Move(2, 2)
+	time.Sleep(280 * time.Millisecond)
+	tt.Frame()
+	if a.lookupOn {
+		t.Error("the card stayed after the pointer left")
+	}
+}
+
+// TestBuildChipFliesInAndBack checks the build exercise's motion and its
+// reversibility: a piece thrown into the line can be thrown back out.
+func TestBuildChipFliesInAndBack(t *testing.T) {
+	a, tt := newTestApp(t)
+	now := time.Now()
+	toks := []string{"Hello,", "how", "are", "you?"}
+	a.sess = &domain.Session{
+		ID:       "t",
+		LessonID: "review",
+		Title:    "t",
+		Review:   true,
+		Queue: []domain.Exercise{{
+			ID: "b", Kind: domain.KindBuild, WordID: "hello",
+			Head: "你好", Say: "hello", Tokens: toks, Solution: toks,
+		}},
+		Total:   1,
+		Started: now,
+		ShownAt: now,
+		Phase:   domain.PhaseAnswer,
+		Picked:  -1,
+	}
+	tt.Frame()
+	if err := tt.Click("Hello,"); err != nil {
+		t.Skipf("the piece is not clickable: %v", err)
+	}
+	tt.Frame()
+	if len(a.sess.Built) != 1 {
+		t.Fatalf("clicking a piece put %d in the line, want 1", len(a.sess.Built))
+	}
+	if a.fly == nil {
+		t.Error("the piece did not fly into the line")
+	}
+	time.Sleep(360 * time.Millisecond)
+	tt.Frame()
+	if err := tt.Click("Hello,"); err != nil {
+		t.Fatalf("the placed piece is not clickable: %v", err)
+	}
+	tt.Frame()
+	if len(a.sess.Built) != 0 {
+		t.Fatalf("clicking the placed piece left %d in the line, want 0", len(a.sess.Built))
+	}
+	if a.fly == nil {
+		t.Error("the piece did not fly back out")
+	}
+}
+
+// TestBuiltChipsCanBeDragged reorders a placed piece by holding it and
+// moving it over a neighbour: the line is a sentence, and word order is
+// most of a sentence.
+func TestBuiltChipsCanBeDragged(t *testing.T) {
+	a, tt := newTestApp(t)
+	now := time.Now()
+	toks := []string{"one", "two", "three"}
+	a.sess = &domain.Session{
+		ID: "t", LessonID: "review", Title: "t", Review: true,
+		Queue: []domain.Exercise{{
+			ID: "b", Kind: domain.KindBuild, WordID: "hello",
+			Head: "你好", Say: "hello", Tokens: toks, Solution: toks,
+		}},
+		Total: 1, Started: now, ShownAt: now, Phase: domain.PhaseAnswer,
+		Picked: -1, Built: []int{0, 1, 2},
+	}
+	tt.Frame()
+	one, ok1 := tt.Find("one")
+	three, ok3 := tt.Find("three")
+	if !ok1 || !ok3 {
+		t.Skip("pieces are not on screen")
+	}
+	startX, startY := one.X+one.W/2, one.Y+one.H/2
+	endX, endY := three.X+three.W/2, three.Y+three.H/2
+	tt.Move(startX, startY)
+	tt.Frame()
+	tt.Press(startX, startY)
+	tt.Frame()
+	for i := 1; i <= 6; i++ {
+		tt.Move(startX+(endX-startX)*float32(i)/6, startY+(endY-startY)*float32(i)/6)
+		tt.Frame()
+	}
+	tt.Release(endX, endY)
+	tt.Frame()
+	if len(a.sess.Built) != 3 {
+		t.Fatalf("drag changed the number of pieces: %v", a.sess.Built)
+	}
+	if a.sess.Built[0] == 0 {
+		t.Fatalf("the dragged piece did not change order: %v", a.sess.Built)
+	}
+}
+
+func TestSpaceStillContinuesAfterAClick(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.DebugShow("lesson")
+	a.DebugExercise("choose-zh")
+	tt.Frame()
+	ex, ok := a.sess.Current()
+	if !ok || len(ex.Options) == 0 {
+		t.Skip("no choice to click")
+	}
+	label := ex.Options[0].Text
+	if label == ex.Options[ex.Answer].Text {
+		label = ex.Options[1].Text
+	}
+	if err := tt.Click(label); err != nil {
+		t.Skipf("option not clickable: %v", err)
+	}
+	tt.Frame()
+	if a.sess.Phase != domain.PhaseFeedback {
+		t.Fatalf("clicking an option did not land on a verdict")
+	}
+	tt.Key(0, ui.KeySpace)
+	tt.Frame()
+	if a.sess != nil && a.sess.Phase == domain.PhaseFeedback {
+		t.Error("Space did not continue after clicking an answer")
+	}
+}
+
+// TestPracticeResultHasOneWayOut checks the result of a review run. It used
+// to offer 回到路径 twice — a quiet copy and the large button — so a learner
+// had to compare two controls that did the same thing.
+func TestPracticeResultHasOneWayOut(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.result = &Result{
+		Title:    "重练错词",
+		LessonID: "review",
+		Correct:  3,
+		Total:    5,
+		Accuracy: 0.6,
+		Level:    2,
+		Wrong:    []string{"hello", "bye"},
+		At:       time.Now(),
+	}
+	tt.Frame()
+	if count := strings.Count(strings.Join(tt.Texts(), "\n"), "回到路径"); count > 0 {
+		t.Errorf("a practice result still offers 回到路径 %d times", count)
+	}
+	if !tt.HasText("回到复习") {
+		t.Error("a practice result has no way back to the queue")
+	}
+	if !tt.HasText("再练 2 个") {
+		t.Error("a practice result does not offer the words still wrong")
+	}
+}
+
+// TestAllWordsClosesFromOutside checks the way out of the whole-word panel
+// that is not the close button: a click on the frosted page behind it.
+func TestAllWordsClosesFromOutside(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.DebugShow("dictall")
+	tt.Frame()
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	if !a.dictAll {
+		t.Fatal("the panel did not open")
+	}
+	// The panel is 720 wide in the middle; the left margin is the frost.
+	tt.ClickAt(40, 400)
+	tt.Frame()
+	if a.dictAll {
+		t.Error("clicking the page behind the panel did not close it")
+	}
+}
+
+// TestAllWordsSearchNarrowsTheList checks that the whole-word panel is a
+// search and not only a list: typing narrows it to the words that match the
+// headword, the sound or the meaning.
+func TestAllWordsSearchNarrowsTheList(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.DebugShow("dictall")
+	a.dictQuery = "hello"
+	for i := 0; i < 3; i++ {
+		tt.Frame()
+	}
+	if !tt.HasText("找到 1 个") {
+		t.Errorf("searching for hello did not narrow the panel to one word (q=%q)", a.dictQuery)
+	}
+	if tt.HasText("找到 120 个") {
+		t.Error("searching for hello kept the full list")
 	}
 }

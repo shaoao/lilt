@@ -1,6 +1,8 @@
 package views
 
 import (
+	"math"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -61,6 +63,11 @@ func (a *App) sessionStarted(now time.Time) {
 	a.run = 0
 	a.runAt = time.Time{}
 	a.matchAt = time.Time{}
+	a.lookupOn = false
+	a.lookupH = 0
+	a.fly = nil
+	a.buildKey = ""
+	a.dragActive = false
 	a.xpAtStart = a.Prog.XP
 	a.newAtStart = nil
 	for _, id := range a.sess.Words() {
@@ -152,6 +159,9 @@ func (a *App) finish() {
 	// can announce a level the learner has just reached rather than the one
 	// they were already standing on.
 	level, into, need := domain.LevelForXP(a.Prog.XP)
+	// Time at the desk, banked when the sitting ends: the profile's minutes
+	// are minutes in a lesson, not minutes with the window open.
+	a.Prog.AddStudy(time.Since(s.Started))
 	a.save()
 	a.result = &Result{
 		Title:     s.Title,
@@ -192,6 +202,7 @@ func (a *App) lesson(c *ui.Context, tk design.Palette) {
 		a.question(c, tk)
 		a.foot(c, tk)
 		a.runToast(c, tk)
+		a.flyLayer(c, tk)
 	})
 }
 
@@ -204,7 +215,8 @@ func (a *App) lessonBar(c *ui.Context, tk design.Palette, s *domain.Session) {
 		close, clicked := iconButton(c, tk, lucide.X(), 18, 36, tk.Muted)
 		// An icon has no text to read, so it names itself for a screen
 		// reader and for anything else that has to find it.
-		close.Label("关闭课时").Tooltip("关闭课时")
+		close.Label("关闭课时")
+		smallTip(c, tk, close, "关闭课时")
 		if clicked {
 			a.leaveLesson()
 		}
@@ -282,9 +294,13 @@ func (a *App) headword(c *ui.Context, tk design.Palette, word, ipa, say string) 
 	col := ui.Column(c).Gap(6)
 	col.Children(func() {
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-			text(c, word, design.SizeDisplay, 700, tk.Text).LineHeight(1.05)
+			head := text(c, word, design.SizeDisplay, 700, tk.Text).LineHeight(1.05)
+			a.hoverWord(c, tk, word, head)
 			if say != "" {
-				if _, ok := speakerButton(c, tk, 40); ok {
+				spk, ok := speakerButton(c, tk, 40)
+				spk.Label("听发音")
+				smallTip(c, tk, spk, "听发音 · R")
+				if ok {
 					a.say(say)
 				}
 			}
@@ -301,6 +317,202 @@ func (a *App) say(s string) {
 	if a.Voice != nil {
 		a.Voice.Say(s)
 	}
+}
+
+// hoverShown reads a lookup once, when its card appears. The card is built
+// on every frame it shows, so the word is remembered rather than timed:
+// resting on it says it once, and moving to another word says that one.
+func (a *App) hoverShown(hit domain.Hit) {
+	if a.Voice == nil || !a.Prog.Settings.SpeakOnHover() {
+		return
+	}
+	if a.hoverSaid == hit.Display {
+		return
+	}
+	a.hoverSaid = hit.Display
+	a.Voice.Say(hit.Display)
+}
+
+// hoverWord hangs a lookup off a single word, shown when the pointer rests
+// on it, and reads it once. It is what lets a learner look a word up
+// without leaving the sentence it lives in.
+func (a *App) hoverWord(c *ui.Context, tk design.Palette, token string, e ui.Element) ui.Element {
+	hit, ok := domain.Resolve(token)
+	if !ok || hit.Word.EN == "" {
+		return e
+	}
+	return a.hoverHit(c, tk, hit, e)
+}
+
+// hoverHit is hoverWord for an entry already resolved, which a phrase is:
+// its card belongs to three words at once and cannot be looked up from one.
+func (a *App) hoverHit(c *ui.Context, tk design.Palette, hit domain.Hit, e ui.Element) ui.Element {
+	now := time.Now()
+	if e.Hovered() {
+		a.lookupOn = true
+		a.lookupHit = hit
+		a.lookupAnchor = e.Bounds()
+		a.lookupUntil = now.Add(220 * time.Millisecond)
+		a.hoverShown(hit)
+		return a.emphasize(e, tk)
+	}
+	// The word stays marked while its card is open, so the card and the
+	// word it belongs to are read as one thing even after the pointer has
+	// moved down into the card.
+	if a.lookupOn && a.lookupHit.Display == hit.Display && now.Before(a.lookupUntil) {
+		return a.emphasize(e, tk)
+	}
+	return e
+}
+
+// emphasize is the mark on the word being looked up: the one warm colour
+// in a sentence, underlined, so it is clear which word the card explains.
+func (a *App) emphasize(e ui.Element, tk design.Palette) ui.Element {
+	return e.TextColor(tk.Warm).Underline().UnderlineOffset(3)
+}
+
+// lookupLayer draws the lookup card over whatever page is showing. It is
+// built below the word by default, can be entered by the pointer without
+// vanishing, and closes only after the pointer has left both the word and
+// the card.
+func (a *App) lookupLayer(c *ui.Context, tk design.Palette) {
+	if !a.lookupOn {
+		return
+	}
+	now := time.Now()
+	if now.After(a.lookupUntil) {
+		a.lookupOn = false
+		return
+	}
+	// The card keeps asking for frames while it is open. Its life is the
+	// grace period, and a still pointer sends no events to notice it.
+	c.AnimationFrame()
+
+	const width = 320.0
+	height := a.lookupH
+	if height <= 0 {
+		height = 176
+	}
+	winW, winH := c.Size()
+	x := a.lookupAnchor.X
+	x = min(max(x, 12), max(12, winW-width-12))
+
+	y := a.lookupAnchor.Y + a.lookupAnchor.H + 10
+	if y+height > winH-12 {
+		// No room below: the card goes above the word, which is only a
+		// fallback. The normal reading is downward.
+		if above := a.lookupAnchor.Y - height - 10; above >= 12 {
+			y = above
+		} else {
+			y = max(12, winH-height-12)
+		}
+	}
+
+	ui.Overlay(c, func() {
+		card := ui.Column(c).Absolute().Left(x).Top(y).Width(width).
+			Padding(14).Radius(14).Background(tk.Surface)
+		if !tk.Dark {
+			card.Shadow(0, 18, 44, -16, ui.RGBA(0, 0, 0, 0.30))
+		} else {
+			card.Shadow(0, 20, 48, -14, ui.RGBA(0, 0, 0, 0.70))
+		}
+		// A card the pointer can enter: without its own target the window
+		// would keep hit-testing the sentence underneath and the card
+		// would close as the pointer crossed the gap.
+		card.OnClick(func() {})
+		if card.Hovered() {
+			a.lookupUntil = now.Add(220 * time.Millisecond)
+		}
+		if h := card.Bounds().H; h > 0 {
+			a.lookupH = h
+		}
+		// It arrives from just above its resting place, which reads as
+		// coming out of the word rather than as a panel being switched on.
+		design.Enter(c, card, "lookup·"+a.lookupHit.Display, ui.Pose{Y: -7, Scale: 0.98, Fade: 1}, design.Settle)
+		card.Children(func() {
+			a.lookupCard(c, tk, a.lookupHit)
+		})
+	})
+}
+
+// lookupCard is the inside of the lookup card: the word, how it sounds,
+// the meaning a learner most wants, and what the schedule already knows
+// about it.
+func (a *App) lookupCard(c *ui.Context, tk design.Palette, hit domain.Hit) {
+	w := hit.Word
+	card := a.Prog.Card(w.EN)
+	ui.Column(c).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			text(c, hit.Display, design.SizeHeadline, 700, tk.Text).SingleLine().MaxLines(1).Ellipsis("…")
+			if w.IPA != "" {
+				text(c, w.IPA, design.SizeCaption, 400, tk.Faint).SingleLine()
+			}
+			ui.Spacer(c).Grow(1)
+			if _, ok := speakerButton(c, tk, 26); ok {
+				a.say(hit.Display)
+			}
+		})
+
+		ui.Row(c).AlignItems(ui.Start).Gap(8).Children(func() {
+			if w.POS != "" {
+				chip(c, tk, w.POS, nil, tk.Muted, tk.Well)
+			}
+			if hit.Base != "" && hit.Base != hit.Display {
+				chip(c, tk, "原形 "+hit.Base, nil, tk.Muted, tk.Well)
+			}
+			text(c, w.Gloss(), design.SizeCallout, 500, tk.Text).MaxLines(2).Ellipsis("…")
+		})
+
+		// What the record says, quietly: a word looked up mid-sentence
+		// should tell whether it is new or nearly forgotten.
+		if card.State != domain.StateNew {
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				stage := card.Stage(time.Now())
+				chip(c, tk, domain.StageNames[stage], nil, tk.Muted, tk.Well)
+				over, _ := card.Overdue(time.Now())
+				if over {
+					text(c, "到期", design.SizeMicro, 500, tk.Warm)
+				} else if card.Due > 0 {
+					text(c, time.Unix(card.Due, 0).Format("1月2日")+" 再来",
+						design.SizeMicro, 400, tk.Faint)
+				}
+			})
+		}
+
+		if w.Example != "" {
+			ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+			text(c, w.Example, design.SizeCaption, 400, tk.Text).MaxLines(2).Ellipsis("…")
+			if w.ExampleZH != "" {
+				text(c, w.ExampleZH, design.SizeMicro, 400, tk.Muted).MaxLines(2).Ellipsis("…")
+			}
+		}
+	})
+}
+
+// englishLine sets an English sentence as words a learner can point at:
+// each word is its own piece of text, so the pointer can rest on one to
+// look it up, and the line still wraps like prose. A phrase the table knows
+// is set as one piece, so "look after" is one thing to learn rather than
+// two words that each mean something else.
+func (a *App) englishLine(c *ui.Context, tk design.Palette, s string, size float32, weight int, col ui.Color) ui.Element {
+	row := ui.Row(c).Wrap().FillWidth().AlignItems(ui.Start).
+		AlignContent(ui.Start).Gap(size * 0.28)
+	row.Children(func() {
+		fields := strings.Fields(s)
+		for i := 0; i < len(fields); {
+			if n, hit, ok := domain.ResolvePhrase(fields[i:]); ok {
+				span := strings.Join(fields[i:i+n], " ")
+				w := text(c, span, size, weight, col).LineHeight(design.Leading(size))
+				a.hoverHit(c, tk, hit, w)
+				i += n
+				continue
+			}
+			w := text(c, fields[i], size, weight, col).LineHeight(design.Leading(size))
+			a.hoverWord(c, tk, fields[i], w)
+			i++
+		}
+	})
+	return row
 }
 
 // options lays choices out two to a row, growing to fill the width so the
@@ -331,9 +543,6 @@ func (a *App) options(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 			})
 		}
 	})
-	if s.Phase == domain.PhaseAnswer {
-		text(c, "按 1–4 也可以选", design.SizeMicro, 400, tk.Faint)
-	}
 }
 
 // answerChoice picks an option and judges it at once, which is the whole of
@@ -360,7 +569,7 @@ func (a *App) shIntro(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 		})
 		if w.Example != "" {
 			ui.Column(c).Gap(4).Children(func() {
-				text(c, w.Example, design.SizeBody, 400, tk.Text)
+				a.englishLine(c, tk, w.Example, design.SizeBody, 400, tk.Text)
 				text(c, w.ExampleZH, design.SizeCaption, 400, tk.Muted)
 			})
 		}
@@ -382,7 +591,8 @@ func (a *App) shSentence(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 		Background(tk.Surface).Border(1, tk.Border)
 	box.Children(func() {
 		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
-			text(c, ex.Head, design.SizeHeadline, 500, tk.Text).LineHeight(1.4).Grow(1).Basis(0)
+			line := a.englishLine(c, tk, ex.Head, design.SizeHeadline, 500, tk.Text)
+			line.Grow(1).Basis(0)
 			if ex.Say != "" {
 				if _, ok := speakerButton(c, tk, 30); ok {
 					a.say(ex.Say)
@@ -399,7 +609,7 @@ func (a *App) shListen(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 		if _, ok := speakerButton(c, tk, 92); ok {
 			a.say(ex.Say)
 		}
-		text(c, "点击喇叭再听一次", design.SizeCaption, 400, tk.Faint)
+		text(c, "点击喇叭再听一次，或按 R", design.SizeCaption, 400, tk.Faint)
 	})
 	a.options(c, tk, ex)
 }
@@ -408,7 +618,7 @@ func (a *App) shListen(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 // for, so the hint gives the part of speech and the sound, which is enough
 // to write the word from and not enough to guess it.
 func (a *App) shType(c *ui.Context, tk design.Palette, ex domain.Exercise) {
-	a.headword(c, tk, ex.Head, ex.Sub, "")
+	a.headword(c, tk, ex.Head, ex.Sub, ex.Say)
 	input := ui.TextInput(c, &a.sess.Typed).Height(58).PaddingX(16).
 		Radius(design.RadiusField).FontSize(21).Placeholder("用英文写出来")
 	input.Background(tk.Surface).Border(1, tk.Border)
@@ -427,14 +637,16 @@ func (a *App) shType(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 // able to let the voice say it rather than guess from the shape of the words.
 func (a *App) shFill(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 	ui.Column(c).Gap(8).Children(func() {
-		text(c, ex.Head, design.SizeTitle, 700, tk.Text).LineHeight(1.28)
+		line := a.englishLine(c, tk, ex.Head, design.SizeTitle, 700, tk.Text)
+		_ = line
 		ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
 			if ex.Body != "" {
 				text(c, ex.Body, design.SizeCallout, 400, tk.Muted)
 			}
 			if ex.Say != "" {
 				b, clicked := speakerButton(c, tk, 30)
-				b.Label("再听一次").Tooltip("再听一次")
+				b.Label("再听一次")
+				smallTip(c, tk, b, "再听一次 · R")
 				if clicked {
 					a.say(ex.Say)
 				}
@@ -445,8 +657,23 @@ func (a *App) shFill(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 }
 
 // shBuild asks for a sentence from a bank of pieces.
+//
+// A piece does not appear in the line: it travels there. Clicking it in the
+// bank throws it into its slot, clicking it in the line throws it back, and
+// a piece already placed can be dragged into another place. The motion is
+// the feedback: it says where the word went and that the page is a thing
+// you can move.
 func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 	s := a.sess
+	if a.buildKey != ex.ID {
+		a.buildKey = ex.ID
+		a.bankRects = map[string]ui.Rect{}
+		a.builtRects = nil
+		a.dragRects = nil
+		a.dragActive = false
+		a.dragFrom, a.dragTo = -1, -1
+		a.fly = nil
+	}
 
 	text(c, ex.Head, design.SizeTitle, 700, tk.Text).LineHeight(1.28)
 
@@ -458,19 +685,43 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 		AlignContent(ui.Start).AlignItems(ui.Center).Radius(12)
 	line.BorderWidth(1.5, 1.5, 1.5, 1.5).BorderColor(tk.Border).
 		BorderStyle(ui.BorderDashed)
+	a.lineRect = line.LayoutBounds()
+	a.builtRects = a.builtRects[:0]
+
 	line.Children(func() {
 		for k, i := range s.Built {
-			chip, clicked := tokenChip(c, tk, ex.Tokens[i], false)
+			chip, clicked := tokenChip(c, tk, ex.Tokens[i], false, "built"+itoa(i))
+			bounds := chip.LayoutBounds()
+			a.builtRects = append(a.builtRects, bounds)
+
+			// Dragging is read from the chip's own pointer stream. Asking
+			// an element whether it is being dragged every frame makes the
+			// toolkit treat every click as a drag, and the click stops
+			// arriving; handling the press directly keeps both gestures
+			// whole, and the click still comes from Clicked.
+			chip.HandleInput(func(ev ui.InputEvent) bool {
+				return a.chipInput(ev, k, i, chip)
+			})
+			if a.dragActive && a.dragKey == i {
+				chip.Translate(a.dragDX, a.dragDY).Opacity(0.94)
+			}
+
 			// The piece that just landed gets one small nod, which is
 			// what tells the eye where it went.
-			if k == len(s.Built)-1 {
+			if k == len(s.Built)-1 && !a.dragActive {
 				pop := chip.Keyframes("land", []ui.Keyframe{
-					{Value: 0.92},
+					{Value: 0.94},
 					{At: 200 * time.Millisecond, Value: 1, Ease: ui.EaseOut},
 				}, ui.KeyframeOptions{Run: uint64(len(s.Built))})
 				chip.Scale(pop, pop)
 			}
-			if clicked && s.Phase == domain.PhaseAnswer {
+			if clicked && s.Phase == domain.PhaseAnswer && !a.dragMoved {
+				from := bounds
+				to := a.bankRects["bank"+itoa(i)]
+				if to.W <= 0 {
+					to = ui.Rect{X: from.X, Y: from.Y + 120, W: from.W, H: from.H}
+				}
+				a.startFlight(ex.Tokens[i], from, to)
 				s.ToggleToken(i)
 			}
 		}
@@ -478,6 +729,15 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 			text(c, "依次点击下面的词，排成一句话", design.SizeCallout, 400, tk.Faint)
 		}
 	})
+
+	// A drag that ended this frame is applied after the line is walked,
+	// so the slice is never changed under the loop that is reading it.
+	// The slots it chooses from are the previous frame's, which are the
+	// only ones that describe the whole line while it is being walked.
+	if a.dragFrom >= 0 && a.dragTo >= 0 {
+		a.applyDrag()
+	}
+	a.dragRects = append(a.dragRects[:0], a.builtRects...)
 
 	ui.Column(c).Gap(8).Children(func() {
 		text(c, "词片", design.SizeMicro, 600, tk.Faint).LetterSpacing(1)
@@ -488,15 +748,181 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 				if s.Appended(i) {
 					continue
 				}
-				chip, clicked := tokenChip(c, tk, tok, true)
+				chip, clicked := tokenChip(c, tk, tok, true, "bank"+itoa(i))
+				if a.bankRects == nil {
+					a.bankRects = map[string]ui.Rect{}
+				}
+				a.bankRects["bank"+itoa(i)] = chip.LayoutBounds()
 				stagger(chip, uint64(s.Done)*100+2, n)
 				n++
 				if clicked && s.Phase == domain.PhaseAnswer {
+					from := chip.LayoutBounds()
+					a.startFlight(tok, from, a.lineSlot(from))
 					s.ToggleToken(i)
 				}
 			}
 		})
 	})
+}
+
+// tokenFlight is the chip crossing the page. The real chip is already in
+// its place; this is the copy the eye follows, so the move reads as one
+// piece being thrown rather than two pieces switching on.
+type tokenFlight struct {
+	Token string
+	From  ui.Rect
+	To    ui.Rect
+	At    time.Time
+}
+
+// startFlight begins a chip's travel.
+func (a *App) startFlight(token string, from, to ui.Rect) {
+	if design.Still() || from.W <= 0 || to.W <= 0 {
+		return
+	}
+	a.fly = &tokenFlight{Token: token, From: from, To: to, At: time.Now()}
+}
+
+// lineSlot is where the next piece will read in the line, from the line's
+// last frame. It is an estimate, and the real chip lands under the flying
+// one, so a few points of error are never seen.
+func (a *App) lineSlot(from ui.Rect) ui.Rect {
+	lr := a.lineRect
+	if lr.W <= 0 || a.sess == nil {
+		return ui.Rect{}
+	}
+	n := len(a.sess.Built)
+	x := lr.X + 12 + float32(n)*(from.W+8)
+	if maxX := lr.X + lr.W - 12 - from.W; x > maxX {
+		x = maxX
+	}
+	y := lr.Y + (lr.H-from.H)/2
+	if lr.H < from.H {
+		y = lr.Y
+	}
+	return ui.Rect{X: x, Y: y, W: from.W, H: from.H}
+}
+
+// chipInput tracks one placed word through a press: a small movement is a
+// click and leaves the word where it is, a real one is a drag and moves it
+// to the slot it is let go over.
+func (a *App) chipInput(ev ui.InputEvent, index, token int, chip ui.Element) bool {
+	switch ev.Kind {
+	case ui.InputPointerDown:
+		a.pressKey = token
+		a.pressX, a.pressY = ev.X, ev.Y
+		a.pressSet = true
+		return true
+	case ui.InputPointerMove:
+		if !a.pressSet || a.pressKey != token {
+			return false
+		}
+		dx, dy := ev.X-a.pressX, ev.Y-a.pressY
+		if !a.dragActive && abs32(dx)+abs32(dy) > 4 {
+			a.dragActive = true
+			a.dragKey = token
+			a.dragIndex = index
+			a.dragMoved = true
+		}
+		if a.dragActive && a.dragKey == token {
+			a.dragDX, a.dragDY = dx, dy
+		}
+		return true
+	case ui.InputPointerUp:
+		if a.dragActive && a.dragKey == token {
+			a.finishDrag()
+		}
+		a.pressSet = false
+		a.pressKey = -1
+		return true
+	}
+	return false
+}
+
+// finishDrag picks the slot nearest the pointer when the chip is let go.
+// It works from the rects the last frame laid out: the pointer's release is
+// not a frame, so the element it started on is no longer valid here.
+func (a *App) finishDrag() {
+	if a.dragIndex < 0 || a.dragIndex >= len(a.dragRects) {
+		a.dragActive = false
+		a.dragDX, a.dragDY = 0, 0
+		return
+	}
+	home := a.dragRects[a.dragIndex]
+	center := home.X + home.W/2 + a.dragDX
+	best, bestDist := a.dragIndex, float32(1<<20)
+	for j, r := range a.dragRects {
+		if r.W <= 0 {
+			continue
+		}
+		d := abs32(r.X + r.W/2 - center)
+		if d < bestDist {
+			bestDist, best = d, j
+		}
+	}
+	a.dragFrom, a.dragTo = a.dragIndex, best
+	a.dragActive = false
+	a.dragDX, a.dragDY = 0, 0
+}
+
+// applyDrag moves the dragged piece to the slot it was dropped in.
+func (a *App) applyDrag() {
+	from, to := a.dragFrom, a.dragTo
+	a.dragFrom, a.dragTo = -1, -1
+	built := a.sess.Built
+	if from < 0 || from >= len(built) || to < 0 || to >= len(built) || from == to {
+		a.dragMoved = false
+		return
+	}
+	tok := built[from]
+	built = append(built[:from], built[from+1:]...)
+	built = append(built, 0)
+	copy(built[to+1:], built[to:])
+	built[to] = tok
+	a.sess.Built = built
+	// The gesture has been spent on the move, not on taking the piece out.
+	a.dragMoved = false
+}
+
+// flyLayer draws the chip in the air.
+func (a *App) flyLayer(c *ui.Context, tk design.Palette) {
+	f := a.fly
+	if f == nil {
+		return
+	}
+	const duration = 320 * time.Millisecond
+	el := time.Since(f.At)
+	if el >= duration {
+		a.fly = nil
+		return
+	}
+	c.AnimationFrame()
+	t := float32(el) / float32(duration)
+	// Smoothstep: the piece leaves and arrives without a visible start or
+	// stop. The small arc lifts it over the page rather than sliding it.
+	e := t * t * (3 - 2*t)
+	x := f.From.X + (f.To.X-f.From.X)*e
+	y := f.From.Y + (f.To.Y-f.From.Y)*e - 16*float32(math.Sin(math.Pi*float64(e)))
+	scale := 1.04 - 0.04*e
+
+	w, h := max(40, f.From.W), max(36, f.From.H)
+	ui.Overlay(c, func() {
+		box := ui.Box(c).Absolute().Left(x).Top(y).Width(w).Height(h).
+			Radius(10).Center().PassThrough()
+		box.Background(tk.Raised).Border(1, tk.BorderStrong).Scale(scale, scale)
+		box.Shadow(0, 10, 26, -8, ui.RGBA(0, 0, 0, 0.28))
+		box.Children(func() {
+			text(c, f.Token, design.SizeBody, 500, tk.Text)
+		})
+	})
+}
+
+// abs32 is a distance, unsigned.
+func abs32(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 // shMatch asks for four words and four meanings to be paired.
@@ -531,36 +957,38 @@ func (a *App) shMatch(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 			}
 		})
 
-		board := ui.Row(c).FillWidth().Gap(12)
+		// One row per pair, not two columns. Two columns stack
+		// independently, so a two-line meaning on the right moves every
+		// meaning below it and the two sides stop lining up; a row keeps
+		// each pair on one line of the board, however long its text is.
+		board := ui.Column(c).FillWidth().Gap(8)
 		design.Enter(c, board, "board", ui.Pose{Y: 10, Fade: 1}, design.Settle)
 		board.Children(func() {
-			left := ui.Column(c).Grow(1).Basis(0).Gap(8)
-			right := ui.Column(c).Grow(1).Basis(0).Gap(8)
-			left.Children(func() {
-				for i := range ex.Pairs {
-					_, clicked := optionN(c, tk, "l"+itoa(i), ex.Pairs[i].Left, "", matchState(c, s, ex, 0, i), 54, i+1)
-					if clicked && s.Phase == domain.PhaseAnswer {
+			for i := range ex.Pairs {
+				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Stretch).Children(func() {
+					lt, left := optionN(c, tk, "l"+itoa(i), ex.Pairs[i].Left, "", matchState(c, s, ex, 0, i), 58, i+1)
+					lt.Grow(1).Basis(0)
+					if left && s.Phase == domain.PhaseAnswer {
 						s.MatchPick(0, i)
 						a.checkMatch()
 					}
-				}
-			})
-			right.Children(func() {
-				for i := range ex.Pairs {
-					_, clicked := optionN(c, tk, "r"+itoa(i), ex.Pairs[domain.PairAt(ex, 1, i)].Right, "", matchState(c, s, ex, 1, i), 54, i+5)
-					if clicked && s.Phase == domain.PhaseAnswer {
+					rt, right := optionN(c, tk, "r"+itoa(i), ex.Pairs[domain.PairAt(ex, 1, i)].Right, "", matchState(c, s, ex, 1, i), 58, i+5)
+					rt.Grow(1).Basis(0)
+					if right && s.Phase == domain.PhaseAnswer {
 						s.MatchPick(1, i)
 						a.checkMatch()
 					}
-				}
-			})
+				})
+			}
 		})
 
 		// The rule sits under the board, where the fingers are: a board
 		// that judges itself has no button to press, so the line under it
 		// is the only instruction left.
 		if s.Phase == domain.PhaseAnswer && !complete {
-			keyHint(c, tk, "点一个词，再点它的意思 · 按 1–4 选左边，5–8 选右边")
+			ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
+				text(c, "点一个词，再点它的意思", design.SizeMicro, 400, tk.Faint)
+			})
 		}
 	})
 }
@@ -576,11 +1004,18 @@ func (a *App) checkMatch() {
 	}
 }
 
-// tokenChip is one piece of a sentence, in the bank or on the line.
-func tokenChip(c *ui.Context, tk design.Palette, label string, bank bool) (ui.Element, bool) {
-	b := ui.ButtonBase(c).Key(label + itoa(boolInt(bank))).Height(40).PaddingX(14).
+// tokenChip is one piece of a sentence, in the bank or on the line. The key
+// follows the token, not the slot, so a piece keeps its identity — and its
+// movement — when the order changes under a drag.
+func tokenChip(c *ui.Context, tk design.Palette, label string, bank bool, key string) (ui.Element, bool) {
+	b := ui.ButtonBase(c).Key(key).Height(40).PaddingX(14).
 		Radius(10).Row().AlignItems(ui.Center).Justify(ui.Center).
 		Cursor(ui.CursorPointer)
+	// A button with no handler of its own is clicked but never pressed:
+	// the toolkit hands the press to the nearest element that handles
+	// input. The empty handler makes the chip that element, which is what
+	// lets a drag follow Pressed while a click still reads Clicked.
+	b.OnClick(func() {})
 	bg := tk.Surface
 	if bank {
 		bg = tk.Raised
@@ -619,6 +1054,7 @@ func (a *App) foot(c *ui.Context, tk design.Palette) {
 		box.Children(func() {
 			if s.Phase == domain.PhaseFeedback {
 				a.verdict(c, tk, ex)
+				keyHint(c, tk, []string{"空格"}, "继续")
 				if a.note != "" && time.Since(a.noteAt) < 2*time.Second {
 					text(c, a.note, design.SizeMicro, 400, tk.Faint)
 				}
@@ -630,12 +1066,13 @@ func (a *App) foot(c *ui.Context, tk design.Palette) {
 				if clicked {
 					a.skipIntro()
 				}
-				keyHint(c, tk, "空格也可以")
 				_ = btn
+				keyHint(c, tk, []string{"空格"}, "继续")
 			case canPick(ex.Kind):
-				// The hint lives under the options, where the eye already
-				// is. Repeating it down here would be two answers to one
-				// question.
+				// The choice is the answer, so there is nothing to press
+				// down here. The hint that used to live under the options
+				// is gone too: the number badges on the tiles say the same
+				// thing more quietly.
 			case ex.Kind == domain.KindMatch:
 				// A board judges itself the moment the last pair lands, so
 				// a button here would be a control that is never
@@ -644,24 +1081,15 @@ func (a *App) foot(c *ui.Context, tk design.Palette) {
 				if _, clicked := primary(c, tk, "检查", s.CanSubmit()); clicked {
 					a.submit()
 				}
-				hint := "空格检查"
 				if ex.Kind == domain.KindTypeEN {
-					hint = "回车检查"
+					keyHint(c, tk, []string{"回车"}, "检查")
+				} else {
+					keyHint(c, tk, []string{"空格"}, "检查")
 				}
-				keyHint(c, tk, hint)
 			}
 		})
 	})
 	a.keys(c, ex)
-}
-
-// keyHint is the shortcut written under the one button on the screen. It is
-// centred on the button rather than left in the column, so it reads as a
-// property of that button and not as a stray line of text.
-func keyHint(c *ui.Context, tk design.Palette, s string) {
-	ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
-		text(c, s, design.SizeMicro, 400, tk.Faint)
-	})
 }
 
 // canPick reports whether a kind is answered by tapping one option, which is
@@ -698,8 +1126,25 @@ func (a *App) keys(c *ui.Context, ex domain.Exercise) {
 	if s == nil {
 		return
 	}
+	// R says the question again from anywhere, the keyboard half of the
+	// speaker. It steps aside while a field takes text, which is the one
+	// place a letter means the letter.
+	if !c.FocusTakesText() && ex.Say != "" && c.Shortcut(0, ui.KeyR) {
+		a.say(ex.Say)
+	}
+	// A field that takes text keeps Space and Enter for itself while the
+	// answer is being written. After the verdict it is disabled, and the
+	// key that continues must work again: a learner who pressed Enter to
+	// check should not have to reach for the mouse to go on.
+	if s.Phase == domain.PhaseAnswer && c.FocusTakesText() {
+		return
+	}
 	if s.Phase == domain.PhaseFeedback {
-		if c.Shortcut(0, ui.KeySpace) || c.Shortcut(0, ui.KeyEnter) {
+		// Enter both checks a typed answer and continues past a verdict.
+		// When the answer landed during this very frame, the key belongs
+		// to the answer: the verdict gets its frame.
+		answeredNow := len(s.Answers) > 0 && s.Answers[len(s.Answers)-1].At.After(a.frameAt)
+		if !answeredNow && (c.Shortcut(0, ui.KeySpace) || c.Shortcut(0, ui.KeyEnter)) {
 			a.advance()
 		}
 		return
@@ -787,27 +1232,19 @@ func (a *App) verdict(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 					ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 						text(c, line, design.SizeCallout, 600, tk.Text).SingleLine().NoWrap()
 						if ex.Say != "" && !correct {
-							if _, ok := iconButton(c, tk, lucide.Volume2(), 14, 24, tk.Muted); ok {
+							if _, ok := speakerButton(c, tk, 24); ok {
 								a.say(ex.Say)
 							}
 						}
 					})
 				}
-				ui.Row(c).Gap(14).PaddingTop(2).Children(func() {
-					a.toolLink(c, tk, "太简单", lucide.Sparkles(), func() {
-						a.Prog.Ease(ex.WordID, time.Now())
-						a.save()
-						a.noteMove("已记为太简单，这个词会晚一点回来")
-					})
-					a.toolLink(c, tk, "太难", lucide.Triangle(), func() {
-						if a.sess != nil && a.sess.RequeueCurrent() {
-							a.noteMove("这一题会再来一次")
-						}
-					})
-					a.toolLink(c, tk, "报错", lucide.Flag(), func() {
-						a.noteMove("已记下这条题目，下次整理词库时检查")
-					})
-				})
+				// The meaning a learner should have had in mind, in the
+				// one word the dictionary leads with. It is the missing
+				// piece after a miss and a small confirmation after a
+				// hit, so it belongs to both verdicts.
+				if g := verdictGloss(ex); g != "" {
+					text(c, g, design.SizeCaption, 400, tk.Muted).SingleLine().NoWrap()
+				}
 			})
 
 			btn, clicked := filledAt(c, tk, "继续", accent, 44)
@@ -833,23 +1270,22 @@ func filledAt(c *ui.Context, tk design.Palette, label string, bg ui.Color, heigh
 	return b, b.Clicked()
 }
 
-// toolLink is the small correction under a verdict: a word, an icon, no box.
-// It sits under the answer rather than beside it because it is a note about
-// the question, not another answer to it.
-func (a *App) toolLink(c *ui.Context, tk design.Palette, label string, icon *ui.SVG, fn func()) {
-	b := ui.ButtonBase(c).Height(22).PaddingX(2).Row().AlignItems(ui.Center).
-		Gap(4).Cursor(ui.CursorPointer)
-	col := tk.Muted
-	if b.Hovered() {
-		col = tk.Text
+// verdictGloss is the word's leading meaning, for the kinds whose answer
+// is in English. A Chinese answer already carries the meaning, and a board
+// has no single word to gloss.
+func verdictGloss(ex domain.Exercise) string {
+	switch ex.Kind {
+	case domain.KindIntro, domain.KindChooseZH, domain.KindSentenceZH, domain.KindMatch:
+		return ""
 	}
-	b.Children(func() {
-		ui.Icon(c, icon).FontSize(12).TextColor(b.AnimateColor("fg", col, design.Cross))
-		text(c, label, design.SizeMicro, 500, b.AnimateColor("fg", col, design.Cross))
-	})
-	if b.Clicked() {
-		fn()
+	if ex.WordID == "" {
+		return ""
 	}
+	w := domain.MustWord(ex.WordID)
+	if w.ZH == "" || w.ZH == answerLine(ex) {
+		return ""
+	}
+	return w.Gloss()
 }
 
 // streakToast is the count that is worth announcing: five in a row. It is

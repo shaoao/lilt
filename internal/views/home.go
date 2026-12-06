@@ -145,7 +145,7 @@ func (a *App) path(c *ui.Context, tk design.Palette) {
 			if b.Hovered() {
 				b.Background(b.AnimateColor("bg", tk.Surface, design.Cross))
 			}
-			b.Tooltip("词库")
+			smallTip(c, tk, b, "词库")
 			b.Label("词库")
 			b.Children(func() {
 				text(c, book.Title, design.SizeCaption, 600, tk.Muted)

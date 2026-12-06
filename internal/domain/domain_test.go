@@ -588,3 +588,105 @@ func TestSkippingKnownLessons(t *testing.T) {
 		t.Errorf("NextLessonIn offers %q", got)
 	}
 }
+
+// TestGlossKeepsTheFirstSense pins the meaning a verdict shows: the first
+// sense of the entry, without the parenthetical field notes and without the
+// senses after it. A verdict needs the one meaning a learner should have had
+// in mind, not a dictionary.
+func TestInflectedFormsFindTheirWord(t *testing.T) {
+	cases := map[string]string{
+		"going":   "go",
+		"went":    "go",
+		"studies": "study",
+		"stopped": "stop",
+		"happier": "happy",
+		"was":     "be",
+		"looked":  "look",
+	}
+	for form, base := range cases {
+		hit, ok := Resolve(form)
+		if !ok {
+			t.Errorf("%s was not found at all", form)
+			continue
+		}
+		if hit.Base != base {
+			t.Errorf("%s resolved to base %q, want %q", form, hit.Base, base)
+		}
+		if hit.Display != form {
+			t.Errorf("%s displayed as %q, want the form in the sentence", form, hit.Display)
+		}
+	}
+}
+
+func TestPhraseIsOneLookup(t *testing.T) {
+	n, hit, ok := ResolvePhrase([]string{"look", "after", "the", "boy"})
+	if !ok || n != 2 {
+		t.Fatalf("look after: n=%d ok=%v", n, ok)
+	}
+	if hit.Word.EN != "look after" || !hit.Phrase {
+		t.Fatalf("look after resolved to %q (phrase=%v)", hit.Word.EN, hit.Phrase)
+	}
+	// An inflected first word still names the phrase.
+	n, hit, ok = ResolvePhrase([]string{"looked", "after", "him"})
+	if !ok || n != 2 || hit.Word.EN != "look after" {
+		t.Fatalf("looked after: n=%d ok=%v entry=%q", n, ok, hit.Word.EN)
+	}
+}
+
+func TestGlossKeepsTheFirstSense(t *testing.T) {
+	cases := map[string]string{
+		"cancel":    "取消",
+		"explosive": "易爆的",
+		"govern":    "统治",
+	}
+	for term, want := range cases {
+		w, ok := Lookup(term)
+		if !ok {
+			t.Fatalf("%s is not in the shelf", term)
+		}
+		if got := w.Gloss(); got != want {
+			t.Errorf("%s: Gloss() = %q, want %q", term, got, want)
+		}
+	}
+}
+
+// TestHoverSpeakDefaultsOn pins the switch's default: a record written before
+// the switch existed reads as on, because a missing field must not turn a
+// feature off without anyone choosing it.
+func TestHoverSpeakDefaultsOn(t *testing.T) {
+	s := DefaultSettings()
+	if !s.SpeakOnHover() {
+		t.Error("hover reading is off by default")
+	}
+	s.HoverSpeak = nil
+	if !s.SpeakOnHover() {
+		t.Error("a record without the field reads as off")
+	}
+	off := false
+	s.HoverSpeak = &off
+	if s.SpeakOnHover() {
+		t.Error("the switch cannot turn hover reading off")
+	}
+}
+
+// TestForecastStartsToday pins the shape of the memory-curve forecast: an
+// overdue word is due today, not in the past, and every learned card lands in
+// exactly one bucket of the forecast.
+func TestForecastStartsToday(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	p := NewProgress(now)
+	p.Cards["hello"] = Card{State: StateReview, Due: now.Add(-48 * time.Hour).Unix(), Stability: 1}
+	p.Cards["bye"] = Card{State: StateReview, Due: now.Add(24 * time.Hour).Unix(), Stability: 1}
+	p.Cards["hi"] = Card{State: StateReview, Due: now.Add(72 * time.Hour).Unix(), Stability: 1}
+	f := p.Forecast(now, 7)
+	if f[0] != 1 || f[1] != 1 || f[3] != 1 {
+		t.Errorf("forecast = %v, want one each on days 0, 1 and 3", f)
+	}
+	total := 0
+	for _, n := range f {
+		total += n
+	}
+	if total != 3 {
+		t.Errorf("forecast counts %d cards, want 3", total)
+	}
+}

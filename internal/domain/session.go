@@ -26,7 +26,14 @@ func NewLessonSession(l Lesson, prog *Progress, now time.Time, seed int) *Sessio
 	// A matching round after the third question works as a breather and
 	// revisits words already met in this sitting.
 	if ex, ok := planMatch(l.Words, seed); ok {
-		at := min(3, len(queue))
+		// The matching round is a breather after the words have been met
+		// and a few of them have been answered, not a test in the middle
+		// of meeting them.
+		at := 0
+		for at < len(queue) && queue[at].Kind == KindIntro {
+			at++
+		}
+		at = min(len(queue), at+3)
 		queue = slices.Insert(queue, at, ex)
 	}
 

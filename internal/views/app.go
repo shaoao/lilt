@@ -27,6 +27,9 @@ const (
 	ScreenBooks
 	// ScreenDict is one book's own page: what it holds, and the way in.
 	ScreenDict
+	// ScreenWords is every word the learner has met: the page the 统计
+	// count opens, where the vocabulary can be searched and reviewed.
+	ScreenWords
 )
 
 // Result is what a finished session came to.
@@ -96,6 +99,67 @@ type App struct {
 
 	// dictOpen is the word book whose page is showing.
 	dictOpen string
+
+	// dictAll is the book's whole word list, open over its page, with the
+	// query typed into it and the place its list was left at.
+	dictAll   bool
+	dictQuery string
+	dictAllAt ui.ListState
+
+	// The update panel: open over the settings page, searchable and
+	// filtered by the part of the app a release touched.
+	relOpen   bool
+	relQuery  string
+	relFilter int
+
+	// The learned-words page: its query, its filter, the row whose details
+	// are open, and the place the list was left at.
+	wordsScroll ui.ScrollState
+	wordsQuery  string
+	wordsFilter int
+	wordsOpen   string
+	wordsAt     ui.ListState
+
+	// hoverSaid is the word a lookup card last read aloud, so resting on a
+	// word says it once rather than on every frame the card is drawn.
+	hoverSaid string
+
+	// frameAt is when the frame being drawn began. The key that submits a
+	// typed answer and the key that continues past the verdict can be the
+	// same Enter; an answer given during this frame must not also be
+	// skipped past in it.
+	frameAt time.Time
+
+	// The lookup card: the entry it is showing, the word it is anchored
+	// to, and the moment it may close. It lives at window level so it is
+	// not clipped by the sentence's card and can be entered by the
+	// pointer, which a tooltip cannot be.
+	lookupOn     bool
+	lookupHit    domain.Hit
+	lookupAnchor ui.Rect
+	lookupUntil  time.Time
+	lookupH      float32
+
+	// The build exercise's moving pieces: the chip in flight, the rects
+	// the bank and the line left them at, and the chip being dragged.
+	fly        *tokenFlight
+	buildKey   string
+	bankRects  map[string]ui.Rect
+	lineRect   ui.Rect
+	builtRects []ui.Rect
+	dragRects  []ui.Rect
+	dragActive bool
+	dragIndex  int
+	dragKey    int
+	dragDX     float32
+	dragDY     float32
+	dragMoved  bool
+	dragFrom   int
+	dragTo     int
+	pressKey   int
+	pressSet   bool
+	pressX     float32
+	pressY     float32
 
 	// appearance is "system", "light" or "dark", mirrored from the
 	// settings so the top bar can flip it without a page turn.
@@ -173,6 +237,7 @@ func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.S
 
 // View is the root of the window.
 func (a *App) View(c *ui.Context) {
+	a.frameAt = time.Now()
 	tk := a.palette(c)
 	c.SetTheme(tk.Theme())
 
@@ -187,19 +252,26 @@ func (a *App) View(c *ui.Context) {
 	// and never inside the frame that asked for it.
 	if a.leaving {
 		a.leaving = false
-		a.sess = nil
+		if a.sess != nil {
+			// An abandoned run still spent real time in the lesson.
+			a.Prog.AddStudy(time.Since(a.sess.Started))
+			a.sess = nil
+		}
 		a.save()
 	}
 
 	if a.sess != nil {
 		a.lesson(c, tk)
+		a.lookupLayer(c, tk)
 		return
 	}
 	if a.result != nil {
 		a.resultView(c, tk)
+		a.lookupLayer(c, tk)
 		return
 	}
 	a.chrome(c, tk)
+	a.lookupLayer(c, tk)
 }
 
 // palette resolves the appearance the window should draw in, honouring an
@@ -236,6 +308,8 @@ func (a *App) chrome(c *ui.Context, tk design.Palette) {
 				a.booksPage(c, tk)
 			case ScreenDict:
 				a.dictPage(c, tk)
+			case ScreenWords:
+				a.wordsPage(c, tk)
 			case ScreenSettings:
 				a.settingsPage(c, tk)
 			}
@@ -289,8 +363,8 @@ func (a *App) backButton(c *ui.Context, tk design.Palette) {
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
 	b.Label("返回")
-	b.Tooltip("返回上一页")
 	b.Disabled(!can)
+	smallTip(c, tk, b, "返回上一页")
 	pressPose(b)
 	b.Children(func() {
 		col := pick(tk.Text, tk.Faint, can)
@@ -313,8 +387,8 @@ func (a *App) avatarButton(c *ui.Context, tk design.Palette) {
 	if active {
 		b.Border(2, tk.BorderStrong)
 	}
-	b.Tooltip("我的")
 	b.Label("我的")
+	smallTip(c, tk, b, "我的")
 	pressPose(b)
 	b.Children(func() {
 		text(c, initial(a.Prog.Settings.Name), 12, 700, tk.InkText)
@@ -337,8 +411,8 @@ func (a *App) gearButton(c *ui.Context, tk design.Palette) {
 	} else if b.Hovered() {
 		b.Background(b.AnimateColor("bg", tk.Surface, design.Cross))
 	}
-	b.Tooltip("设置")
 	b.Label("设置")
+	smallTip(c, tk, b, "设置")
 	pressPose(b)
 	b.Children(func() {
 		g := ui.Icon(c, lucide.Settings()).FontSize(16).TextColor(tk.Muted)
@@ -395,6 +469,8 @@ func (a *App) navActive(s Screen) bool {
 		return a.screen == ScreenUnit
 	case ScreenBooks:
 		return a.screen == ScreenDict
+	case ScreenStats:
+		return a.screen == ScreenWords
 	}
 	return false
 }
@@ -429,6 +505,7 @@ func (a *App) goTo(s Screen) {
 	if a.screen == s {
 		return
 	}
+	a.lookupOn = false
 	a.hist = append(a.hist, a.screen)
 	if len(a.hist) > 24 {
 		a.hist = a.hist[len(a.hist)-24:]
@@ -441,6 +518,7 @@ func (a *App) back() {
 	if len(a.hist) == 0 {
 		return
 	}
+	a.lookupOn = false
 	a.screen = a.hist[len(a.hist)-1]
 	a.hist = a.hist[:len(a.hist)-1]
 }
@@ -523,6 +601,16 @@ func (a *App) DebugDict(id string) {
 	}
 }
 
+// openDebugDict opens the book the record names, or the first book when the
+// record names one that is no longer on the shelf.
+func (a *App) openDebugDict() {
+	book := a.Prog.Settings.Book
+	if _, ok := domain.DictByID(book); !ok {
+		book = domain.BookIntro
+	}
+	a.openDict(book)
+}
+
 // DebugShow jumps to a page by name, for the screenshot harness.
 func (a *App) DebugShow(name string) {
 	switch name {
@@ -537,7 +625,12 @@ func (a *App) DebugShow(name string) {
 	case "books":
 		a.screen = ScreenBooks
 	case "dict":
-		a.openDict(a.Prog.Settings.Book)
+		a.openDebugDict()
+	case "dictall":
+		a.openDebugDict()
+		a.dictAll = true
+	case "words":
+		a.screen = ScreenWords
 	case "unit":
 		if id := a.Prog.NextLessonID(); id != "" {
 			if l, ok := domain.LessonByID(id); ok {
@@ -547,6 +640,9 @@ func (a *App) DebugShow(name string) {
 		}
 	case "settings":
 		a.screen = ScreenSettings
+	case "releases":
+		a.screen = ScreenSettings
+		a.relOpen = true
 	case "lesson":
 		if id := a.Prog.NextLessonID(); id != "" {
 			a.startLesson(id)

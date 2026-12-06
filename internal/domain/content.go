@@ -609,6 +609,10 @@ func BookWordsPreview(id string, n int) []Word {
 	return out
 }
 
+// BookWordIDs lists a book's words in the order it walks them, as ids.
+// The slice is the book's own and must not be changed.
+func BookWordIDs(id string) []string { return bookList[id] }
+
 // Lookup returns the word with that headword.
 func Lookup(term string) (Word, bool) {
 	w, ok := byID[term]
@@ -622,6 +626,53 @@ func Lookup(term string) (Word, bool) {
 func MustWord(term string) Word {
 	w, _ := Lookup(term)
 	return w
+}
+
+// Gloss is the word's most common meaning: the first sense of its entry,
+// with parenthetical asides and the senses after it dropped. A dictionary
+// entry is written for a reader who wants all of it; a verdict needs the
+// one meaning a learner should have had in mind.
+func (w Word) Gloss() string {
+	s := w.ZH
+	var b strings.Builder
+	depth := 0
+	cut := false
+	for _, r := range s {
+		switch {
+		case r == '（' || r == '(' || r == '【' || r == '[' || r == '《':
+			depth++
+		case r == '）' || r == ')' || r == '】' || r == ']' || r == '》':
+			if depth > 0 {
+				depth--
+			}
+		case depth > 0:
+			// An aside says which field a sense belongs to, not what the
+			// word means.
+		case strings.ContainsRune("；;，,、/／", r):
+			cut = true
+		default:
+			b.WriteRune(r)
+		}
+		if cut {
+			break
+		}
+	}
+	out := strings.Trim(b.String(), " ：:。.，,、~～")
+	if out == "" {
+		out = strings.TrimSpace(w.ZH)
+	}
+	return shortGloss(out)
+}
+
+// shortGloss keeps a gloss inside one line's worth of characters, so a
+// verdict never grows a second line because a dictionary was thorough.
+func shortGloss(s string) string {
+	const limit = 14
+	r := []rune(s)
+	if len(r) <= limit {
+		return s
+	}
+	return string(r[:limit]) + "…"
 }
 
 // LessonByID returns the lesson with that id.

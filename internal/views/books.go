@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
@@ -153,7 +154,7 @@ func (a *App) bookRow(c *ui.Context, tk design.Palette, d domain.Dict) ui.Elemen
 		Radius(design.RadiusCard).Row().AlignItems(ui.Center).Gap(14).
 		Cursor(ui.CursorPointer)
 	row.Label(d.Title)
-	row.Tooltip("打开 " + d.Title)
+	smallTip(c, tk, row, "打开 "+d.Title)
 	row.Border(1, tk.Border).Background(tk.Surface)
 	row.Background(row.AnimateColor("bg", tk.Surface, design.Cross))
 	if row.Hovered() {
@@ -360,27 +361,23 @@ func (a *App) dictPage(c *ui.Context, tk design.Palette) {
 			})
 
 			// The first words, so the choice is made on words rather than on a
-			// title.
+			// title. It is a taste of the book, not the book: 查看全部 opens
+			// the whole list, searchable, over a frosted page.
 			preview := domain.BookWordsPreview(d.ID, 12)
-			card(c, tk).Padding(16).Gap(10).Children(func() {
-				ui.Row(c).FillWidth().Children(func() {
+			card(c, tk).Padding(16).Gap(12).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 					text(c, "这本书的前 "+itoa(len(preview))+" 个词", design.SizeCaption, 600, tk.Muted)
 					ui.Spacer(c).Grow(1)
-					text(c, "按书里的顺序", design.SizeMicro, 400, tk.Faint)
+					if _, clicked := tagButton(c, tk, "dictall", "查看全部", lucide.ChevronRight()); clicked {
+						a.dictAll = true
+						a.dictQuery = ""
+						a.dictAllAt = ui.ListState{}
+					}
 				})
 				for i := 0; i < len(preview); i += 2 {
-					ui.Row(c).FillWidth().Gap(18).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(20).Children(func() {
 						for j := i; j < min(i+2, len(preview)); j++ {
-							w := preview[j]
-							ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
-								ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-									text(c, w.EN, design.SizeBody, 600, tk.Text)
-									if w.IPA != "" {
-										text(c, w.IPA, design.SizeMicro, 400, tk.Faint)
-									}
-								})
-								text(c, w.ZH, design.SizeCaption, 400, tk.Muted).SingleLine().NoWrap()
-							})
+							a.previewWord(c, tk, preview[j])
 						}
 					})
 				}
@@ -419,6 +416,163 @@ func (a *App) dictPage(c *ui.Context, tk design.Palette) {
 
 			text(c, "文件 "+d.ID+".json · 来自 "+d.Source, design.SizeMicro, 400, tk.Faint)
 		})
+	})
+	a.allWords(c, tk, d)
+}
+
+// previewWord is one of the first twelve: the headword and how it sounds on
+// one line, the leading meaning on the next, cut with an ellipsis rather
+// than wrapped into a ragged block. Hovering it opens the lookup card, so
+// the whole meaning is still one rest of the pointer away.
+func (a *App) previewWord(c *ui.Context, tk design.Palette, w domain.Word) {
+	ui.Column(c).Grow(1).Basis(0).Gap(2).MinHeight(38).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+			head := text(c, w.EN, design.SizeBody, 600, tk.Text).SingleLine().NoWrap()
+			a.hoverWord(c, tk, w.EN, head)
+			if w.IPA != "" {
+				text(c, w.IPA, design.SizeMicro, 400, tk.Faint).SingleLine().NoWrap()
+			}
+		})
+		text(c, w.ZH, design.SizeCaption, 400, tk.Muted).SingleLine().Ellipsis("…")
+	})
+}
+
+// allWords is a book's whole list, over its page: frosted behind, searchable
+// inside, and built as a virtual list so three thousand words cost what ten
+// cost.
+func (a *App) allWords(c *ui.Context, tk design.Palette, d domain.Dict) {
+	if !a.dictAll {
+		return
+	}
+	close := func() {
+		a.dictAll = false
+		a.dictQuery = ""
+	}
+	// Two layers: the frost, then the sheet. A blur paints over what was
+	// painted before it, backgrounds included, so the panel cannot live in
+	// the same layer as the frost and keep its own white. Stacking the
+	// sheet on a second layer puts it after the frost, where it reads as a
+	// real surface over a blurred page.
+	ui.Overlay(c, func() {
+		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
+		back.Material(glass.Blur{Radius: 18})
+		back.OnClick(close)
+	})
+	ui.Overlay(c, func() {
+		sheet := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
+			PassThrough()
+		sheet.Children(func() {
+			panel := ui.Column(c).Width(720).Height(560).Radius(design.RadiusPanel).
+				Background(tk.Surface).Border(1, tk.Border).
+				Shadow(0, 30, 80, -30, ui.RGBA(0, 0, 0, 0.45)).Modal()
+			panel.OnClick(func() {})
+			panel.ClipInset(0, 0, 0, 0, design.RadiusPanel)
+			design.Enter(c, panel, "dictall", ui.Pose{Y: 16, Scale: 0.97, Fade: 1}, design.Settle)
+			panel.Children(func() {
+				a.allWordsHead(c, tk, d, close)
+				a.allWordsBody(c, tk, d)
+			})
+		})
+		if sheet.OverlayShortcut(0, ui.KeyEscape) {
+			close()
+		}
+	})
+}
+
+// allWordsHead is the panel's title, count, search field and way out.
+func (a *App) allWordsHead(c *ui.Context, tk design.Palette, d domain.Dict, close func()) {
+	ui.Column(c).Shrink(0).Padding(20, 20, 12, 20).Gap(12).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
+				text(c, "全部单词", design.SizeHeadline, 700, tk.Text)
+				_, _, known := a.Prog.DictProgress(d)
+				text(c, d.Title+" · "+itoa(d.Words)+" 词 · 已认识 "+itoa(min(known, d.Words)),
+					design.SizeCaption, 400, tk.Faint)
+			})
+			if _, clicked := iconButton(c, tk, lucide.X(), 16, 30, tk.Muted); clicked {
+				close()
+			}
+		})
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+			// The field carries its own clear button, so there is no second
+			// one beside it.
+			ui.SearchField(c, &a.dictQuery).Grow(1).Height(36).
+				Placeholder("搜索单词、音标或中文").Label("搜索这本书的单词")
+		})
+	})
+}
+
+// allWordsBody is the list of the book's words, filtered by the query. Only
+// the rows in view are built.
+func (a *App) allWordsBody(c *ui.Context, tk design.Palette, d domain.Dict) {
+	q := strings.ToLower(strings.TrimSpace(a.dictQuery))
+	ids := make([]string, 0, len(domain.BookWordIDs(d.ID)))
+	for _, id := range domain.BookWordIDs(d.ID) {
+		w := domain.MustWord(id)
+		if q == "" || strings.Contains(w.EN, q) || strings.Contains(strings.ToLower(w.ZH), q) ||
+			strings.Contains(strings.ToLower(w.IPA), q) {
+			ids = append(ids, id)
+		}
+	}
+
+	if len(ids) == 0 {
+		ui.Box(c).Grow(1).Basis(0).Center().Children(func() {
+			text(c, "没有匹配的词", design.SizeCallout, 400, tk.Faint)
+		})
+		return
+	}
+
+	ui.Box(c).Padding(18, 8, 6, 20).Shrink(0).Children(func() {
+		text(c, "找到 "+itoa(len(ids))+" 个", design.SizeMicro, 400, tk.Faint)
+	})
+	ui.List(c, &a.dictAllAt, (len(ids)+1)/2, func(i int) {
+		row := ui.Row(c).FillWidth().AlignItems(ui.Stretch)
+		if i > 0 {
+			row.BorderWidth(1, 0, 0, 0).BorderColor(tk.Border)
+		}
+		row.Children(func() {
+			a.allWordsCell(c, tk, ids[i*2])
+			if j := i*2 + 1; j < len(ids) {
+				a.allWordsCell(c, tk, ids[j])
+			} else {
+				ui.Spacer(c).Grow(1).Basis(0)
+			}
+		})
+	}).Grow(1).Basis(0).Padding(0, 12)
+	ui.Box(c).Shrink(0).Padding(0, 20, 14, 20).Children(func() {
+		text(c, "输入单词或中文搜索 · 悬停看完整释义 · 点喇叭朗读",
+			design.SizeMicro, 400, tk.Faint)
+	})
+}
+
+// allWordsCell is one entry of the whole list. Two entries share a row, so
+// the panel shows a book's vocabulary as a grid to scan rather than a
+// column to scroll. The speaker sits beside the word it reads, not at the
+// far edge of the row.
+func (a *App) allWordsCell(c *ui.Context, tk design.Palette, id string) {
+	w := domain.MustWord(id)
+	card := a.Prog.Card(w.EN)
+	ui.Column(c).Grow(1).Basis(0).Padding(9, 12, 10, 12).Gap(2).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+			head := text(c, w.EN, design.SizeBody, 600, tk.Text).SingleLine().NoWrap()
+			a.hoverWord(c, tk, w.EN, head)
+			if _, clicked := speakerButton(c, tk, 22); clicked {
+				a.say(w.EN)
+			}
+			if w.IPA != "" {
+				text(c, w.IPA, 10, 400, tk.Faint).SingleLine().Ellipsis("…")
+			}
+			ui.Spacer(c).Grow(1)
+			if card.State != domain.StateNew {
+				stage := card.Stage(time.Now())
+				chip(c, tk, domain.StageNames[stage], nil,
+					design.StageColor(tk.Dark, stage), design.StageTint(tk.Dark, stage))
+			}
+		})
+		text(c, w.Gloss(), design.SizeCaption, 400, tk.Muted).SingleLine().Ellipsis("…")
+		if w.Example != "" {
+			text(c, w.Example, design.SizeMicro, 400, tk.Faint).SingleLine().Ellipsis("…")
+		}
 	})
 }
 

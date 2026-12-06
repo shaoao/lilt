@@ -8,20 +8,56 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "1.4.2"
+const Version = "0.1.8"
 
 // Release is one round of work worth telling a learner about.
 type Release struct {
 	Version string
 	Title   string
-	Lines   []string
+	// Category is the part of the app the release is mostly about, so the
+	// list can be filtered without guessing from the prose.
+	Category string
+	Lines    []string
 }
 
 // Releases is the whole list, newest first.
 var Releases = []Release{
 	{
-		Version: "1.4.2",
-		Title:   "词书就是文件",
+		Version:  "0.1.8",
+		Title:    "查得更全，课更顺",
+		Category: "查词",
+		Lines: []string{
+			"悬停查词改成向下的卡片，鼠标能移进去看，离开才收起。",
+			"going、went 这类变形也能查到原形；look after 这样的短语整条讲。",
+			"复习和拼写题都能听，按 R 重听。",
+			"造句的词片会从下面飞进框里，再点飞回去，框里的词可以拖动换位置。",
+			"每课先认识本课的全部新词，再开始练习，句子围着这些词走。",
+			"记忆曲线换成了平滑曲线，悬停能看到每一天到期多少词。",
+			"学过的词整页滚动，筛选排成一行；四个熟练度用固定的颜色。",
+			"全部单词每行两个，喇叭挪到词旁边；我的页显示学习了多少分钟。",
+			"更新记录可以搜索和按类别看；学习记录不再提供一键清空，每次保存留一份备份。",
+		},
+	},
+	{
+		Version:  "0.1.7",
+		Title:    "查词、全部词与记忆曲线",
+		Category: "查词",
+		Lines: []string{
+			"句子、例句和单词支持悬浮查词：小窗展示音标、释义、例句与复习状态，并朗读一次（设置里可关）",
+			"词书详情新增「查看全部」：高斯模糊背景里搜索整本书的单词，逐条看音标、词性、释义与例句",
+			"配对与选项最多两行，溢出的字用省略号收住，版面更整齐",
+			"答对答错后直接显示这个词最常用的中文意思",
+			"快捷键改成键帽样式，去掉多余的 1–4 提示；修好点过喇叭后空格不再继续的问题",
+			"结算页只留一个出口，重练错词页更顺、更稳",
+			"统计新增「学过的词」页：搜索、筛选、按记忆状态复习",
+			"复习页加入记忆曲线预测、到期分组与平均记忆保持度",
+			"版本号从 0.1.7 重新开始",
+		},
+	},
+	{
+		Version:  "1.4.2",
+		Title:    "词书就是文件",
+		Category: "词库",
 		Lines: []string{
 			"词库成为第四个一级菜单：学习 / 词库 / 复习 / 统计",
 			"词书变成文件：13 本书，一本书一个 JSON，放在 books 文件夹里；自己的词表放进去，重启就出现在书架上",
@@ -36,8 +72,9 @@ var Releases = []Release{
 		},
 	},
 	{
-		Version: "1.4.1",
-		Title:   "词库与对错",
+		Version:  "1.4.1",
+		Title:    "词库与对错",
+		Category: "复习",
 		Lines: []string{
 			"配对题：配错一次仍算通过，不再出现「再试一次」；错过的词更早回来复习",
 			"配对页去掉「4 / 4 已配对」计数，只在全部配对时留一个绿色标记",
@@ -52,8 +89,9 @@ var Releases = []Release{
 		},
 	},
 	{
-		Version: "1.4.0",
-		Title:   "单元、词书与句子",
+		Version:  "1.4.0",
+		Title:    "单元、词书与句子",
+		Category: "课程",
 		Lines: []string{
 			"学习路径按单元展开，点单元进二级页，一单元 12 节",
 			"课时不再固定 5 个词，4 到 7 个词轮换",
@@ -65,8 +103,9 @@ var Releases = []Release{
 		},
 	},
 	{
-		Version: "1.3.0",
-		Title:   "我的",
+		Version:  "1.3.0",
+		Title:    "我的",
+		Category: "我的",
 		Lines: []string{
 			"新增个人页：等级、今日目标、十二个成就",
 			"结算页在跨级时播报新等级",

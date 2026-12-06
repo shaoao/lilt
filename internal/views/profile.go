@@ -77,11 +77,18 @@ func (a *App) profileCard(c *ui.Context, tk design.Palette) {
 			})
 		})
 
-		// Three numbers, one line: what a learner checks on a good day.
+		// Four numbers, one line: what a learner checks on a good day.
 		ui.Row(c).FillWidth().Gap(10).Children(func() {
 			a.miniStat(c, tk, itoa(a.Prog.Streak), "连续天数")
 			a.miniStat(c, tk, itoa(a.Prog.KnownCount()), "认识的词")
 			a.miniStat(c, tk, itoa(a.Prog.DoneCount()), "学完课")
+			minutes := a.Prog.StudyMinutes()
+			value, label := itoa(minutes), "学习分钟"
+			if minutes >= 60 {
+				value = itoa(minutes/60) + "." + itoa(minutes%60/6)
+				label = "学习小时"
+			}
+			a.miniStat(c, tk, value, label)
 		})
 
 		text(c, "再用 "+itoa(max(0, need-into))+" 经验升到 "+

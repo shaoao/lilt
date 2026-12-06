@@ -110,7 +110,7 @@ go run .
 
 - 书脊 + 书名 + 「正在学」标记 + 一句来源，四个数：词 / 课 / 时长 / 已认识。
 - 主按钮分三种状态：没开始「开始学这本」、学到一半「继续 · 第 N 课」、学完「这本书学完了」；旁边是「复习这本书」，只复习这本书里的到期词。
-- 难度分布（带色块图例）、前 12 个词（词、音标、释义，按书里的顺序）、全部单元（每行「第 N 段 / N 节 · 阶段」，点进去就是单元页）、以及一行「文件 `04-cet4.json` · 来自 TypeWords」。
+- 难度分布（带色块图例）、前 12 个词（词、音标、释义，两行以内，溢出省略）、全部单元（每行「第 N 段 / N 节 · 阶段」，点进去就是单元页）、以及一行「文件 `04-cet4.json` · 来自 TypeWords」。前 12 个词的标题旁有「查看全部」标签，点开是磨砂背景的全词面板，可以按单词、音标或中文搜索整本书。
 - 换书之后**停在书架**，那本书立刻变成「正在学」——选择有没有落地，看得见。
 
 「已认识」按词算，不按课算：反查这个词属于哪些书（`wordBooks[en]` 里有没有这本的 ID），所以一个词在哪本书里学熟了，十三本书都知道。
@@ -226,7 +226,7 @@ LILT_SEED=1 LILT_APPEARANCE=light LILT_SCREEN=books LILT_CAPTURE=/tmp/shot.png g
 | `LILT_MATCHONE` / `LILT_MATCHALL` | 配对一对 / 全部，用来看绿色成功态 |
 | `LILT_XP` | 设定总经验，用来看等级与升级播报（跨 700 即 5→6 级） |
 | `LILT_APPEARANCE` | `light` / `dark` / `system` |
-| `LILT_SCREEN` | `home` `unit` `books` `dict` `review` `stats` `profile` `settings` `lesson` `review-run` `result` |
+| `LILT_SCREEN` | `home` `unit` `books` `dict` `dictall` `review` `stats` `words` `profile` `settings` `lesson` `review-run` `result` |
 | `LILT_EX` | 跳到某题型：`intro` `choose-zh` `choose-en` `listen` `sentence` `type` `fill` `build` `match` |
 | `LILT_WRONG` | 让当前题答错，看判定条 |
 | `LILT_MATCHMISS` | 在配对题里错配一次，再配完看「仍然通过」 |

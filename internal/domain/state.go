@@ -22,6 +22,10 @@ type Settings struct {
 	Rate int `json:"rate"`
 	// SpeakOnOpen reads a new word aloud as its card appears.
 	SpeakOnOpen bool `json:"speak_on_open"`
+	// HoverSpeak reads a word aloud as its lookup card shows. It is a
+	// pointer rather than a bool so a record written before the switch
+	// existed still reads as on: nil is the default, which is yes.
+	HoverSpeak *bool `json:"hover_speak,omitempty"`
 	// Sound plays the short cues for right and wrong.
 	Sound bool `json:"sound"`
 	// Goal is the day's target in experience; a day that has met it is a
@@ -40,10 +44,17 @@ type Settings struct {
 
 // DefaultSettings is what a new learner starts with.
 func DefaultSettings() Settings {
+	hover := true
 	return Settings{
 		Appearance: "system", Rate: 150, SpeakOnOpen: true, Sound: true,
-		Goal: 20, Name: "学习者", Book: BookIntro,
+		HoverSpeak: &hover,
+		Goal:       20, Name: "学习者", Book: BookIntro,
 	}
+}
+
+// SpeakOnHover reports whether showing a lookup card reads the word once.
+func (s Settings) SpeakOnHover() bool {
+	return s.HoverSpeak == nil || *s.HoverSpeak
 }
 
 // DayStat is what one day of practice did.
@@ -75,7 +86,10 @@ type Progress struct {
 	Streak     int                     `json:"streak"`
 	BestStreak int                     `json:"best_streak"`
 	LastDay    string                  `json:"last_day"`
-	Settings   Settings                `json:"settings"`
+	// StudySeconds is time spent inside a lesson or a review, and only
+	// that: a window left open on the path counts nothing.
+	StudySeconds int64    `json:"study_seconds,omitempty"`
+	Settings     Settings `json:"settings"`
 
 	// dirty marks changes not yet written, so the app can save on a timer
 	// rather than on every keystroke of a lesson.
@@ -371,6 +385,20 @@ func (p *Progress) MasteryCount() int {
 // Day returns the statistics of a day.
 func (p *Progress) Day(key string) DayStat { return p.Days[key] }
 
+// AddStudy banks time spent inside a sitting. A single sitting is capped at
+// three hours so a window left open overnight is not counted as a marathon;
+// what the page says is time at the desk, not time since the clock started.
+func (p *Progress) AddStudy(d time.Duration) {
+	secs := int64(d.Seconds())
+	if secs <= 0 {
+		return
+	}
+	p.StudySeconds += min(secs, 3*60*60)
+}
+
+// StudyMinutes is the whole time spent learning, in minutes.
+func (p *Progress) StudyMinutes() int { return int(p.StudySeconds / 60) }
+
 // TotalReviews is every answer ever given.
 func (p *Progress) TotalReviews() int {
 	n := 0
@@ -400,7 +428,9 @@ func (p *Progress) Dirty() bool { return p.dirty }
 func (p *Progress) Saved() { p.dirty = false }
 
 // Save writes the progress file atomically: a crash mid-write can lose the
-// last few answers, but never the file.
+// last few answers, but never the file. The file that was there is kept as
+// a .bak before it is replaced, so one bad save is never the end of a
+// learner's history.
 func (p *Progress) Save(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -412,6 +442,9 @@ func (p *Progress) Save(path string) error {
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, buf, 0o644); err != nil {
 		return err
+	}
+	if old, err := os.ReadFile(path); err == nil && len(old) > 0 {
+		_ = os.WriteFile(path+".bak", old, 0o644)
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		return err
@@ -431,9 +464,34 @@ func Load(path string, now time.Time) (*Progress, error) {
 	}
 	var p Progress
 	if err := json.Unmarshal(buf, &p); err != nil {
-		// A corrupt file is kept beside the new one rather than thrown
-		// away, so a learner can still recover their history by hand.
+		// A file that will not parse is set aside, and the previous save
+		// is tried before a new learner is started: the backup is the
+		// difference between a bad write and a lost month.
 		_ = os.Rename(path, path+".corrupt")
+		if backup, err := os.ReadFile(path + ".bak"); err == nil {
+			var b Progress
+			if json.Unmarshal(backup, &b) == nil {
+				if b.Cards == nil {
+					b.Cards = map[string]Card{}
+				}
+				if b.Lessons == nil {
+					b.Lessons = map[string]LessonRecord{}
+				}
+				if b.Days == nil {
+					b.Days = map[string]DayStat{}
+				}
+				if b.Settings.Appearance == "" {
+					b.Settings = DefaultSettings()
+				}
+				if b.Settings.Rate == 0 {
+					b.Settings.Rate = 150
+				}
+				if b.Version == 0 {
+					b.Version = 1
+				}
+				return &b, nil
+			}
+		}
 		return NewProgress(now), err
 	}
 	if p.Cards == nil {
@@ -468,6 +526,109 @@ func (p *Progress) DueIDsIn(book string, now time.Time, limit int) []string {
 				break
 			}
 		}
+	}
+	return out
+}
+
+// Learned lists every word the learner has met, weakest first: the words
+// closest to slipping are the ones a review list is for.
+func (p *Progress) Learned(now time.Time) []string {
+	out := make([]string, 0, len(p.Cards))
+	for id, c := range p.Cards {
+		if c.State == StateNew {
+			continue
+		}
+		if _, ok := Lookup(id); !ok {
+			continue
+		}
+		out = append(out, id)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := p.Card(out[i]), p.Card(out[j])
+		sa, sb := a.RetrievabilityAt(now), b.RetrievabilityAt(now)
+		if sa != sb {
+			return sa < sb
+		}
+		return out[i] < out[j]
+	})
+	return out
+}
+
+// Forecast counts what is due on each of the next days, today first. An
+// item already overdue counts today, which is when it will be met.
+func (p *Progress) Forecast(now time.Time, days int) []int {
+	out := make([]int, max(1, days))
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	for _, c := range p.Cards {
+		if c.State == StateNew || c.Due == 0 {
+			continue
+		}
+		// Day boundaries are taken in one place: the learner's own day.
+		// Mixing the record's location with now's would put a word due
+		// tomorrow evening into today's bucket.
+		at := time.Unix(c.Due, 0).In(today.Location())
+		day := int(time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, at.Location()).Sub(today).Hours() / 24)
+		if day < 0 {
+			day = 0
+		}
+		if day < len(out) {
+			out[day]++
+		}
+	}
+	return out
+}
+
+// DueBuckets splits the queue by how late it is: words more than a day
+// overdue, words due today, and the rest that are waiting.
+func (p *Progress) DueBuckets(now time.Time) (late, today, later int) {
+	for _, c := range p.Cards {
+		if c.State == StateNew || c.Due == 0 {
+			continue
+		}
+		over, by := c.Overdue(now)
+		if !over {
+			later++
+			continue
+		}
+		if by >= 24*time.Hour {
+			late++
+		} else {
+			today++
+		}
+	}
+	return late, today, later
+}
+
+// AverageRetrievability is how much of the learned vocabulary is held
+// right now, on the memory model's own terms.
+func (p *Progress) AverageRetrievability(now time.Time) float32 {
+	n, sum := 0, 0.0
+	for _, c := range p.Cards {
+		if c.State == StateNew {
+			continue
+		}
+		n++
+		sum += c.RetrievabilityAt(now)
+	}
+	if n == 0 {
+		return 0
+	}
+	return float32(sum / float64(n))
+}
+
+// StageCounts counts the learned words in the four buckets.
+func (p *Progress) StageCounts(now time.Time) [4]int {
+	var out [4]int
+	for id, c := range p.Cards {
+		if c.State == StateNew {
+			continue
+		}
+		// A card can outlive its word when a book is edited; counting it
+		// would make the buckets disagree with the shelf they describe.
+		if _, ok := Lookup(id); !ok {
+			continue
+		}
+		out[c.Stage(now)]++
 	}
 	return out
 }

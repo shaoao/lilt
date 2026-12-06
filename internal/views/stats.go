@@ -26,9 +26,20 @@ func (a *App) review(c *ui.Context, tk design.Palette) {
 		ui.Column(c).FillWidth().MaxWidth(760).PaddingX(24).PaddingTop(20).PaddingBottom(64).
 			Gap(20).AlignSelf(ui.Center).Children(func() {
 			ui.Column(c).Gap(4).Children(func() {
-				text(c, "复习", design.SizeTitle, 700, tk.Text)
-				text(c, "按记忆曲线到期，越久没见越先出现。", design.SizeCallout, 400, tk.Muted)
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
+						text(c, "复习", design.SizeTitle, 700, tk.Text)
+						text(c, "按记忆曲线到期，越久没见越先出现。", design.SizeCallout, 400, tk.Muted)
+					})
+					if _, clicked := tagButton(c, tk, "reviewwords", "学过的词", lucide.ChevronRight()); clicked {
+						a.openWords(0)
+					}
+				})
 			})
+
+			// The shape of the coming two weeks, before the queue: a
+			// learner who sees the wave coming can plan around it.
+			a.forecast(c, tk, now)
 
 			if total == 0 {
 				a.reviewEmpty(c, tk, now)
@@ -52,6 +63,20 @@ func (a *App) review(c *ui.Context, tk design.Palette) {
 							line += "；剩下的留在后面"
 						}
 						text(c, line, design.SizeCallout, 400, tk.Muted)
+						late, today, later := a.Prog.DueBuckets(now)
+						ui.Row(c).Gap(8).AlignItems(ui.Center).PaddingTop(4).Children(func() {
+							if late > 0 {
+								chip(c, tk, "逾期 "+itoa(late), nil, tk.Warm, tk.Well)
+							}
+							if today > 0 {
+								chip(c, tk, "今天 "+itoa(today), nil, tk.Muted, tk.Well)
+							}
+							if later > 0 {
+								chip(c, tk, "未到期 "+itoa(later), nil, tk.Muted, tk.Well)
+							}
+							hold := int(math.Round(float64(a.Prog.AverageRetrievability(now)) * 100))
+							chip(c, tk, "平均保持 "+itoa(hold)+"%", nil, tk.Muted, tk.Well)
+						})
 					})
 					btn, clicked := primary(c, tk, "开始复习", true)
 					btn.Width(150)
@@ -75,6 +100,178 @@ func (a *App) review(c *ui.Context, tk design.Palette) {
 			})
 		})
 	})
+}
+
+// forecast is the memory curve made visible: how many words come back on
+// each of the next fourteen days. It is not a chart for its own sake; it is
+// the answer to "is this a wave I can sit through, or a mountain?"
+//
+// It is drawn as a curve rather than a row of bars because the thing being
+// shown is a shape: the load rises and falls. Bars turn that shape into a
+// barcode, and a learner reads a barcode one day at a time.
+func (a *App) forecast(c *ui.Context, tk design.Palette, now time.Time) {
+	const days = 14
+	counts := a.Prog.Forecast(now, days)
+	peak := 1
+	total := 0
+	for _, n := range counts {
+		peak = max(peak, n)
+		total += n
+	}
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+
+	box := card(c, tk).Padding(18).Gap(10)
+	design.RiseIn(c, box)
+	box.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			text(c, "记忆曲线", design.SizeCaption, 600, tk.Muted)
+			ui.Spacer(c).Grow(1)
+			text(c, "未来两周 · 共 "+itoa(total)+" 次复习", design.SizeMicro, 400, tk.Faint)
+		})
+
+		chart := ui.Box(c).FillWidth().Height(128)
+		chart.Draw(func(p *ui.Painter, r ui.Rect) {
+			drawForecast(p, r, counts, peak, tk)
+		})
+		chart.Children(func() {
+			// One strip a day, laid over the curve. The strip is what the
+			// pointer can find, and what names the day it is standing on.
+			strips := ui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
+			strips.Children(func() {
+				for i, n := range counts {
+					col := ui.Row(c).Grow(1).Basis(0).OnClick(func() {}).Cursor(ui.CursorPointer)
+					if col.Hovered() {
+						col.Background(ui.RGBA(120, 120, 128, 0.10)).Radius(6)
+					}
+					day := today.AddDate(0, 0, i)
+					when := day.Format("1月2日")
+					if i == 0 {
+						when = "今天"
+					}
+					smallTip(c, tk, col, when+" · "+itoa(n)+" 个词")
+				}
+			})
+		})
+
+		ui.Row(c).FillWidth().Children(func() {
+			text(c, "今天", design.SizeMicro, 500, tk.Muted)
+			ui.Spacer(c).Grow(1)
+			text(c, "+7 天", design.SizeMicro, 400, tk.Faint)
+			ui.Spacer(c).Grow(1)
+			text(c, today.AddDate(0, 0, days-1).Format("1月2日"), design.SizeMicro, 400, tk.Faint)
+		})
+		if total == 0 {
+			text(c, "两周内没有安排。学几课，这条曲线就会长出来。",
+				design.SizeCaption, 400, tk.Faint)
+		}
+	})
+}
+
+// drawForecast paints the curve, its area and its points. Everything is
+// placed in the painter's box, so the chart resizes with the card.
+func drawForecast(p *ui.Painter, r ui.Rect, counts []int, peak int, tk design.Palette) {
+	if r.W <= 0 || r.H <= 0 || len(counts) < 2 {
+		return
+	}
+	const padTop, padBottom, padX = 10.0, 8.0, 6.0
+	w := r.W - padX*2
+	h := r.H - padTop - padBottom
+	if w <= 0 || h <= 0 {
+		return
+	}
+
+	// Three quiet rules: enough to read height, not enough to look like a
+	// spreadsheet.
+	for i := 0; i <= 3; i++ {
+		y := r.Y + padTop + h*float32(i)/3
+		p.Line(r.X+padX, y, r.X+padX+w, y, 1, tk.Border)
+	}
+
+	pts := make([][2]float32, len(counts))
+	for i, n := range counts {
+		x := r.X + padX + w*float32(i)/float32(len(counts)-1)
+		y := r.Y + padTop + h*(1-float32(n)/float32(peak))
+		pts[i] = [2]float32{x, y}
+	}
+
+	curve := smoothLine(pts)
+	area := (&ui.Path{}).MoveTo(pts[0][0], r.Y+padTop+h)
+	for _, q := range sampledCurve(pts) {
+		area.LineTo(q[0], q[1])
+	}
+	area.LineTo(pts[len(pts)-1][0], r.Y+padTop+h).Close()
+	accent := tk.Ink
+	p.FillPathGradient(area, ui.LinearGradient{
+		Angle: 180,
+		Stops: []ui.GradientStop{
+			{Color: ui.RGBA(accent.R, accent.G, accent.B, 0.20), At: 0},
+			{Color: ui.RGBA(accent.R, accent.G, accent.B, 0.01), At: 1},
+		},
+	})
+	p.StrokePath(curve, 2.2, tk.Ink)
+
+	// The points are what a learner rests the pointer on; today's is warm,
+	// because it is the one day that can still be acted on.
+	for i, q := range pts {
+		dot := circlePath(q[0], q[1], 3.4)
+		col := tk.Surface
+		if i == 0 {
+			col = tk.Warm
+		}
+		p.FillPath(dot, col)
+		p.StrokePath(circlePath(q[0], q[1], 3.4), 1.6, tk.Ink)
+	}
+}
+
+// sampledCurve is the smooth line as points, for filling the area under it.
+func sampledCurve(pts [][2]float32) [][2]float32 {
+	if len(pts) < 2 {
+		return pts
+	}
+	out := make([][2]float32, 0, len(pts)*12)
+	for i := 0; i < len(pts)-1; i++ {
+		p0 := pts[max(i-1, 0)]
+		p1, p2 := pts[i], pts[i+1]
+		p3 := pts[min(i+2, len(pts)-1)]
+		for step := 0; step < 12; step++ {
+			t := float32(step) / 12
+			t2, t3 := t*t, t*t*t
+			x := 0.5 * (2*p1[0] + (-p0[0]+p2[0])*t + (2*p0[0]-5*p1[0]+4*p2[0]-p3[0])*t2 + (-p0[0]+3*p1[0]-3*p2[0]+p3[0])*t3)
+			y := 0.5 * (2*p1[1] + (-p0[1]+p2[1])*t + (2*p0[1]-5*p1[1]+4*p2[1]-p3[1])*t2 + (-p0[1]+3*p1[1]-3*p2[1]+p3[1])*t3)
+			out = append(out, [2]float32{x, y})
+		}
+	}
+	out = append(out, pts[len(pts)-1])
+	return out
+}
+
+// smoothLine turns the sampled points into a path.
+func smoothLine(pts [][2]float32) *ui.Path {
+	sampled := sampledCurve(pts)
+	if len(sampled) == 0 {
+		return &ui.Path{}
+	}
+	path := (&ui.Path{}).MoveTo(sampled[0][0], sampled[0][1])
+	for _, q := range sampled[1:] {
+		path.LineTo(q[0], q[1])
+	}
+	return path
+}
+
+// circlePath is a dot for a chart point.
+func circlePath(cx, cy, r float32) *ui.Path {
+	path := &ui.Path{}
+	const steps = 16
+	for i := 0; i <= steps; i++ {
+		a := float32(i) / steps * 2 * math.Pi
+		x, y := cx+r*float32(math.Cos(float64(a))), cy+r*float32(math.Sin(float64(a)))
+		if i == 0 {
+			path.MoveTo(x, y)
+		} else {
+			path.LineTo(x, y)
+		}
+	}
+	return path.Close()
 }
 
 // dueRow is one word waiting for review, with how well it is held and how
@@ -180,30 +377,59 @@ func (a *App) stats(c *ui.Context, tk design.Palette) {
 			})
 
 			ui.Row(c).FillWidth().Gap(10).Children(func() {
-				a.bigStat(c, tk, itoa(a.Prog.Streak), "连续天数")
-				a.bigStat(c, tk, itoa(a.Prog.KnownCount()), "学过的词")
-				a.bigStat(c, tk, itoa(a.Prog.TotalReviews()), "复习次数")
+				a.bigStat(c, tk, itoa(a.Prog.Streak), "连续天数", nil)
+				// The count and the page it opens must agree, so both come
+				// from the same learned list rather than from two tallies.
+				a.bigStat(c, tk, itoa(len(a.Prog.Learned(now))), "学过的词", func() {
+					a.openWords(0)
+				})
+				a.bigStat(c, tk, itoa(a.Prog.TotalReviews()), "复习次数", nil)
 				// No answers yet is not zero percent right: leave the
 				// slot empty until there is something to measure.
 				acc := "—"
 				if reviews := a.Prog.TotalReviews(); reviews > 0 {
 					acc = itoa(int(math.Round(float64(a.Prog.Accuracy()*100)))) + "%"
 				}
-				a.bigStat(c, tk, acc, "正确率")
+				a.bigStat(c, tk, acc, "正确率", nil)
 			})
 
 			a.heatmap(c, tk, now)
+			// Overview first, then the one thing on this page that is a
+			// to-do: what the vocabulary looks like, then what to shore up.
 			a.mastery(c, tk, now)
 		})
 	})
 }
 
-func (a *App) bigStat(c *ui.Context, tk design.Palette, value, label string) {
-	ui.Column(c).Grow(1).Basis(0).Padding(16).Radius(design.RadiusCard).
-		Background(tk.Surface).Border(1, tk.Border).Gap(2).Children(func() {
-		text(c, value, 26, 700, tk.Text)
-		text(c, label, design.SizeCaption, 400, tk.Faint)
+// bigStat is one number on the record. With a door, it is a tap: the
+// number is not the point, the words behind it are.
+func (a *App) bigStat(c *ui.Context, tk design.Palette, value, label string, open func()) {
+	// A column, not a tap row: the label belongs under the number, and a
+	// row would put it beside the chevron and break it across lines.
+	box := ui.Column(c)
+	if open != nil {
+		box.OnClick(func() {})
+		box.Cursor(ui.CursorPointer)
+	}
+	box.Grow(1).Basis(0).Padding(16).Radius(design.RadiusCard).
+		Background(tk.Surface).Border(1, tk.Border).Gap(2)
+	if open != nil && box.Hovered() {
+		box.Background(box.AnimateColor("bg", tk.Raised, design.Cross))
+		box.BorderColor(tk.BorderStrong)
+	}
+	box.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			text(c, value, 26, 700, tk.Text)
+			if open != nil {
+				ui.Spacer(c).Grow(1)
+				ui.Icon(c, lucide.ChevronRight()).FontSize(14).TextColor(tk.Faint)
+			}
+		})
+		text(c, label, design.SizeCaption, 400, tk.Faint).SingleLine().NoWrap()
 	})
+	if open != nil && box.Clicked() {
+		open()
+	}
 }
 
 // heatmap is a quarter of days, one square a day, darker for more work. It
@@ -275,22 +501,7 @@ func monthName(m time.Month) string {
 // mastery shows the vocabulary as four buckets, because the shape of what
 // is known matters more than the count.
 func (a *App) mastery(c *ui.Context, tk design.Palette, now time.Time) {
-	buckets := [4]int{}
-	for _, c := range a.Prog.Cards {
-		if c.State == domain.StateNew {
-			continue
-		}
-		switch {
-		case c.RetrievabilityAt(now) < 0.6:
-			buckets[0]++
-		case c.Reps < 3:
-			buckets[1]++
-		case c.Stability < 14:
-			buckets[2]++
-		default:
-			buckets[3]++
-		}
-	}
+	buckets := a.Prog.StageCounts(now)
 	total := 0
 	for _, n := range buckets {
 		total += n
@@ -302,7 +513,9 @@ func (a *App) mastery(c *ui.Context, tk design.Palette, now time.Time) {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			text(c, "词汇状态", design.SizeCaption, 600, tk.Muted)
 			ui.Spacer(c).Grow(1)
-			text(c, "共 "+itoa(total)+" 个", design.SizeMicro, 400, tk.Faint)
+			if _, clicked := tagButton(c, tk, "masteryall", "查看全部", lucide.ChevronRight()); clicked {
+				a.openWords(0)
+			}
 		})
 		if total == 0 {
 			text(c, "还没有学过任何词。", design.SizeCallout, 400, tk.Faint)
@@ -316,37 +529,26 @@ func (a *App) mastery(c *ui.Context, tk design.Palette, now time.Time) {
 					continue
 				}
 				seg := ui.Box(c).Height(12).WidthPercent(float32(n) / float32(total) * 100)
-				// The ramp runs from ghost to solid as the memory
-				// settles, so the strongest quarter of the vocabulary is
-				// the one the eye lands on. The weakest is the lightest
-				// because it is the least held, not the least important.
-				switch i {
-				case 0:
-					seg.Background(tk.Text).Opacity(0.16)
-				case 1:
-					seg.Background(tk.Text).Opacity(0.38)
-				case 2:
-					seg.Background(tk.Text).Opacity(0.62)
-				default:
-					seg.Background(tk.Text)
-				}
+				// The four fixed stage colours, in order. They mean the
+				// same thing on every page that shows a word's state.
+				seg.Background(design.StageColor(tk.Dark, i)).Opacity(0.9)
 			}
 		})
+		// Each name is a door to those words: the bucket is only useful
+		// if a learner can step into it and work.
 		ui.Row(c).FillWidth().Gap(16).Children(func() {
-			labels := []string{"待加固", "初识", "熟练", "稳固"}
-			for i, name := range labels {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					dot := ui.Box(c).Size(8, 8).Radius(4).Background(tk.Text)
-					switch i {
-					case 0:
-						dot.Opacity(0.16)
-					case 1:
-						dot.Opacity(0.38)
-					case 2:
-						dot.Opacity(0.62)
-					}
-					text(c, name+" "+itoa(buckets[i]), design.SizeMicro, 500, tk.Faint)
+			for i, name := range domain.StageNames {
+				d := tap(c).Row().AlignItems(ui.Center).Gap(6).Padding(4, 6).Radius(6)
+				if d.Hovered() {
+					d.Background(d.AnimateColor("bg", tk.Well, design.Cross))
+				}
+				d.Children(func() {
+					ui.Box(c).Size(8, 8).Radius(4).Background(design.StageColor(tk.Dark, i))
+					text(c, name+" "+itoa(buckets[i]), design.SizeMicro, 500, design.StageColor(tk.Dark, i))
 				})
+				if d.Clicked() {
+					a.openWords(i + 1)
+				}
 			}
 		})
 	})

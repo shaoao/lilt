@@ -49,6 +49,90 @@ func pressPose(e ui.Element) {
 	e.AnimatePose(ui.Pose{Scale: scale}, design.Snap)
 }
 
+// tap makes an element a pointer target without giving it the keyboard
+// focus. A lesson's options and speakers are answered with the mouse or
+// with 1–8 and Space; a mouse click must not leave Space meaning "press
+// the thing I just clicked again", which would make the key that means
+// continue play a word instead.
+func tap(c *ui.Context) ui.Element {
+	e := ui.Row(c)
+	e.OnClick(func() {})
+	e.Cursor(ui.CursorPointer)
+	return e
+}
+
+// keycap draws a key the way a keyboard draws it: a small raised cap with
+// a hairline and a shadow along its bottom edge, so a hint reads as a key
+// to press rather than as another word in the sentence.
+func keycap(c *ui.Context, tk design.Palette, key string) ui.Element {
+	bg := tk.Raised
+	if tk.Dark {
+		bg = ui.RGB(30, 30, 33)
+	} else {
+		bg = ui.RGB(255, 255, 255)
+	}
+	k := ui.Box(c).Height(20).PaddingX(6).Radius(5).Center()
+	k.Background(bg).Border(1, tk.Border)
+	if !tk.Dark {
+		k.Shadow(0, 1, 0, 0, ui.RGBA(0, 0, 0, 0.08))
+	}
+	k.Children(func() {
+		text(c, key, 10, 600, tk.Muted).LetterSpacing(0.2)
+	})
+	return k
+}
+
+// keyHint is the shortcut written under the one action on the screen: the
+// keycaps, then what they do. It is quiet enough to be read only when
+// looked for, which is what a hint should be.
+func keyHint(c *ui.Context, tk design.Palette, keys []string, label string) {
+	ui.Row(c).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Gap(6).Children(func() {
+		for _, k := range keys {
+			keycap(c, tk, k)
+		}
+		if label != "" {
+			text(c, label, design.SizeMicro, 400, tk.Faint)
+		}
+	})
+}
+
+// smallTip is a tip at caption size. The theme's own tip is sized for a
+// line of prose; a one-word label should arrive in a small box, not one
+// twice its size.
+func smallTip(c *ui.Context, tk design.Palette, anchor ui.Element, label string) {
+	ui.TooltipBase(c, anchor, func(tip ui.Element) {
+		tip.Padding(4, 9).Radius(7).Background(tk.Ink).Border(0, ui.Transparent)
+		if !tk.Dark {
+			tip.Shadow(0, 4, 12, -3, ui.RGBA(0, 0, 0, 0.24))
+		}
+		tip.Children(func() {
+			text(c, label, 11, 500, tk.InkText)
+		})
+	})
+}
+
+// tagButton is a small label that opens something, drawn as a tag rather
+// than a primary control: it is an aside to the page's one action, and it
+// should read as one. It has no border: a hairline around a label this size
+// makes an aside look like a second button competing with the action.
+func tagButton(c *ui.Context, tk design.Palette, key, label string, icon *ui.SVG) (ui.Element, bool) {
+	b := ui.ButtonBase(c).Key(key).Height(28).PaddingX(10).Radius(9).
+		Row().AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer)
+	bg := tk.Well
+	if b.Hovered() {
+		bg = tk.Raised
+	}
+	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	pressPose(b)
+	b.Children(func() {
+		if icon != nil {
+			ui.Icon(c, icon).FontSize(11).TextColor(tk.Muted)
+		}
+		text(c, label, design.SizeMicro, 600, tk.Muted)
+	})
+	return b, b.Clicked()
+}
+
 // primary is the one solid button: ink, the wrong way round from the page.
 func primary(c *ui.Context, tk design.Palette, label string, enabled bool) (ui.Element, bool) {
 	return primaryAt(c, tk, label, enabled, 52)
@@ -79,7 +163,10 @@ func primaryAt(c *ui.Context, tk design.Palette, label string, enabled bool, hei
 func quiet(c *ui.Context, tk design.Palette, label string) (ui.Element, bool) {
 	b := ui.ButtonBase(c).Height(52).PaddingX(24).Radius(16).
 		Row().AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
-	b.Border(1, tk.Border).Background(tk.Surface).BorderColor(b.AnimateColor("bd", tk.Border, design.Cross))
+	b.Background(tk.Well)
+	if b.Hovered() {
+		b.Background(b.AnimateColor("bg", tk.Raised, design.Cross))
+	}
 	pressPose(b)
 	b.Children(func() { text(c, label, design.SizeCallout, 500, tk.Text) })
 	return b, b.Clicked()
@@ -305,11 +392,15 @@ func check(c *ui.Context, tk design.Palette, size float32, shown bool, col ui.Co
 // speaker is the play-a-word button. It is deliberately large and round:
 // hearing the word is the one thing a learner reaches for constantly, and
 // it should never be a small target.
+//
+// It is a tap rather than a button, because a focused button takes Space:
+// a learner who clicked the speaker and then pressed Space to continue
+// would hear the word again instead of moving on.
 func speakerButton(c *ui.Context, tk design.Palette, size float32) (ui.Element, bool) {
-	b := ui.ButtonBase(c).Size(size, size).Radius(size / 2).Center().Cursor(ui.CursorPointer)
-	b.Border(1, tk.Border).Background(tk.Surface)
+	b := tap(c).Size(size, size).Radius(size / 2).Center()
+	b.Background(tk.Well)
 	if b.Hovered() {
-		b.BorderColor(tk.BorderStrong)
+		b.Background(b.AnimateColor("bg", tk.Raised, design.Cross))
 	}
 	// A press gives the icon a small, dry squeeze: the sound is the
 	// feedback, so the motion only has to acknowledge the touch.
@@ -395,9 +486,9 @@ func optionN(c *ui.Context, tk design.Palette, key any, label, sub string, st Ti
 	// centred row moves with the length of the text, and four numbers at
 	// four different heights is a list that cannot be scanned with the eye
 	// or answered with the fingers without looking down.
-	t := ui.ButtonBase(c).Key(key).Height(height).PaddingX(14).PaddingY(8).
+	t := tap(c).Key(key).Height(height).PaddingX(14).PaddingY(8).
 		Radius(design.RadiusField).Row().AlignItems(ui.Center).Justify(ui.Start).
-		Gap(12).Cursor(ui.CursorPointer)
+		Gap(12)
 
 	bg, bd, fg := tk.Surface, tk.Border, tk.Text
 	mark := ui.Color{}
@@ -467,9 +558,14 @@ func optionN(c *ui.Context, tk design.Palette, key any, label, sub string, st Ti
 			})
 		}
 		ui.Column(c).Gap(2).Grow(1).Basis(0).AlignItems(ui.Start).Children(func() {
-			text(c, label, design.SizeBody, 500, fg).TextAlign(ui.Start)
+			// A meaning is allowed two lines and no more: a dictionary
+			// entry that runs to five lines makes four options four
+			// different heights, and a board of them cannot be scanned.
+			text(c, label, design.SizeBody, 500, fg).TextAlign(ui.Start).
+				MaxLines(2).Ellipsis("…").LineHeight(1.22)
 			if sub != "" {
-				text(c, sub, design.SizeCaption, 400, tk.Faint).TextAlign(ui.Start)
+				text(c, sub, design.SizeCaption, 400, tk.Faint).TextAlign(ui.Start).
+					MaxLines(1).Ellipsis("…")
 			}
 		})
 		if mark != (ui.Color{}) {

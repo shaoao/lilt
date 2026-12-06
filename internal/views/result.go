@@ -18,14 +18,23 @@ import (
 func (a *App) resultView(c *ui.Context, tk design.Palette) {
 	r := a.result
 	ui.Column(c).Fill().Background(tk.Bg).Children(func() {
-		ink(c, tk, r.At)
+		// A practice run is not a lesson: a burst of paper belongs to
+		// finishing something new, and it is also the most expensive thing
+		// on the page, which a page reached often should not pay for.
+		if r.LessonID != "review" {
+			ink(c, tk, r.At)
+		}
 
 		ui.Box(c).Grow(1).Basis(0).Center().Children(func() {
 			col := ui.Column(c).MaxWidth(560).PaddingX(24).Gap(26).AlignItems(ui.Center)
 			design.RiseIn(c, col)
 			col.Children(func() {
 				ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					text(c, "课时完成", design.SizeCaption, 600, tk.Faint).LetterSpacing(1.2)
+					complete := "课时完成"
+					if r.LessonID == "review" {
+						complete = "练习完成"
+					}
+					text(c, complete, design.SizeCaption, 600, tk.Faint).LetterSpacing(1.2)
 					text(c, r.Title, design.SizeTitle, 700, tk.Text).TextAlign(ui.Center)
 					if r.Perfect {
 						pill(c, tk, "全对", lucide.Check(), tk.Success, tk.SuccessTint)
@@ -74,6 +83,12 @@ func (a *App) resultView(c *ui.Context, tk design.Palette) {
 							}
 						})
 					})
+				}
+
+				// A practice run's own result: which words are still wet,
+				// and the quiet fact that the schedule took the rest.
+				if r.LessonID == "review" {
+					a.practiceCard(c, tk, r)
 				}
 
 				a.resultActions(c, tk)
@@ -156,8 +171,48 @@ func (a *App) statCell(c *ui.Context, tk design.Palette, value, label string) {
 		})
 }
 
-// resultActions offers the next lesson first, because that is what a
-// learner who just finished one is most likely to want.
+// practiceCard is the end of a review run, told in words rather than in a
+// score: what is still soft, and that the schedule has already taken the
+// rest into account. It is what makes the page useful instead of merely
+// final.
+func (a *App) practiceCard(c *ui.Context, tk design.Palette, r *Result) {
+	now := time.Now()
+	box := ui.Column(c).FillWidth().Padding(16).Radius(design.RadiusCard).
+		Background(tk.Surface).Border(1, tk.Border).Gap(8)
+	design.RiseIn(c, box)
+	box.Children(func() {
+		if len(r.Wrong) == 0 {
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Icon(c, lucide.Check()).FontSize(15).TextColor(tk.Success)
+				text(c, "这次全都记住了", design.SizeBody, 600, tk.Text)
+			})
+			text(c, "它们会按记忆曲线在合适的时候回来，不用现在再管。",
+				design.SizeCaption, 400, tk.Muted)
+			return
+		}
+		text(c, "还要再看一眼的 "+itoa(len(r.Wrong))+" 个词", design.SizeBody, 600, tk.Text)
+		ui.Row(c).Wrap().Gap(6).Children(func() {
+			for i, id := range r.Wrong {
+				if i >= 12 {
+					break
+				}
+				w := domain.MustWord(id)
+				stage := a.Prog.Card(id).Stage(now)
+				ui.Row(c).Height(28).PaddingX(10).Radius(8).
+					AlignItems(ui.Center).Gap(6).Background(tk.Well).Children(func() {
+					text(c, w.EN, design.SizeCaption, 600, tk.Text)
+					text(c, domain.StageNames[stage], design.SizeMicro, 500, tk.Faint)
+				})
+			}
+		})
+		text(c, "已经按这次的答题重新安排了下一次出现的时间。",
+			design.SizeMicro, 400, tk.Faint)
+	})
+}
+
+// resultActions is the way off the result screen. There is exactly one way
+// out: a page that offers the same door twice makes a learner stop and
+// compare two buttons that do the same thing.
 func (a *App) resultActions(c *ui.Context, tk design.Palette) {
 	// The row is built from a copy: leaving the screen clears a.result
 	// halfway through this function, and reading it afterwards used to
@@ -166,31 +221,52 @@ func (a *App) resultActions(c *ui.Context, tk design.Palette) {
 	if r == nil {
 		return
 	}
+	practice := r.LessonID == "review"
 	next, hasNext := domain.NextLesson(r.LessonID)
 	ui.Row(c).FillWidth().Gap(10).Children(func() {
-		if _, ok := quiet(c, tk, "回到路径"); ok {
-			a.result = nil
-			a.goHome()
-		}
-		// The words just missed, offered straight back. A result screen
-		// that only says "next lesson" makes a learner carry the misses
-		// to tomorrow; these are the ones worth five more minutes now.
-		if ids := r.Wrong; len(ids) > 0 && r.LessonID != "review" {
-			if _, ok := quiet(c, tk, "重练 "+itoa(len(ids))+" 个错词"); ok {
+		// Practicing the misses is not an exit; it is the useful thing to
+		// do next, offered quietly beside the way out.
+		if ids := r.Wrong; len(ids) > 0 {
+			label := "重练 " + itoa(len(ids)) + " 个错词"
+			if practice {
+				label = "再练 " + itoa(len(ids)) + " 个"
+			}
+			if _, ok := quiet(c, tk, label); ok {
 				a.startPractice(ids, "重练错词")
 			}
 		}
-		if hasNext && r.LessonID != "review" {
+
+		switch {
+		case practice:
+			// Back to the queue it came from, not to the path: the
+			// learner interrupted a review sitting, not a lesson.
+			btn, clicked := primary(c, tk, "回到复习", true)
+			btn.Grow(1)
+			if clicked {
+				a.result = nil
+				a.goTo(ScreenReview)
+			}
+		case hasNext:
 			btn, clicked := primary(c, tk, "下一课 · "+next.Title, true)
 			btn.Grow(1)
 			if clicked {
 				a.result = nil
 				a.startLesson(next.ID)
 			}
-		} else {
+		default:
 			btn, clicked := primary(c, tk, "回到路径", true)
 			btn.Grow(1)
 			if clicked {
+				a.result = nil
+				a.goHome()
+			}
+		}
+
+		// A lesson that has a next lesson still needs a way home, but it
+		// must not be the same words as the big button. It is a quiet
+		// arrow back to the path, and only when the primary goes on.
+		if !practice && hasNext {
+			if _, ok := quiet(c, tk, "回到路径"); ok {
 				a.result = nil
 				a.goHome()
 			}

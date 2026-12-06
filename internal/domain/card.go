@@ -168,6 +168,30 @@ func (c Card) Overdue(now time.Time) (bool, time.Duration) {
 	return d >= 0, d
 }
 
+// StageNames are the four buckets a learned word is counted in, from the
+// one most at risk to the one most settled.
+var StageNames = [4]string{"待加固", "初识", "熟练", "稳固"}
+
+// Stage is how well a card is held, as one of the four buckets. It looks
+// at what the memory model already knows rather than at a second score:
+// recall below the target is 待加固, a word still early in its reviews is
+// 初识, one with a month of stability 稳固, and the rest 熟练.
+func (c Card) Stage(now time.Time) int {
+	if c.State == StateNew {
+		return 0
+	}
+	switch {
+	case c.RetrievabilityAt(now) < 0.6:
+		return 0
+	case c.Reps < 3:
+		return 1
+	case c.Stability < 14:
+		return 2
+	default:
+		return 3
+	}
+}
+
 // initialDifficulty is FSRS's D0 for a first grade.
 func initialDifficulty(g Rating) float64 {
 	d := fsrsWeights[4] - math.Exp(fsrsWeights[5]*(float64(g)-1)) + 1

@@ -272,6 +272,12 @@ func plan(words []string, prog *Progress, now time.Time, seed int, withIntro boo
 	// times, and it spreads the repetitions out, which is the condition
 	// under which repetition actually helps.
 	perWord := make([][]Exercise, 0, len(words))
+	// Every new word is introduced before any of them is tested. Meeting
+	// the whole set first is what makes the practice afterwards read as
+	// "these five words" rather than as a run of unrelated sentences, and
+	// it is the cheap part of a lesson: a card to look at, not a question
+	// to get wrong.
+	intros := make([]Exercise, 0, len(words))
 	n := 0
 
 	for i, id := range words {
@@ -305,9 +311,9 @@ func plan(words []string, prog *Progress, now time.Time, seed int, withIntro boo
 		}
 
 		var run []Exercise
-		if withIntro && tier == 0 && i < 2 {
+		if withIntro && tier == 0 {
 			if ex, ok := buildExercise(KindIntro, w, seed+n*13); ok {
-				run = append(run, ex)
+				intros = append(intros, ex)
 				n++
 			}
 		}
@@ -335,7 +341,7 @@ func plan(words []string, prog *Progress, now time.Time, seed int, withIntro boo
 			break
 		}
 	}
-	return spreadApart(out)
+	return spreadApart(append(intros, out...))
 }
 
 // spreadApart moves a question that ended up immediately after another
@@ -516,6 +522,7 @@ func buildExercise(k Kind, w Word, seed int) (Exercise, bool) {
 		ex.Head = w.ZH
 		ex.Sub = w.POS + " · " + w.IPA
 		ex.AnswerText = w.EN
+		ex.Say = w.EN
 	case KindFill:
 		blanked, ok := blank(w.Example, w.EN)
 		if !ok {

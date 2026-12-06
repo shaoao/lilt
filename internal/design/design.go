@@ -105,6 +105,44 @@ func Light() Palette {
 	}
 }
 
+// Stage colours are the one place the interface spends colour on state.
+// They are fixed for good: 待加固 is warm, 初识 blue, 熟练 green and 稳固
+// violet, in both appearances. Reusing the same four everywhere a word's
+// stage is shown is what makes the colours readable without a legend.
+var (
+	stageLight = [4]ui.Color{
+		ui.RGB(191, 76, 36),
+		ui.RGB(33, 96, 200),
+		ui.RGB(28, 128, 68),
+		ui.RGB(109, 64, 191),
+	}
+	stageDark = [4]ui.Color{
+		ui.RGB(255, 138, 92),
+		ui.RGB(106, 165, 255),
+		ui.RGB(74, 222, 128),
+		ui.RGB(183, 156, 255),
+	}
+)
+
+// StageColor is the fixed colour of a stage: 0 待加固, 1 初识, 2 熟练,
+// 3 稳固.
+func StageColor(dark bool, stage int) ui.Color {
+	s := min(max(stage, 0), 3)
+	if dark {
+		return stageDark[s]
+	}
+	return stageLight[s]
+}
+
+// StageTint is the same colour at the weight of a background.
+func StageTint(dark bool, stage int) ui.Color {
+	c := StageColor(dark, stage)
+	if dark {
+		return ui.RGBA(c.R, c.G, c.B, 0.16)
+	}
+	return ui.RGBA(c.R, c.G, c.B, 0.11)
+}
+
 // For returns the palette of an appearance.
 func For(dark bool) Palette {
 	if dark {
@@ -143,6 +181,10 @@ func (p Palette) Theme() *ui.Theme {
 		Radius:          12,
 		Spacing:         4,
 		FontSize:        15,
+		// A tip that waits less than half a second still reads as a
+		// deliberate rest rather than a jitter, and the words under a
+		// sentence are meant to be looked up while reading it.
+		TooltipDelay: 420 * time.Millisecond,
 	}
 }
 
