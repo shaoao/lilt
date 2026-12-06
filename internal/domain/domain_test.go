@@ -363,6 +363,34 @@ func TestDueFollowsTheClock(t *testing.T) {
 	}
 }
 
+// TestDueOrderIsStable pins the order of words that come due together.
+// They arrive in one sitting and share an overdue time; without a second
+// key the order followed the map and changed on every redraw, which made a
+// list of due words visibly jump while it was being read.
+func TestDueOrderIsStable(t *testing.T) {
+	now := time.Now()
+	prog := NewProgress(now)
+	for _, id := range []string{"water", "book", "time", "house", "day", "word"} {
+		prog.RecordAnswer(Answer{WordID: id, Rating: Good, Correct: true, FirstTry: true, At: now}, now)
+	}
+	later := now.Add(48 * time.Hour)
+	want := prog.DueIDs(later, 50)
+	if len(want) < 3 {
+		t.Fatalf("only %d due words, wanted several", len(want))
+	}
+	for i := 0; i < 30; i++ {
+		got := prog.DueIDs(later, 50)
+		if len(got) != len(want) {
+			t.Fatalf("order length changed: %v then %v", want, got)
+		}
+		for j := range got {
+			if got[j] != want[j] {
+				t.Fatalf("due order changed at %d: %v then %v", j, want, got)
+			}
+		}
+	}
+}
+
 // TestStreakCountsDaysInARow checks the streak survives a day boundary and
 // resets after a gap.
 func TestStreakCountsDaysInARow(t *testing.T) {

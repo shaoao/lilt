@@ -298,7 +298,7 @@ func (a *App) wordDetails(c *ui.Context, tk design.Palette, w domain.Word, cw do
 	ui.Column(c).FillWidth().Padding(4, 14, 14, 14).Gap(10).Children(func() {
 		if w.Example != "" {
 			ui.Column(c).Gap(3).Padding(10, 12).Radius(10).Background(tk.Well).Children(func() {
-				a.englishLine(c, tk, w.Example, design.SizeCallout, 400, tk.Text)
+				a.englishLine(c, tk, w.Example, design.SizeCallout, 400, tk.Text, "words:"+w.EN)
 				if w.ExampleZH != "" {
 					text(c, w.ExampleZH, design.SizeCaption, 400, tk.Muted)
 				}

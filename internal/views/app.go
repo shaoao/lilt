@@ -135,7 +135,11 @@ type App struct {
 
 	// hoverSaid is the word a lookup card last read aloud, so resting on a
 	// word says it once rather than on every frame the card is drawn.
+	// hoverKey and hoverAt give the pointer an intent period: passing over a
+	// word on the way somewhere else must not make the app talk.
 	hoverSaid string
+	hoverKey  string
+	hoverAt   time.Time
 
 	// frameAt is when the frame being drawn began. The key that submits a
 	// typed answer and the key that continues past the verdict can be the
@@ -147,8 +151,11 @@ type App struct {
 	// to, and the moment it may close. It lives at window level so it is
 	// not clipped by the sentence's card and can be entered by the
 	// pointer, which a tooltip cannot be.
-	lookupOn     bool
-	lookupHit    domain.Hit
+	lookupOn  bool
+	lookupHit domain.Hit
+	// lookupKey is the one occurrence the card belongs to. A sentence with
+	// the same word twice must mark only the word under the pointer.
+	lookupKey    string
 	lookupAnchor ui.Rect
 	lookupUntil  time.Time
 	lookupH      float32
@@ -237,8 +244,11 @@ type App struct {
 
 	// labScroll keeps the kind test bench where it was left.
 	labScroll ui.ScrollState
-	// accentMore reveals the custom palette.
-	accentMore bool
+	// accentPop is the colour picker, and accentPopAt is the control it
+	// opened under. It is drawn at window level so the scroll cannot clip
+	// it.
+	accentPop   bool
+	accentPopAt ui.Rect
 
 	// matchAt is when the last pair of a matching board was made. The
 	// board is held for a beat after it, so the four pairs are seen
@@ -254,11 +264,29 @@ type App struct {
 	// runAt is when the count last reached a milestone, so the banner can
 	// show for a moment and then leave without needing a timer of its own.
 	runAt time.Time
+
+	// The review deck: a small stack of the words about to come, browsed
+	// in silence. deckIdx is the top card; deckPhase 1 is the card leaving;
+	// deckPrevStage walks a card back in from the left.
+	deckIdx       int
+	deckLen       int
+	deckIDs       []string
+	deckAt        time.Time
+	deckFlyAt     time.Time
+	deckPhase     int
+	deckPrevAt    time.Time
+	deckPrevStage int
+	deckPress     bool
+	deckDrag      bool
+	deckPressX    float32
+	deckDX        float32
+	deckVX        float32
+	deckLastAt    time.Time
 }
 
 // matchHold is how long a finished matching board stays on screen before it
 // is judged.
-const matchHold = 480 * time.Millisecond
+const matchHold = 680 * time.Millisecond
 
 // New builds the app around a learner's history.
 func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.Speaker) *App {
@@ -318,11 +346,12 @@ func (a *App) View(c *ui.Context) {
 	// contraction has played, so every frame of the exit still has a page
 	// to draw and its pose stays applied.
 	if a.exiting {
-		if time.Since(a.exitAt) >= 240*time.Millisecond {
+		if time.Since(a.exitAt) >= 170*time.Millisecond {
 			a.leaving = true
-		} else {
-			c.AnimationFrame()
 		}
+		// The contraction is a pose the compositor runs; rebuilding the
+		// page on every frame of it only made leaving feel slow. One frame
+		// lands at the end to clear the session.
 		a.lesson(c, tk)
 		a.lookupLayer(c, tk)
 		return
@@ -575,6 +604,7 @@ func (a *App) goTo(s Screen) {
 		return
 	}
 	a.lookupOn = false
+	a.resetDeck()
 	a.hist = append(a.hist, a.screen)
 	if len(a.hist) > 24 {
 		a.hist = a.hist[len(a.hist)-24:]
@@ -588,6 +618,7 @@ func (a *App) back() {
 		return
 	}
 	a.lookupOn = false
+	a.resetDeck()
 	a.screen = a.hist[len(a.hist)-1]
 	a.hist = a.hist[:len(a.hist)-1]
 }
@@ -598,6 +629,7 @@ func (a *App) back() {
 func (a *App) goHome() {
 	a.screen = ScreenHome
 	a.hist = nil
+	a.resetDeck()
 }
 
 // save writes the learner's history.
@@ -860,6 +892,23 @@ func (a *App) playThrough() {
 // DebugAccent sets the emphasis colour for the screenshot harness.
 func (a *App) DebugAccent(key string) {
 	a.Prog.Settings.Accent = key
+}
+
+// DebugBuilt places the first few pieces of a build exercise, for the
+// screenshot harness: fixed slots only show once something has been taken.
+func (a *App) DebugBuilt(n int) {
+	s := a.sess
+	if s == nil {
+		return
+	}
+	ex, ok := s.Current()
+	if !ok || len(ex.Tokens) == 0 {
+		return
+	}
+	s.Built = nil
+	for i := 0; i < n && i < len(ex.Tokens); i++ {
+		s.Built = append(s.Built, i)
+	}
 }
 
 // DebugUnit opens a unit by index for the screenshot harness.

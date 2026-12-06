@@ -629,7 +629,7 @@ func TestAMistakeInAMatchingBoardIsNotAFailure(t *testing.T) {
 
 	// The board is held for a beat before it is judged, so the last pair is
 	// seen landing; that hold is what these frames are for.
-	for i := 0; i < 8; i++ {
+	for i := 0; i < 10; i++ {
 		tt.Frame()
 		time.Sleep(90 * time.Millisecond)
 	}

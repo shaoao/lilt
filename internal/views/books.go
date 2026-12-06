@@ -577,7 +577,7 @@ func (a *App) allWordsCell(c *ui.Context, tk design.Palette, id string) {
 		if w.Example != "" {
 			// Only the example is a place to look words up: the headword
 			// is already the entry, and hovering it would say nothing new.
-			a.englishLineOne(c, tk, w.Example, design.SizeMicro, 400, tk.Faint)
+			a.englishLineOne(c, tk, w.Example, design.SizeMicro, 400, tk.Faint, "aw:"+w.EN)
 		}
 	})
 }

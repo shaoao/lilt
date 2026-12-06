@@ -32,6 +32,7 @@ func (a *App) settingsPage(c *ui.Context, tk design.Palette) {
 			a.setAbout(c, tk)
 		})
 	})
+	a.accentPicker(c, tk)
 	a.releasesPanel(c, tk)
 }
 
@@ -73,28 +74,140 @@ func (a *App) setAppearance(c *ui.Context, tk design.Palette) {
 	})
 }
 
-// setAccent chooses the colour the primary controls take. The fixed six come
-// first; the palette opens under them for a colour that is not among them.
+// setAccent chooses the colour the primary controls take. The fixed ones
+// sit inline; anything else opens in a small picker under the button, so
+// the settings page never becomes a wall of circles.
 func (a *App) setAccent(c *ui.Context, tk design.Palette) {
 	group(c, tk, "主题强调色", func() {
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(9).Children(func() {
 			for _, acc := range design.Accents {
 				a.accentDot(c, tk, acc.Key, acc.Name)
 			}
-			if _, clicked := tagButton(c, tk, "accentmore", "调色板", nil); clicked {
-				a.accentMore = !a.accentMore
+			more, clicked := tagButton(c, tk, "accentmore", "调色板", nil)
+			if clicked {
+				a.accentPop = !a.accentPop
+				a.accentPopAt = more.Bounds()
 			}
 		})
-		if a.accentMore {
-			ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
-				for _, hex := range design.PaletteChoices {
-					a.accentDot(c, tk, hex, hex)
-				}
-			})
-		}
 		text(c, "强调色用在主按钮、进度条和头像上；对错与阶段颜色不跟着变。",
 			design.SizeMicro, 400, tk.Faint)
 	})
+}
+
+// accentPicker is the small colour box: three groups of hues, plus the last
+// few colours the learner picked. It opens with a short drop and leaves on
+// a copy, so it feels like a drawer rather than a page.
+func (a *App) accentPicker(c *ui.Context, tk design.Palette) {
+	if a.accentPopAt.W <= 0 {
+		return
+	}
+	winW, winH := c.Size()
+	const pw, ph = float32(238), float32(232)
+	x := min(max(a.accentPopAt.X, 12), max(12, winW-pw-12))
+	y := a.accentPopAt.Y + a.accentPopAt.H + 8
+	if y+ph > winH-12 {
+		y = max(12, a.accentPopAt.Y-ph-8)
+	}
+
+	ui.Overlay(c, func() {
+		if !a.accentPop {
+			return
+		}
+		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
+		back.OnClick(func() { a.accentPop = false })
+	})
+	ui.Overlay(c, func() {
+		if !a.accentPop {
+			return
+		}
+		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(pw).Padding(14).Gap(10).
+			Radius(16).Background(tk.Surface).Border(1, tk.Border).Modal()
+		if !tk.Dark {
+			panel.Shadow(0, 20, 48, -18, ui.RGBA(0, 0, 0, 0.28))
+		} else {
+			panel.Shadow(0, 24, 56, -18, ui.RGBA(0, 0, 0, 0.78))
+		}
+		panel.OnClick(func() {})
+		panel.Transition(ui.ElementTransition{
+			ExitDuration: 130 * time.Millisecond,
+			ExitEase:     ui.EaseOut,
+			Exit:         &ui.Motion{Y: -5, Scale: 0.97, Opacity: 0},
+		})
+		design.Enter(c, panel, "accent-pop", ui.Pose{Y: -6, Scale: 0.96, Fade: 1}, design.Settle)
+		panel.Children(func() {
+			text(c, "选择一个颜色", design.SizeMicro, 600, tk.Faint)
+			groups := []struct {
+				name string
+				from int
+			}{
+				{"明亮", 0}, {"柔和", 6}, {"深色", 12},
+			}
+			for _, g := range groups {
+				text(c, g.name, design.SizeMicro, 500, tk.Faint)
+				ui.Row(c).FillWidth().Gap(8).Children(func() {
+					for i := g.from; i < g.from+6; i++ {
+						a.paletteSwatch(c, tk, design.PaletteChoices[i])
+					}
+				})
+			}
+			if recent := a.Prog.Settings.AccentRecent; len(recent) > 0 {
+				ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+				text(c, "最近用过", design.SizeMicro, 500, tk.Faint)
+				ui.Row(c).FillWidth().Gap(8).Children(func() {
+					for _, hex := range recent {
+						a.paletteSwatch(c, tk, hex)
+					}
+				})
+			}
+		})
+	})
+}
+
+// paletteSwatch is one colour in the picker. The chosen one carries a tick
+// on the colour itself, which reads at a glance without a second row of
+// labels.
+func (a *App) paletteSwatch(c *ui.Context, tk design.Palette, hex string) {
+	col, ok := design.AccentColor(tk.Dark, hex)
+	if !ok {
+		return
+	}
+	selected := a.Prog.Settings.Accent == hex
+	b := ui.ButtonBase(c).Key("pal"+hex).Size(24, 24).Radius(12).Center().
+		Cursor(ui.CursorPointer).Background(col)
+	b.Label(hex)
+	if selected {
+		b.Border(2, tk.Text)
+	}
+	pressPose(b)
+	b.Children(func() {
+		if selected {
+			ink := ui.RGB(20, 20, 22)
+			lum := (0.299*float64(col.R) + 0.587*float64(col.G) + 0.114*float64(col.B)) / 255
+			if lum <= 0.62 {
+				ink = ui.RGB(255, 255, 255)
+			}
+			ui.Icon(c, lucide.Check()).FontSize(13).TextColor(ink)
+		}
+	})
+	if b.Clicked() {
+		a.Prog.Settings.Accent = hex
+		a.rememberAccent(hex)
+		a.save()
+		a.accentPop = false
+	}
+}
+
+// rememberAccent keeps the last three picked colours, newest first.
+func (a *App) rememberAccent(hex string) {
+	out := make([]string, 0, 3)
+	out = append(out, hex)
+	for _, old := range a.Prog.Settings.AccentRecent {
+		if old == hex || len(out) >= 3 {
+			continue
+		}
+		out = append(out, old)
+	}
+	a.Prog.Settings.AccentRecent = out
 }
 
 // accentDot is one swatch. It carries the colour itself, a ring when chosen,
@@ -260,47 +373,47 @@ func (a *App) setStudy(c *ui.Context, tk design.Palette) {
 }
 
 // switchRow is a labelled switch with one line of explanation under it.
+//
+// The switch itself follows the platform's own: a small capsule, a white
+// knob that travels the full width, and colour alone for the state. A
+// separate "开/关" label beside it was doing the switch's job twice and made
+// a small control look like a form field.
 func (a *App) switchRow(c *ui.Context, tk design.Palette, v *bool, title, note string) {
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
 			text(c, title, design.SizeBody, 500, tk.Text)
 			text(c, note, design.SizeCaption, 400, tk.Faint)
 		})
-		state := "关"
-		if *v {
-			state = "开"
-		}
-		text(c, state, design.SizeMicro, 600, pick(tk.Muted, tk.Faint, *v))
-		// A switch of the app's own, filled with the learner's accent when
-		// on: a white pill on a white card said neither on nor off without
-		// reading the knob, which is exactly what a switch is meant to save.
-		sw := ui.ButtonBase(c).Key("sw:" + title).Width(46).Height(28).Radius(14).
-			Row().AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		sw := ui.ButtonBase(c).Key("sw:" + title).Width(42).Height(24).Radius(12).
+			Row().AlignItems(ui.Center).Padding(2).Cursor(ui.CursorPointer)
 		sw.Label(title)
 		on := *v
-		track := tk.Well
+		track := tk.Raised
 		if on {
-			track = tk.Accent
+			track = tk.Success
 		}
 		sw.Background(sw.AnimateColor("track", track, design.Cross))
 		pressPose(sw)
 		sw.Children(func() {
-			knobCol := tk.Muted
-			if on {
-				knobCol = tk.AccentText
-			}
 			x := float32(0)
 			if on {
 				x = 18
 			}
-			knob := ui.Box(c).Size(24, 24).Radius(12).Background(knobCol)
-			knob.Shadow(0, 2, 5, -1, ui.RGBA(0, 0, 0, 0.28))
-			knob.Translate(2+knob.AnimateTo("knob:"+title, x, design.Settle), 0)
+			knob := ui.Box(c).Size(20, 20).Radius(10).Background(ui.RGB(255, 255, 255))
+			knob.Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.24))
+			knob.Translate(knob.AnimateTo("knob:"+title, x, design.Settle), 0)
 		})
 		if sw.Clicked() {
 			*v = !*v
 		}
 	})
+}
+
+// DebugAccentPop opens the colour picker for the screenshot harness: the
+// picker otherwise needs a click under its button.
+func (a *App) DebugAccentPop() {
+	a.accentPop = true
+	a.accentPopAt = ui.Rect{X: 444, Y: 381, W: 64, H: 32}
 }
 
 // setBook is the word list the path is walking. Choosing one is a learning

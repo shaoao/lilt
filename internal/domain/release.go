@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.10"
+const Version = "0.1.11"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -47,6 +47,21 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 
 // Releases is the whole list, newest first.
 var Releases = []Release{
+	{
+		Version: "0.1.11",
+		Title:   "顺手的细节",
+		Changes: []Change{
+			{"修复", "同一单词在例句里多处同时高亮的问题修复了，只点亮指针下的那一个，并且只变色，不再加下划线。"},
+			{"修复", "悬停朗读需要停留片刻才出声，鼠标掠过不再误读。"},
+			{"优化", "造句的词片位置固定：取走一个不会把后面的词往前推，放回去也回到原处。"},
+			{"优化", "设置的开关按平台习惯重做：更小、更安静，状态只由颜色和滑块表示。"},
+			{"新功能", "强调色改为弹出式调色板，分三组颜色，并记住最近用过的三个颜色。"},
+			{"新功能", "复习页新增卡片堆：自动轮播、拖动翻页、方向键翻阅，用于快速浏览即将复习的词。"},
+			{"优化", "配对完成时增加一道从上到下的波浪，让完成感更明确。"},
+			{"优化", "退出课时改成更短的收缩淡出，且不再逐帧重建页面，回主页更快。"},
+			{"修复", "到期单词顺序稳定了，不再随着重绘上下跳动。"},
+		},
+	},
 	{
 		Version: "0.1.10",
 		Title:   "顺手的一课",

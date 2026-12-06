@@ -176,8 +176,14 @@ func debug(win *mygo.Window, app *views.App) {
 			app.DebugStreak(v)
 		}
 	}
+	if n, err := strconv.Atoi(os.Getenv("LILT_BUILT")); err == nil && n > 0 {
+		app.DebugBuilt(n)
+	}
 	if os.Getenv("LILT_EXIT") != "" {
 		app.DebugExitAsk()
+	}
+	if os.Getenv("LILT_ACCENTPOP") != "" {
+		app.DebugAccentPop()
 	}
 	if os.Getenv("LILT_WRONG") != "" {
 		app.DebugAnswer(false)

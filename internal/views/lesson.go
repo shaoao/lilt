@@ -301,7 +301,8 @@ func (a *App) lesson(c *ui.Context, tk design.Palette) {
 			*started = true
 			c.Invalidate()
 		} else {
-			root.AnimatePose(ui.Pose{Scale: 0.93, Fade: 1}, design.Cross)
+			root.AnimatePose(ui.Pose{Y: -10, Scale: 0.94, Fade: 1},
+				ui.Animation{Duration: 170 * time.Millisecond, Ease: ui.EaseOut})
 		}
 	}
 	root.Children(func() {
@@ -415,7 +416,7 @@ func (a *App) headword(c *ui.Context, tk design.Palette, word, ipa, say string) 
 	col.Children(func() {
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			head := text(c, word, design.SizeDisplay, 700, tk.Text).LineHeight(1.05)
-			a.hoverWord(c, tk, word, head)
+			a.hoverWord(c, tk, word, "head:"+word, head)
 			if say != "" {
 				spk, ok := speakerButton(c, tk, 40)
 				spk.Label("听发音")
@@ -442,8 +443,19 @@ func (a *App) say(s string) {
 // hoverShown reads a lookup once, when its card appears. The card is built
 // on every frame it shows, so the word is remembered rather than timed:
 // resting on it says it once, and moving to another word says that one.
-func (a *App) hoverShown(hit domain.Hit) {
+func (a *App) hoverShown(c *ui.Context, key string, hit domain.Hit) {
 	if a.Voice == nil || !a.Prog.Settings.SpeakOnHover() {
+		return
+	}
+	now := time.Now()
+	if a.hoverKey != key {
+		a.hoverKey, a.hoverAt, a.hoverSaid = key, now, ""
+	}
+	// Reading a word aloud is a response to resting on it, not to crossing
+	// it. The pointer has to stay for a moment before the app speaks.
+	const intent = 550 * time.Millisecond
+	if now.Sub(a.hoverAt) < intent {
+		c.After(time.Until(a.hoverAt.Add(intent)) + time.Millisecond)
 		return
 	}
 	if a.hoverSaid == hit.Display {
@@ -456,17 +468,17 @@ func (a *App) hoverShown(hit domain.Hit) {
 // hoverWord hangs a lookup off a single word, shown when the pointer rests
 // on it, and reads it once. It is what lets a learner look a word up
 // without leaving the sentence it lives in.
-func (a *App) hoverWord(c *ui.Context, tk design.Palette, token string, e ui.Element) ui.Element {
+func (a *App) hoverWord(c *ui.Context, tk design.Palette, token, key string, e ui.Element) ui.Element {
 	hit, ok := domain.Resolve(token)
 	if !ok || hit.Word.EN == "" {
 		return e
 	}
-	return a.hoverHit(c, tk, hit, e)
+	return a.hoverHit(c, tk, hit, key, e)
 }
 
 // hoverHit is hoverWord for an entry already resolved, which a phrase is:
 // its card belongs to three words at once and cannot be looked up from one.
-func (a *App) hoverHit(c *ui.Context, tk design.Palette, hit domain.Hit, e ui.Element) ui.Element {
+func (a *App) hoverHit(c *ui.Context, tk design.Palette, hit domain.Hit, key string, e ui.Element) ui.Element {
 	if a.sess == nil && !a.dictAll {
 		return e
 	}
@@ -474,24 +486,30 @@ func (a *App) hoverHit(c *ui.Context, tk design.Palette, hit domain.Hit, e ui.El
 	if e.Hovered() {
 		a.lookupOn = true
 		a.lookupHit = hit
+		a.lookupKey = key
 		a.lookupAnchor = e.Bounds()
 		a.lookupUntil = now.Add(220 * time.Millisecond)
-		a.hoverShown(hit)
+		a.hoverShown(c, key, hit)
 		return a.emphasize(e, tk)
 	}
 	// The word stays marked while its card is open, so the card and the
 	// word it belongs to are read as one thing even after the pointer has
-	// moved down into the card.
-	if a.lookupOn && a.lookupHit.Display == hit.Display && now.Before(a.lookupUntil) {
+	// moved down into the card. Only that one occurrence is marked: the
+	// same word elsewhere in the sentence is a different word to point at.
+	if a.lookupOn && a.lookupKey == key && now.Before(a.lookupUntil) {
 		return a.emphasize(e, tk)
+	}
+	if a.hoverKey == key {
+		a.hoverKey, a.hoverSaid = "", ""
 	}
 	return e
 }
 
 // emphasize is the mark on the word being looked up: the one warm colour
-// in a sentence, underlined, so it is clear which word the card explains.
+// in a sentence. It changes only the colour; an underline adds a second
+// edge to a line of text and makes a quiet mark look like a link.
 func (a *App) emphasize(e ui.Element, tk design.Palette) ui.Element {
-	return e.TextColor(tk.Warm).Underline().UnderlineOffset(3)
+	return e.TextColor(tk.Warm)
 }
 
 // lookupLayer draws the lookup card over whatever page is showing. It is
@@ -513,6 +531,7 @@ func (a *App) lookupLayer(c *ui.Context, tk design.Palette) {
 		}
 		if a.sess == nil && !a.dictAll {
 			a.lookupOn = false
+			a.hoverKey, a.hoverSaid = "", ""
 			return
 		}
 		now := time.Now()
@@ -521,6 +540,7 @@ func (a *App) lookupLayer(c *ui.Context, tk design.Palette) {
 			// grace period. Not building the card lets its exit copy
 			// retreat on its own.
 			a.lookupOn = false
+			a.hoverKey, a.hoverSaid = "", ""
 			return
 		}
 		// A frame when the grace runs out, so a still pointer cannot leave
@@ -638,19 +658,19 @@ func (a *App) lookupCard(c *ui.Context, tk design.Palette, hit domain.Hit) {
 // look it up, and the line still wraps like prose. A phrase the table knows
 // is set as one piece, so "look after" is one thing to learn rather than
 // two words that each mean something else.
-func (a *App) englishLine(c *ui.Context, tk design.Palette, s string, size float32, weight int, col ui.Color) ui.Element {
-	return a.englishLineAt(c, tk, s, size, weight, col, true)
+func (a *App) englishLine(c *ui.Context, tk design.Palette, s string, size float32, weight int, col ui.Color, key string) ui.Element {
+	return a.englishLineAt(c, tk, s, size, weight, col, key, true)
 }
 
 // englishLineOne is the same line cut to a single row, for a list where a
 // wrapped sentence would change the height of the row it sits in. The
 // words are still separate targets, so the example stays a thing to look
 // words up in.
-func (a *App) englishLineOne(c *ui.Context, tk design.Palette, s string, size float32, weight int, col ui.Color) ui.Element {
-	return a.englishLineAt(c, tk, s, size, weight, col, false)
+func (a *App) englishLineOne(c *ui.Context, tk design.Palette, s string, size float32, weight int, col ui.Color, key string) ui.Element {
+	return a.englishLineAt(c, tk, s, size, weight, col, key, false)
 }
 
-func (a *App) englishLineAt(c *ui.Context, tk design.Palette, s string, size float32, weight int, col ui.Color, wrap bool) ui.Element {
+func (a *App) englishLineAt(c *ui.Context, tk design.Palette, s string, size float32, weight int, col ui.Color, key string, wrap bool) ui.Element {
 	row := ui.Row(c).FillWidth().Gap(size * 0.28)
 	if wrap {
 		row = row.Wrap().AlignItems(ui.Start).AlignContent(ui.Start)
@@ -663,12 +683,12 @@ func (a *App) englishLineAt(c *ui.Context, tk design.Palette, s string, size flo
 			if n, hit, ok := domain.ResolvePhrase(fields[i:]); ok {
 				span := strings.Join(fields[i:i+n], " ")
 				w := text(c, span, size, weight, col).LineHeight(design.Leading(size))
-				a.hoverHit(c, tk, hit, w)
+				a.hoverHit(c, tk, hit, key+":"+itoa(i), w)
 				i += n
 				continue
 			}
 			w := text(c, fields[i], size, weight, col).LineHeight(design.Leading(size))
-			a.hoverWord(c, tk, fields[i], w)
+			a.hoverWord(c, tk, fields[i], key+":"+itoa(i), w)
 			i++
 		}
 	})
@@ -729,7 +749,7 @@ func (a *App) shIntro(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 		})
 		if w.Example != "" {
 			ui.Column(c).Gap(4).Children(func() {
-				a.englishLine(c, tk, w.Example, design.SizeBody, 400, tk.Text)
+				a.englishLine(c, tk, w.Example, design.SizeBody, 400, tk.Text, "intro:"+ex.ID)
 				text(c, w.ExampleZH, design.SizeCaption, 400, tk.Muted)
 			})
 		}
@@ -751,7 +771,7 @@ func (a *App) shSentence(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 		Background(tk.Surface).Border(1, tk.Border)
 	box.Children(func() {
 		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
-			line := a.englishLine(c, tk, ex.Head, design.SizeHeadline, 500, tk.Text)
+			line := a.englishLine(c, tk, ex.Head, design.SizeHeadline, 500, tk.Text, "sent:"+ex.ID)
 			line.Grow(1).Basis(0)
 			if ex.Say != "" {
 				if _, ok := speakerButton(c, tk, 30); ok {
@@ -797,7 +817,7 @@ func (a *App) shType(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 // able to let the voice say it rather than guess from the shape of the words.
 func (a *App) shFill(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 	ui.Column(c).Gap(8).Children(func() {
-		line := a.englishLine(c, tk, ex.Head, design.SizeTitle, 700, tk.Text)
+		line := a.englishLine(c, tk, ex.Head, design.SizeTitle, 700, tk.Text, "fill:"+ex.ID)
 		_ = line
 		ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
 			if ex.Body != "" {
@@ -897,6 +917,7 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 	}
 	a.dragRects = append(a.dragRects[:0], a.builtRects...)
 
+	placed := 0
 	ui.Column(c).Gap(8).Children(func() {
 		text(c, "词片", design.SizeMicro, 600, tk.Faint).LetterSpacing(1)
 		bank := ui.Row(c).Wrap().FillWidth().Gap(8).PaddingTop(2)
@@ -904,6 +925,18 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 			n := 0
 			for i, tok := range ex.Tokens {
 				if s.Appended(i) {
+					// The slot stays where it was. A word that is taken
+					// leaves its place in the bank empty rather than pulling
+					// every word after it forward, so the next tap lands
+					// where the eye left it and putting the word back puts
+					// it back where it began.
+					slot := ui.Box(c).Key("slot"+itoa(i)).Height(40).PaddingX(14).
+						Radius(10).Row().AlignItems(ui.Center).Justify(ui.Center).
+						Border(1, ui.Transparent)
+					slot.Children(func() { text(c, tok, design.SizeBody, 500, tk.Text) })
+					slot.Opacity(0)
+					n++
+					placed++
 					continue
 				}
 				tc, clicked := tokenChip(c, tk, tok, true, "bank"+itoa(i))
@@ -921,6 +954,9 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 				}
 			}
 		})
+		if placed == len(ex.Tokens) {
+			text(c, "词都放好了，检查一下语序", design.SizeMicro, 400, tk.Faint)
+		}
 	})
 }
 
@@ -1102,7 +1138,7 @@ func (a *App) shMatch(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 			ui.Spacer(c).Grow(1)
 			if complete {
 				p := pill(c, tk, "全部配对", lucide.Check(), tk.Success, tk.SuccessTint)
-				design.Enter(c, p, "matched", ui.Pose{Y: 8, Fade: 1, Scale: 0.9}, design.Snap)
+				design.Enter(c, p, "matched", ui.Pose{Y: 10, Fade: 1, Scale: 0.86}, design.Thrown)
 			}
 		})
 
@@ -1114,7 +1150,22 @@ func (a *App) shMatch(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 		design.Enter(c, board, "board", ui.Pose{Y: 10, Fade: 1}, design.Settle)
 		board.Children(func() {
 			for i := range ex.Pairs {
-				ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Stretch).Children(func() {
+				row := ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Stretch)
+				if complete {
+					// A wave runs down the board when the last pair lands:
+					// each row lifts a hair and settles, a beat after the
+					// one above it, so the board reads as one finished
+					// thing rather than four switches flipping at once.
+					start := 55 * time.Millisecond * time.Duration(i)
+					v := row.Keyframes("pair-done", []ui.Keyframe{
+						{Value: 0},
+						{At: start + time.Millisecond, Value: 0},
+						{At: start + 150*time.Millisecond, Value: 1, Ease: ui.EaseOut},
+						{At: start + 380*time.Millisecond, Value: 0, Ease: ui.EaseIn},
+					}, ui.KeyframeOptions{Run: uint64(a.matchAt.UnixNano())})
+					row.Scale(1+0.028*v, 1+0.028*v)
+				}
+				row.Children(func() {
 					lt, left := optionN(c, tk, "l"+itoa(i), ex.Pairs[i].Left, "", matchState(c, s, ex, 0, i), 58, i+1)
 					lt.Grow(1).Basis(0)
 					if left && s.Phase == domain.PhaseAnswer {
@@ -1303,6 +1354,7 @@ func (a *App) beginExit(c *ui.Context) {
 	a.exitAt = time.Now()
 	a.lookupOn = false
 	c.Invalidate()
+	c.After(200 * time.Millisecond)
 }
 
 // remainingMinutes estimates the time left in a run from how long the

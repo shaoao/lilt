@@ -47,6 +47,10 @@ type Settings struct {
 	// ReviewBatch is how many words one review sitting takes on. 1000 is
 	// the "all of them" choice.
 	ReviewBatch int `json:"review_batch,omitempty"`
+	// AccentRecent is the last few colours picked from the palette, newest
+	// first. Three is enough to keep a learner's own colours at hand without
+	// turning the picker into a history.
+	AccentRecent []string `json:"accent_recent,omitempty"`
 }
 
 // DefaultSettings is what a new learner starts with.
@@ -345,7 +349,15 @@ func (p *Progress) DueIDs(now time.Time, limit int) []string {
 		}
 		due = append(due, entry{id, by})
 	}
-	sort.Slice(due, func(i, j int) bool { return due[i].lack > due[j].lack })
+	// Equal overdue times are common: words learned in one sitting come due
+	// together. Without a second key the order of those words follows the
+	// map's iteration and the list reshuffles on every frame it is drawn.
+	sort.Slice(due, func(i, j int) bool {
+		if due[i].lack != due[j].lack {
+			return due[i].lack > due[j].lack
+		}
+		return due[i].id < due[j].id
+	})
 	out := make([]string, 0, min(limit, len(due)))
 	for i := 0; i < len(due) && i < limit; i++ {
 		out = append(out, due[i].id)

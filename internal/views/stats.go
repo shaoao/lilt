@@ -23,7 +23,7 @@ func (a *App) review(c *ui.Context, tk design.Palette) {
 	due := a.Prog.DueIDs(now, 60)
 
 	ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.reviewScroll).Children(func() {
-		ui.Column(c).FillWidth().MaxWidth(760).PaddingX(24).PaddingTop(20).PaddingBottom(64).
+		ui.Column(c).FillWidth().MaxWidth(980).PaddingX(24).PaddingTop(20).PaddingBottom(64).
 			Gap(20).AlignSelf(ui.Center).Children(func() {
 			ui.Column(c).Gap(4).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
@@ -46,46 +46,59 @@ func (a *App) review(c *ui.Context, tk design.Palette) {
 				return
 			}
 
-			head := card(c, tk).Padding(20).Gap(16)
-			design.RiseIn(c, head)
-			head.Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(16).Children(func() {
-					ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
-						text(c, itoa(total)+" 个词到期", design.SizeHeadline, 700, tk.Text)
-						// How many this sitting takes on is the learner's
-						// choice. The smart queue also brings a few weak
-						// words forward, so the count is the queue's real
-						// length rather than only what is due.
-						batch := len(a.Prog.SmartReviewIDs(now, a.reviewBatchSize()))
-						line := "这一次复习 " + itoa(batch) + " 个，大约 " + itoa(max(1, batch*2/3)) + " 分钟"
-						if batch > total {
-							line += "（其中 " + itoa(batch-total) + " 个提前带上）"
-						} else if total > batch {
-							line += "；剩下的留在后面"
+			// The top of the page is two things side by side: the sitting
+			// itself on the left, the deck on the right. A learner can see
+			// what is coming and start, or browse the pile first.
+			deckIDs := a.Prog.SmartReviewIDs(now, 12)
+			ui.Row(c).FillWidth().Gap(18).AlignItems(ui.Stretch).Children(func() {
+				left := card(c, tk).Padding(20).Gap(12).Grow(1).Basis(0)
+				design.RiseIn(c, left)
+				left.Children(func() {
+					text(c, itoa(total)+" 个词到期", design.SizeHeadline, 700, tk.Text)
+					// How many this sitting takes on is the learner's
+					// choice. The smart queue also brings a few weak words
+					// forward, so the count is the queue's real length
+					// rather than only what is due.
+					batch := len(a.Prog.SmartReviewIDs(now, a.reviewBatchSize()))
+					line := "这一次复习 " + itoa(batch) + " 个，大约 " + itoa(max(1, batch*2/3)) + " 分钟"
+					if batch > total {
+						line += "（其中 " + itoa(batch-total) + " 个提前带上）"
+					} else if total > batch {
+						line += "；剩下的留在后面"
+					}
+					text(c, line, design.SizeCallout, 400, tk.Muted)
+					late, today, later := a.Prog.DueBuckets(now)
+					ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+						if late > 0 {
+							chip(c, tk, "逾期 "+itoa(late), nil, tk.Warm, tk.Well)
 						}
-						text(c, line, design.SizeCallout, 400, tk.Muted)
-						late, today, later := a.Prog.DueBuckets(now)
-						ui.Row(c).Gap(8).AlignItems(ui.Center).PaddingTop(4).Children(func() {
-							if late > 0 {
-								chip(c, tk, "逾期 "+itoa(late), nil, tk.Warm, tk.Well)
-							}
-							if today > 0 {
-								chip(c, tk, "今天 "+itoa(today), nil, tk.Muted, tk.Well)
-							}
-							if later > 0 {
-								chip(c, tk, "未到期 "+itoa(later), nil, tk.Muted, tk.Well)
-							}
-							hold := int(math.Round(float64(a.Prog.AverageRetrievability(now)) * 100))
-							chip(c, tk, "平均保持 "+itoa(hold)+"%", nil, tk.Muted, tk.Well)
-						})
+						if today > 0 {
+							chip(c, tk, "今天 "+itoa(today), nil, tk.Muted, tk.Well)
+						}
+						if later > 0 {
+							chip(c, tk, "未到期 "+itoa(later), nil, tk.Muted, tk.Well)
+						}
+						hold := int(math.Round(float64(a.Prog.AverageRetrievability(now)) * 100))
+						chip(c, tk, "平均保持 "+itoa(hold)+"%", nil, tk.Muted, tk.Well)
 					})
-					btn, clicked := primaryAt(c, tk, "开始复习", true, 44)
-					btn.Width(150)
+					a.reviewBatchRow(c, tk)
+					ui.Spacer(c).Grow(1)
+					btn, clicked := primary(c, tk, "开始复习", true)
+					btn.FillWidth().Height(46)
 					if clicked {
 						a.startReview()
 					}
 				})
-				a.reviewBatchRow(c, tk)
+
+				right := ui.Column(c).Width(430).Shrink(0).Gap(8)
+				design.RiseIn(c, right)
+				right.Children(func() {
+					a.deck(c, tk, deckIDs)
+					ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
+						text(c, "左右拖动或按 ← → 翻阅 · 指针停留时暂停",
+							design.SizeMicro, 400, tk.Faint)
+					})
+				})
 			})
 
 			list := card(c, tk).Padding(8)
@@ -102,6 +115,301 @@ func (a *App) review(c *ui.Context, tk design.Palette) {
 			})
 		})
 	})
+}
+
+// resetDeck puts the review deck back at its first card. It is called on
+// every page change, so coming back to the review page starts the little
+// carousel from the beginning rather than from an old timer.
+func (a *App) resetDeck() {
+	a.deckIdx = 0
+	a.deckLen = 0
+	a.deckIDs = nil
+	a.deckAt = time.Time{}
+	a.deckPhase = 0
+	a.deckPrevStage = 0
+	a.deckPrevAt = time.Time{}
+	a.deckPress, a.deckDrag = false, false
+	a.deckDX, a.deckVX = 0, 0
+}
+
+// The deck is a quiet way to look at what is coming before a sitting: three
+// cards in a stack, the top one readable, the two behind it giving the shape
+// of a pile. It browses; it does not grade. The review itself is still the
+// button.
+const (
+	deckCardH  = float32(288)
+	deckAuto   = 3200 * time.Millisecond
+	deckFly    = 460 * time.Millisecond
+	deckBack   = 400 * time.Millisecond
+	deckSpring = 600 * time.Millisecond
+)
+
+// deck draws the stack and runs its small loop. All motion is a pose the
+// compositor runs; the page itself is built only when something changes.
+func (a *App) deck(c *ui.Context, tk design.Palette, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	// The pile is fixed for the visit. Rebuilding the list from the clock
+	// on every frame could quietly change the card under the learner's
+	// eyes as one more word came due.
+	if a.deckIDs == nil {
+		a.deckIDs = ids
+		a.deckIdx = 0
+	}
+	ids = a.deckIDs
+	if a.deckLen != len(ids) {
+		a.deckIdx = min(a.deckIdx, len(ids)-1)
+		a.deckLen = len(ids)
+	}
+	if a.deckIdx < 0 || a.deckIdx >= len(ids) {
+		a.deckIdx = 0
+	}
+	now := time.Now()
+	if a.deckAt.IsZero() {
+		a.deckAt = now
+	}
+
+	ui.Box(c).FillWidth().Height(deckCardH + 30).Children(func() {
+		depths := min(3, len(ids))
+		// Back to front, so the top card is painted last.
+		for d := depths - 1; d >= 0; d-- {
+			id := ids[(a.deckIdx+d)%len(ids)]
+			a.deckCard(c, tk, id, d)
+		}
+
+		// One catcher over the pile for drag, hover and keys. It does not
+		// move, so the pointer's coordinates are always the window's own.
+		catcher := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+			Cursor(ui.CursorGrab).OnClick(func() {})
+		catcher.Label("复习卡片")
+		catcher.HandleInput(func(ev ui.InputEvent) bool { return a.deckInput(ev) })
+		hovered := catcher.Hovered()
+		if hovered || a.deckDrag || a.deckPress {
+			a.deckAt = now
+		}
+		if hovered {
+			if c.KeyDown(ui.KeyRight) {
+				a.deckNext()
+			}
+			if c.KeyDown(ui.KeyLeft) {
+				a.deckPrev()
+			}
+		}
+		if a.deckPrevStage >= 2 && now.Sub(a.deckPrevAt) >= deckBack {
+			a.deckPrevStage = 0
+		}
+		if a.deckPhase == 1 {
+			if now.Sub(a.deckFlyAt) >= deckFly {
+				a.deckIdx = (a.deckIdx + 1) % len(ids)
+				a.deckPhase = 0
+				a.deckAt = now
+				// The cards in this frame still show the card that left;
+				// the next frame is the one that draws the new top.
+				c.Invalidate()
+			} else {
+				c.After(deckFly - now.Sub(a.deckFlyAt) + time.Millisecond)
+			}
+		}
+		if a.deckPhase == 0 && !hovered && !a.deckDrag && !a.deckPress && a.deckPrevStage == 0 {
+			if now.Sub(a.deckAt) >= deckAuto {
+				a.deckNext()
+				c.Invalidate()
+			} else {
+				c.After(deckAuto - now.Sub(a.deckAt) + time.Millisecond)
+			}
+		}
+	})
+}
+
+// deckCard is one card of the pile at a depth: 0 is the readable one, 1
+// and 2 are the cards behind it.
+func (a *App) deckCard(c *ui.Context, tk design.Palette, id string, depth int) {
+	w := domain.MustWord(id)
+	cardState := a.Prog.Card(id)
+	d := float32(depth)
+
+	bg := tk.Surface
+	if depth > 0 {
+		// The cards behind are a shade apart from the top so the pile has
+		// an edge; an alpha-only difference disappeared into the page.
+		bg = tk.Raised
+	}
+	el := ui.Column(c).Key("deck:"+id).Absolute().Left(0).Top(0).Right(0).
+		Height(deckCardH).Padding(22).Radius(20).Background(bg).
+		Border(1, tk.Border)
+	if depth == 0 {
+		el.Shadow(0, 22, 48, -24, ui.RGBA(0, 0, 0, 0.35))
+	} else {
+		el.Shadow(0, 12, 30, -20, ui.RGBA(0, 0, 0, 0.22))
+	}
+
+	base := ui.Pose{Y: d * 22, Scale: 1 - 0.05*d, Fade: 0.05 * d}
+	if depth == 0 {
+		switch {
+		case a.deckPhase == 1:
+			el.AnimatePose(ui.Pose{XPercent: 130, Y: -14, Rotate: 14, Fade: 1},
+				ui.Animation{Duration: deckFly, Ease: ui.EaseIn})
+		case a.deckDrag:
+			el.AnimatePose(ui.Pose{X: a.deckDX, Rotate: a.deckDX / 18}, design.Instant)
+		case a.deckPrevStage == 1:
+			el.AnimatePose(ui.Pose{XPercent: -130, Fade: 1}, design.Instant)
+			a.deckPrevStage = 2
+			// One more frame to send it home: the first pose only placed
+			// the card off to the left.
+			c.Invalidate()
+		case a.deckPrevStage == 2:
+			el.AnimatePose(ui.Pose{}, ui.Animation{Duration: deckBack, Ease: ui.EaseOut})
+			a.deckPrevStage = 3
+			// The carousel was paused for the card; the frame at the end of
+			// the slide is what starts it again.
+			c.After(deckBack + 10*time.Millisecond)
+		default:
+			el.AnimatePose(ui.Pose{},
+				ui.Animation{Spring: ui.SpringOptions{Duration: deckSpring, Bounce: 0.22}})
+		}
+	} else {
+		if a.deckDrag {
+			base.X = a.deckDX * (0.34 - 0.10*d)
+			el.AnimatePose(base, design.Instant)
+		} else {
+			el.AnimatePose(base, design.Settle)
+		}
+	}
+
+	el.Children(func() {
+		// Mastery as five stars. The filled ones light in a short run when a
+		// card reaches the top, so turning a card is a moment rather than a
+		// swap.
+		strength := cardState.Strength()
+		filled := int(math.Round(float64(strength) * 5))
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(3).Children(func() {
+			run := uint64(a.deckIdx+1) * 16
+			for s := 0; s < 5; s++ {
+				star := ui.Icon(c, lucide.Star()).FontSize(16)
+				if s < filled {
+					star.TextColor(tk.Warm)
+					if depth == 0 {
+						v := star.Keyframes("lit", []ui.Keyframe{
+							{Value: 0},
+							{At: time.Duration(70*s+1) * time.Millisecond, Value: 0},
+							{At: time.Duration(70*s+220) * time.Millisecond, Value: 1, Ease: ui.EaseOut},
+						}, ui.KeyframeOptions{Run: run})
+						star.Opacity(0.25+0.75*v).Scale(0.82+0.18*v, 0.82+0.18*v)
+					}
+				} else {
+					star.TextColor(tk.Border)
+				}
+			}
+			ui.Spacer(c).Grow(1)
+			label := "单词"
+			if w.POS != "" {
+				label += " · " + w.POS
+			}
+			text(c, label, design.SizeMicro, 500, tk.Faint).SingleLine().Ellipsis("…")
+		})
+
+		ui.Spacer(c).Grow(1)
+		text(c, w.EN, 34, 700, tk.Text).LineHeight(1.1)
+		if w.IPA != "" {
+			text(c, w.IPA, design.SizeCallout, 400, tk.Faint)
+		}
+		text(c, w.ZH, design.SizeHeadline, 500, tk.Muted).LineHeight(1.3)
+		ui.Spacer(c).Grow(1)
+
+		name := a.Prog.Settings.Name
+		if name == "" {
+			name = "Lilt"
+		}
+		initial := "L"
+		if r := []rune(name); len(r) > 0 {
+			initial = string(r[0])
+		}
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			avatar := ui.Box(c).Size(26, 26).Radius(13).Center().Background(accentTint(tk))
+			avatar.Children(func() {
+				text(c, initial, design.SizeCaption, 600, tk.Accent)
+			})
+			text(c, name, design.SizeCaption, 500, tk.Muted)
+			ui.Spacer(c).Grow(1)
+			if w.IPA != "" {
+				text(c, w.IPA, design.SizeMicro, 400, tk.Faint)
+			}
+		})
+	})
+}
+
+// deckNext sends the top card away and brings the next one up.
+func (a *App) deckNext() {
+	if a.deckPhase != 0 || a.deckPrevStage != 0 {
+		return
+	}
+	a.deckPhase = 1
+	a.deckFlyAt = time.Now()
+	a.deckAt = a.deckFlyAt
+}
+
+// deckPrev steps back: the card before the top flies in from the left.
+func (a *App) deckPrev() {
+	if a.deckLen <= 0 || a.deckPhase != 0 {
+		return
+	}
+	a.deckIdx = (a.deckIdx - 1 + a.deckLen) % a.deckLen
+	a.deckPrevStage = 1
+	a.deckPrevAt = time.Now()
+	a.deckAt = a.deckPrevAt
+}
+
+// deckInput reads the pointer on the card pile. A short move is not a drag;
+// a real one follows the hand and is decided by distance or speed.
+func (a *App) deckInput(ev ui.InputEvent) bool {
+	switch ev.Kind {
+	case ui.InputPointerDown:
+		a.deckPress = true
+		a.deckPressX = ev.X
+		a.deckDX, a.deckVX = 0, 0
+		a.deckLastAt = time.Now()
+		return true
+	case ui.InputPointerMove:
+		if !a.deckPress || a.deckPhase != 0 {
+			return false
+		}
+		dx := ev.X - a.deckPressX
+		if !a.deckDrag && abs32(dx) > 4 {
+			a.deckDrag = true
+		}
+		if a.deckDrag {
+			now := time.Now()
+			if dt := float32(now.Sub(a.deckLastAt).Milliseconds()); dt > 0 {
+				a.deckVX = (dx - a.deckDX) / dt
+			}
+			a.deckDX = dx
+			a.deckLastAt = now
+		}
+		return true
+	case ui.InputPointerUp:
+		if !a.deckPress {
+			return false
+		}
+		a.deckPress = false
+		if !a.deckDrag {
+			return true
+		}
+		dx, vx := a.deckDX, a.deckVX
+		a.deckDrag = false
+		a.deckDX = 0
+		switch {
+		case dx > 80 || vx > 0.6:
+			a.deckNext()
+		case dx < -80 || vx < -0.6:
+			a.deckPrev()
+		default:
+			// The spring back is the top card's resting pose next frame.
+			a.deckAt = time.Now()
+		}
+		return true
+	}
+	return false
 }
 
 // reviewBatchRow is the size of a sitting, chosen rather than fixed. It
