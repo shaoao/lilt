@@ -83,12 +83,7 @@ func (a *App) profileCard(c *ui.Context, tk design.Palette) {
 			a.miniStat(c, tk, itoa(a.Prog.KnownCount()), "认识的词")
 			a.miniStat(c, tk, itoa(a.Prog.DoneCount()), "学完课")
 			minutes := a.Prog.StudyMinutes()
-			value, label := itoa(minutes), "学习分钟"
-			if minutes >= 60 {
-				value = itoa(minutes/60) + "." + itoa(minutes%60/6)
-				label = "学习小时"
-			}
-			a.miniStat(c, tk, value, label)
+			a.miniStat(c, tk, itoa(minutes)+" 分钟", "累计学习")
 		})
 
 		text(c, "再用 "+itoa(max(0, need-into))+" 经验升到 "+
@@ -99,9 +94,13 @@ func (a *App) profileCard(c *ui.Context, tk design.Palette) {
 
 // miniStat is one of the three numbers under the name.
 func (a *App) miniStat(c *ui.Context, tk design.Palette, value, label string) {
+	size := float32(20)
+	if len([]rune(value)) > 6 {
+		size = 15
+	}
 	ui.Column(c).Grow(1).Basis(0).Gap(1).Padding(12).Radius(12).
 		Background(tk.Well).Children(func() {
-		text(c, value, 20, 700, tk.Text)
+		text(c, value, size, 700, tk.Text).SingleLine().NoWrap()
 		text(c, label, design.SizeMicro, 400, tk.Faint)
 	})
 }

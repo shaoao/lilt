@@ -52,14 +52,15 @@ func (a *App) review(c *ui.Context, tk design.Palette) {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(16).Children(func() {
 					ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
 						text(c, itoa(total)+" 个词到期", design.SizeHeadline, 700, tk.Text)
-						// A sitting is capped at twenty: a wall of a
-						// hundred due words is a reason to close the
-						// window, and twenty is a reason to sit down.
-						// The page says which it is, so the button and
-						// the count agree.
-						batch := min(total, reviewBatch)
-						line := "这一次先复习 " + itoa(batch) + " 个，大约 " + itoa(max(1, batch*2/3)) + " 分钟"
-						if total > batch {
+						// How many this sitting takes on is the learner's
+						// choice. The smart queue also brings a few weak
+						// words forward, so the count is the queue's real
+						// length rather than only what is due.
+						batch := len(a.Prog.SmartReviewIDs(now, a.reviewBatchSize()))
+						line := "这一次复习 " + itoa(batch) + " 个，大约 " + itoa(max(1, batch*2/3)) + " 分钟"
+						if batch > total {
+							line += "（其中 " + itoa(batch-total) + " 个提前带上）"
+						} else if total > batch {
 							line += "；剩下的留在后面"
 						}
 						text(c, line, design.SizeCallout, 400, tk.Muted)
@@ -78,12 +79,13 @@ func (a *App) review(c *ui.Context, tk design.Palette) {
 							chip(c, tk, "平均保持 "+itoa(hold)+"%", nil, tk.Muted, tk.Well)
 						})
 					})
-					btn, clicked := primary(c, tk, "开始复习", true)
+					btn, clicked := primaryAt(c, tk, "开始复习", true, 44)
 					btn.Width(150)
 					if clicked {
 						a.startReview()
 					}
 				})
+				a.reviewBatchRow(c, tk)
 			})
 
 			list := card(c, tk).Padding(8)
@@ -100,6 +102,29 @@ func (a *App) review(c *ui.Context, tk design.Palette) {
 			})
 		})
 	})
+}
+
+// reviewBatchRow is the size of a sitting, chosen rather than fixed. It
+// sits under the start button because it changes what that button will do.
+func (a *App) reviewBatchRow(c *ui.Context, tk design.Palette) {
+	options := []int{10, 20, 30, 50, 1000}
+	labels := []string{"10", "20", "30", "50", "全部"}
+	cur := 1
+	for i, n := range options {
+		if n == a.Prog.Settings.ReviewBatch {
+			cur = i
+		}
+	}
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+		text(c, "一次复习", design.SizeCaption, 500, tk.Faint)
+		chosen, picked := choiceRow(c, tk, "rbatch", labels, cur)
+		if picked {
+			a.Prog.Settings.ReviewBatch = options[chosen]
+			a.save()
+		}
+	})
+	text(c, "按遗忘风险挑选：越久没见、越不牢的词越先出现。",
+		design.SizeMicro, 400, tk.Faint)
 }
 
 // forecast is the memory curve made visible: how many words come back on

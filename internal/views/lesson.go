@@ -10,7 +10,15 @@ import (
 
 	"lilt/internal/design"
 	"lilt/internal/domain"
+	"lilt/internal/sfx"
 )
+
+// jumpTarget is the part of a book a placement test is trying to reach.
+type jumpTarget struct {
+	book  string
+	unit  int
+	title string
+}
 
 // The lesson: one question at a time, one way forward, and a verdict after
 // every answer. Everything a learner can do here is answer, listen again,
@@ -23,13 +31,21 @@ func (a *App) startLesson(id string) {
 		return
 	}
 	now := time.Now()
+	a.result = nil
+	a.jump = nil
 	a.sess = domain.NewLessonSession(l, a.Prog, now, int(now.UnixNano()%9973))
 	a.sessionStarted(now)
 }
 
-// reviewBatch is how many due words one sitting takes on. It is a sitting,
-// not a backlog: the rest stay due and the page says so.
-const reviewBatch = 20
+// reviewBatchSize is how many words one sitting takes on. The learner
+// chooses it; the setting holds 1000 for "all of them".
+func (a *App) reviewBatchSize() int {
+	n := a.Prog.Settings.ReviewBatch
+	if n <= 0 {
+		return 20
+	}
+	return n
+}
 
 // startPractice walks a list of words the learner has just missed. It is a
 // review run rather than a lesson: no book moves, no lesson is finished, and
@@ -40,19 +56,43 @@ func (a *App) startPractice(ids []string, title string) {
 	}
 	now := time.Now()
 	a.result = nil
+	a.jump = nil
 	a.sess = domain.NewReviewSession(ids, a.Prog, now, int(now.UnixNano()%9973), title)
 	a.sessionStarted(now)
 }
 
-// startReview begins a run over the items the schedule says are due.
+// startReview begins a run over the words the schedule says are most at
+// risk, not merely the ones that are due.
 func (a *App) startReview() {
 	now := time.Now()
-	ids := a.Prog.DueIDs(now, reviewBatch)
+	ids := a.Prog.SmartReviewIDs(now, a.reviewBatchSize())
 	if len(ids) == 0 {
 		a.screen = ScreenReview
 		return
 	}
-	a.sess = domain.NewReviewSession(ids, a.Prog, now, int(now.UnixNano()%9973), "今日复习")
+	a.jump = nil
+	a.sess = domain.NewReviewSession(ids, a.Prog, now, int(now.UnixNano()%9973), "智能复习")
+	a.sessionStarted(now)
+}
+
+// startJumpTest tries to place the learner directly into a later unit of a
+// book. The questions come from everything before that unit.
+func (a *App) startJumpTest(u domain.Unit) {
+	words := a.Prog.PriorWords(u.Book, u.Index)
+	if len(words) == 0 {
+		a.note = "这一段的上一部分还没有可以测试的词。"
+		a.noteAt = time.Now()
+		return
+	}
+	now := time.Now()
+	a.jump = &jumpTarget{book: u.Book, unit: u.Index, title: u.Title}
+	a.sess = domain.NewJumpSession(words, a.Prog, now, int(now.UnixNano()%9973))
+	if len(a.sess.Queue) == 0 {
+		a.sess, a.jump = nil, nil
+		a.note = "这批词还出不了题，先把前面的课学一点吧。"
+		a.noteAt = now
+		return
+	}
 	a.sessionStarted(now)
 }
 
@@ -64,10 +104,15 @@ func (a *App) sessionStarted(now time.Time) {
 	a.runAt = time.Time{}
 	a.matchAt = time.Time{}
 	a.lookupOn = false
+	a.lookupOut = time.Time{}
 	a.lookupH = 0
+	a.exitAsk = false
+	a.finishNext = false
+	a.saveEvery = 0
 	a.fly = nil
 	a.buildKey = ""
 	a.dragActive = false
+	a.studyMark = now
 	a.xpAtStart = a.Prog.XP
 	a.newAtStart = nil
 	for _, id := range a.sess.Words() {
@@ -111,6 +156,7 @@ func (a *App) submit() {
 	a.matchAt = time.Time{}
 	ans, _ := s.Submit(time.Now())
 	if ans.Correct {
+		sfx.Correct()
 		a.run++
 		// Every fifth in a row is a moment worth a banner; the ones
 		// between are just the count going up.
@@ -118,13 +164,18 @@ func (a *App) submit() {
 			a.runAt = time.Now()
 		}
 	} else {
+		sfx.Wrong()
 		a.run = 0
 		a.runAt = time.Time{}
 	}
-	a.Prog.RecordAnswer(ans, ans.At)
-	a.saveEvery++
-	if a.saveEvery >= 8 {
-		a.save()
+	// A test bench run is about the shapes of questions, not about this
+	// learner's words. Nothing it answers is allowed into the schedule.
+	if !s.Test {
+		a.Prog.RecordAnswer(ans, ans.At)
+		a.saveEvery++
+		if a.saveEvery >= 8 {
+			a.save()
+		}
 	}
 }
 
@@ -137,7 +188,10 @@ func (a *App) advance() {
 	}
 	s.Advance(time.Now())
 	if s.Phase == domain.PhaseDone {
-		a.finish()
+		// The result takes over on the next frame. Finishing here would
+		// clear the session in the middle of the frame that drew the last
+		// answer, which is what made the completion page flash.
+		a.finishNext = true
 		return
 	}
 	a.speakQuestion()
@@ -151,9 +205,29 @@ func (a *App) finish() {
 	}
 	perfect := s.Wrong == 0
 	missed := s.WrongWords()
+	now := time.Now()
 	prevLevel, _, _ := domain.LevelForXP(a.xpAtStart)
-	if s.LessonID != "review" {
-		a.Prog.FinishLesson(s.LessonID, s.Accuracy(), perfect, time.Now())
+	passedJump := false
+	jumpNote := ""
+	switch {
+	case s.Jump:
+		passedJump = s.Accuracy() >= 0.8
+		sfx.Done()
+		if a.jump != nil {
+			if passedJump {
+				n := a.Prog.SkipTo(a.jump.book, a.jump.unit, s.Accuracy(), now)
+				jumpNote = "通过了 " + a.jump.title + " 之前的测试，" +
+					itoa(n) + " 课直接算作学完。"
+			} else {
+				jumpNote = "正确率 " + itoa(int(math.Round(float64(s.Accuracy()*100)))) +
+					"%，到 80% 就能直接跳级。"
+			}
+		}
+	case s.Test:
+		sfx.Done()
+	case s.LessonID != "review":
+		a.Prog.FinishLesson(s.LessonID, s.Accuracy(), perfect, now)
+		sfx.Done()
 	}
 	// The rank is read after this run's experience is banked, so the screen
 	// can announce a level the learner has just reached rather than the one
@@ -161,9 +235,10 @@ func (a *App) finish() {
 	level, into, need := domain.LevelForXP(a.Prog.XP)
 	// Time at the desk, banked when the sitting ends: the profile's minutes
 	// are minutes in a lesson, not minutes with the window open.
-	a.Prog.AddStudy(time.Since(s.Started))
+	a.bankStudy()
+	a.studyMark = time.Time{}
 	a.save()
-	a.result = &Result{
+	res := &Result{
 		Title:     s.Title,
 		LessonID:  s.LessonID,
 		Correct:   s.Correct,
@@ -178,10 +253,33 @@ func (a *App) finish() {
 		PrevLevel: prevLevel,
 		Into:      into,
 		Need:      need,
-		At:        time.Now(),
+		Note:      jumpNote,
+		At:        now,
 	}
+	if s.Jump {
+		res.Jump, res.JumpPass = true, passedJump
+		if a.jump != nil {
+			res.Book, res.Unit = a.jump.book, a.jump.unit
+		}
+	} else if s.Test {
+		res.Title = "题型测试完成"
+	}
+	a.result = res
 	a.sess = nil
-	// The path opens the unit the learner is on, which just changed.
+	a.jump = nil
+	a.exitAsk = false
+}
+
+// bankStudy folds the minutes since the last checkpoint into the profile.
+// It is called on every save, so quitting mid-lesson loses nothing.
+func (a *App) bankStudy() {
+	if a.studyMark.IsZero() {
+		return
+	}
+	if d := time.Since(a.studyMark); d > 0 {
+		a.Prog.AddStudy(d)
+	}
+	a.studyMark = time.Now()
 }
 
 // leaveLesson ends a run without finishing it; what was answered is kept.
@@ -203,6 +301,7 @@ func (a *App) lesson(c *ui.Context, tk design.Palette) {
 		a.foot(c, tk)
 		a.runToast(c, tk)
 		a.flyLayer(c, tk)
+		a.exitSheet(c, tk)
 	})
 }
 
@@ -218,11 +317,19 @@ func (a *App) lessonBar(c *ui.Context, tk design.Palette, s *domain.Session) {
 		close.Label("关闭课时")
 		smallTip(c, tk, close, "关闭课时")
 		if clicked {
-			a.leaveLesson()
+			// Closing mid-lesson asks first. The session is not thrown
+			// away until the learner says so.
+			a.exitAsk = true
 		}
 		ui.Box(c).Grow(1).Children(func() {
 			bar(c, tk, s.Progress(), "lesson")
 		})
+		if s.Jump {
+			chip(c, tk, "跳级", lucide.TrendingUp(), tk.Warm, tk.WarmTint)
+		}
+		if s.Test {
+			chip(c, tk, "测试", nil, tk.Muted, tk.Well)
+		}
 		// Three in a row is worth saying out loud; two is a coincidence.
 		// The pill is keyed by the count, so each new one lands with the
 		// same small nod instead of the text just changing. It steps
@@ -280,6 +387,10 @@ func (a *App) question(c *ui.Context, tk design.Palette) {
 				a.shBuild(c, tk, ex)
 			case domain.KindMatch:
 				a.shMatch(c, tk, ex)
+			case domain.KindOdd:
+				a.shOdd(c, tk, ex)
+			case domain.KindSpell:
+				a.shSpell(c, tk, ex)
 			}
 		})
 	})
@@ -347,9 +458,13 @@ func (a *App) hoverWord(c *ui.Context, tk design.Palette, token string, e ui.Ele
 // hoverHit is hoverWord for an entry already resolved, which a phrase is:
 // its card belongs to three words at once and cannot be looked up from one.
 func (a *App) hoverHit(c *ui.Context, tk design.Palette, hit domain.Hit, e ui.Element) ui.Element {
+	if a.sess == nil {
+		return e
+	}
 	now := time.Now()
 	if e.Hovered() {
 		a.lookupOn = true
+		a.lookupOut = time.Time{}
 		a.lookupHit = hit
 		a.lookupAnchor = e.Bounds()
 		a.lookupUntil = now.Add(220 * time.Millisecond)
@@ -376,13 +491,29 @@ func (a *App) emphasize(e ui.Element, tk design.Palette) ui.Element {
 // vanishing, and closes only after the pointer has left both the word and
 // the card.
 func (a *App) lookupLayer(c *ui.Context, tk design.Palette) {
-	if !a.lookupOn {
+	// Looking a word up belongs to learning. Other pages show their words
+	// without a card, and a card left over from a lesson is cleared here.
+	if !a.lookupOn || a.sess == nil {
 		return
 	}
 	now := time.Now()
+	closing := false
+	out := float32(0)
 	if now.After(a.lookupUntil) {
-		a.lookupOn = false
-		return
+		if a.lookupOut.IsZero() {
+			a.lookupOut = now
+			c.AnimationFrame()
+		}
+		out = float32(now.Sub(a.lookupOut)) / float32(160*time.Millisecond)
+		if out >= 1 {
+			a.lookupOn = false
+			a.lookupOut = time.Time{}
+			return
+		}
+		c.AnimationFrame()
+		closing = true
+	} else {
+		a.lookupOut = time.Time{}
 	}
 	// The card keeps asking for frames while it is open. Its life is the
 	// grace period, and a still pointer sends no events to notice it.
@@ -428,7 +559,14 @@ func (a *App) lookupLayer(c *ui.Context, tk design.Palette) {
 		}
 		// It arrives from just above its resting place, which reads as
 		// coming out of the word rather than as a panel being switched on.
-		design.Enter(c, card, "lookup·"+a.lookupHit.Display, ui.Pose{Y: -7, Scale: 0.98, Fade: 1}, design.Settle)
+		// When the pointer has left, it retreats the same way rather than
+		// being switched off.
+		if closing {
+			t := min(max(out, 0), 1)
+			card.AnimatePose(ui.Pose{Y: -8 * t, Scale: 1 - 0.04*t, Fade: 1 - t}, design.Snap)
+		} else {
+			design.Enter(c, card, "lookup·"+a.lookupHit.Display, ui.Pose{Y: -7, Scale: 0.98, Fade: 1}, design.Settle)
+		}
 		card.Children(func() {
 			a.lookupCard(c, tk, a.lookupHit)
 		})
@@ -612,6 +750,42 @@ func (a *App) shListen(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 		text(c, "点击喇叭再听一次，或按 R", design.SizeCaption, 400, tk.Faint)
 	})
 	a.options(c, tk, ex)
+}
+
+// shOdd asks which of four words is not like the other three. There is no
+// headword: the question is about the set, and showing one would pick a side.
+func (a *App) shOdd(c *ui.Context, tk design.Palette, ex domain.Exercise) {
+	ui.Column(c).Gap(8).Padding(16, 18).Radius(design.RadiusCard).
+		Background(tk.Surface).Border(1, tk.Border).Children(func() {
+		text(c, "这些词里，哪一个和其他三个不是一类？", design.SizeBody, 500, tk.Text)
+		if ex.Body != "" {
+			text(c, ex.Body, design.SizeCaption, 400, tk.Muted)
+		}
+	})
+	a.options(c, tk, ex)
+}
+
+// shSpell shows a sentence with the word cut to its first letter, and asks
+// for the whole word. The sentence carries the meaning; the letter carries
+// the spelling.
+func (a *App) shSpell(c *ui.Context, tk design.Palette, ex domain.Exercise) {
+	ui.Column(c).Gap(10).Padding(18, 20).Radius(design.RadiusCard).
+		Background(tk.Surface).Border(1, tk.Border).Children(func() {
+		line := a.englishLine(c, tk, ex.Head, design.SizeHeadline, 600, tk.Text)
+		_ = line
+		if ex.Body != "" {
+			text(c, ex.Body, design.SizeCaption, 400, tk.Muted)
+		}
+	})
+	input := ui.TextInput(c, &a.sess.Typed).Height(58).PaddingX(16).
+		Radius(design.RadiusField).FontSize(21).Placeholder("补全这个单词")
+	input.Background(tk.Surface).Border(1, tk.Border)
+	if a.sess.Phase != domain.PhaseAnswer {
+		input.Disabled(true)
+	}
+	if input.Submitted() && a.sess.CanSubmit() {
+		a.submit()
+	}
 }
 
 // shType asks for the spelling. Typing is the hardest thing a lesson asks
@@ -1081,7 +1255,7 @@ func (a *App) foot(c *ui.Context, tk design.Palette) {
 				if _, clicked := primary(c, tk, "检查", s.CanSubmit()); clicked {
 					a.submit()
 				}
-				if ex.Kind == domain.KindTypeEN {
+				if ex.Kind == domain.KindTypeEN || ex.Kind == domain.KindSpell {
 					keyHint(c, tk, []string{"回车"}, "检查")
 				} else {
 					keyHint(c, tk, []string{"空格"}, "检查")
@@ -1092,12 +1266,62 @@ func (a *App) foot(c *ui.Context, tk design.Palette) {
 	a.keys(c, ex)
 }
 
+// exitSheet is the pause before leaving a lesson. It says what is at stake,
+// offers the way back, and makes the exit a deliberate second tap.
+func (a *App) exitSheet(c *ui.Context, tk design.Palette) {
+	if !a.exitAsk {
+		return
+	}
+	ui.Overlay(c, func() {
+		back := ui.Box(c).Fill().Background(ui.RGBA(0, 0, 0, 0.34))
+		back.OnClick(func() { a.exitAsk = false })
+	})
+	ui.Overlay(c, func() {
+		ui.Box(c).Fill().Center().Children(func() {
+			card := ui.Column(c).Width(380).Padding(24).Gap(16).
+				Radius(design.RadiusPanel).Background(tk.Surface)
+			if tk.Dark {
+				card.Shadow(0, 24, 60, -16, ui.RGBA(0, 0, 0, 0.8))
+			} else {
+				card.Shadow(0, 22, 50, -18, ui.RGBA(0, 0, 0, 0.34))
+			}
+			card.OnClick(func() {})
+			design.Enter(c, card, "exit", ui.Pose{Y: 22, Scale: 0.92, Fade: 1}, design.Thrown)
+			card.Children(func() {
+				ui.Box(c).Size(52, 52).Radius(26).Center().
+					Background(tk.ErrorTint).Children(func() {
+					ui.Icon(c, lucide.AlertTriangle()).FontSize(24).TextColor(tk.Error)
+				})
+				ui.Column(c).Gap(6).Children(func() {
+					text(c, "要离开这一课吗？", design.SizeHeadline, 700, tk.Text).TextAlign(ui.Center)
+					text(c, "这一课还没完成，退出会丢失本课的进度。已经答过的题会留下，下次可以从头再来。",
+						design.SizeCallout, 400, tk.Muted).TextAlign(ui.Center)
+				})
+				ui.Row(c).FillWidth().Gap(10).Children(func() {
+					back, _ := quiet(c, tk, "继续学")
+					back.Grow(1)
+					if back.Clicked() {
+						a.exitAsk = false
+					}
+					out, clicked := filledAt(c, tk, "退出本课", tk.Error, 44)
+					out.Grow(1)
+					if clicked {
+						a.exitAsk = false
+						sfx.Click()
+						a.leaveLesson()
+					}
+				})
+			})
+		})
+	})
+}
+
 // canPick reports whether a kind is answered by tapping one option, which is
 // also the set of kinds the number keys answer.
 func canPick(k domain.Kind) bool {
 	switch k {
 	case domain.KindChooseZH, domain.KindChooseEN, domain.KindListen,
-		domain.KindFill, domain.KindSentenceZH:
+		domain.KindFill, domain.KindSentenceZH, domain.KindOdd:
 		return true
 	}
 	return false
@@ -1111,7 +1335,7 @@ func (a *App) skipIntro() {
 	}
 	s.Skip(time.Now())
 	if s.Phase == domain.PhaseDone {
-		a.finish()
+		a.finishNext = true
 		return
 	}
 	a.speakQuestion()
@@ -1124,6 +1348,14 @@ func (a *App) skipIntro() {
 func (a *App) keys(c *ui.Context, ex domain.Exercise) {
 	s := a.sess
 	if s == nil {
+		return
+	}
+	// The exit sheet owns the keyboard while it is up. Escape goes back to
+	// the lesson, which is the safe half of the choice.
+	if a.exitAsk {
+		if c.Shortcut(0, ui.KeyEscape) {
+			a.exitAsk = false
+		}
 		return
 	}
 	// R says the question again from anywhere, the keyboard half of the
@@ -1142,9 +1374,12 @@ func (a *App) keys(c *ui.Context, ex domain.Exercise) {
 	if s.Phase == domain.PhaseFeedback {
 		// Enter both checks a typed answer and continues past a verdict.
 		// When the answer landed during this very frame, the key belongs
-		// to the answer: the verdict gets its frame.
+		// to the answer: the verdict gets its frame. KeyDown is used here
+		// because the text field that took the answer may still hold the
+		// focus, and a focused field can swallow the shortcut that Space
+		// would otherwise fire.
 		answeredNow := len(s.Answers) > 0 && s.Answers[len(s.Answers)-1].At.After(a.frameAt)
-		if !answeredNow && (c.Shortcut(0, ui.KeySpace) || c.Shortcut(0, ui.KeyEnter)) {
+		if !answeredNow && (c.KeyDown(ui.KeySpace) || c.KeyDown(ui.KeyEnter)) {
 			a.advance()
 		}
 		return
@@ -1275,7 +1510,8 @@ func filledAt(c *ui.Context, tk design.Palette, label string, bg ui.Color, heigh
 // has no single word to gloss.
 func verdictGloss(ex domain.Exercise) string {
 	switch ex.Kind {
-	case domain.KindIntro, domain.KindChooseZH, domain.KindSentenceZH, domain.KindMatch:
+	case domain.KindIntro, domain.KindChooseZH, domain.KindSentenceZH, domain.KindMatch,
+		domain.KindOdd:
 		return ""
 	}
 	if ex.WordID == "" {

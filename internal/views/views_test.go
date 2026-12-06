@@ -101,7 +101,7 @@ func TestLessonRunsThroughEveryExercise(t *testing.T) {
 		switch ex.Kind {
 		case domain.KindIntro:
 			s.Skip(tt.Now())
-		case domain.KindTypeEN:
+		case domain.KindTypeEN, domain.KindSpell:
 			s.Typed = ex.AnswerText
 			a.submit()
 			tt.Frame()
@@ -140,7 +140,10 @@ func TestLessonRunsThroughEveryExercise(t *testing.T) {
 		t.Fatal("no result after the lesson")
 	}
 	tt.Frame()
-	for _, k := range []domain.Kind{domain.KindIntro, domain.KindChooseZH, domain.KindListen, domain.KindMatch} {
+	for _, k := range []domain.Kind{
+		domain.KindIntro, domain.KindMatch, domain.KindTypeEN,
+		domain.KindBuild, domain.KindSentenceZH, domain.KindOdd,
+	} {
 		if !seen[k] {
 			t.Errorf("the lesson never asked a %v", k)
 		}
@@ -344,6 +347,13 @@ func TestClosingALessonComesHomeSafely(t *testing.T) {
 
 	if err := tt.Click("关闭课时"); err != nil {
 		t.Fatalf("click close: %v", err)
+	}
+	tt.Frame()
+	if a.sess == nil {
+		t.Fatal("the lesson ended without asking")
+	}
+	if err := tt.Click("退出本课"); err != nil {
+		t.Fatalf("confirm exit: %v", err)
 	}
 	// The frame that caught the click still draws the lesson; the next one
 	// applies the end of it.
@@ -817,8 +827,40 @@ func choiceQuestion(t *testing.T, a *App, tt *ui.Tester) (domain.Exercise, bool)
 		if canPick(ex.Kind) {
 			return ex, true
 		}
-		if ex.Kind == domain.KindIntro {
+		// A question that is not a tap is answered properly, so the walk
+		// reaches the choice question instead of stalling on a spelling or
+		// a build.
+		switch ex.Kind {
+		case domain.KindIntro:
 			a.skipIntro()
+		case domain.KindTypeEN, domain.KindSpell:
+			a.sess.Typed = ex.AnswerText
+			a.submit()
+			tt.Frame()
+			a.advance()
+		case domain.KindBuild:
+			for _, want := range ex.Solution {
+				for j, tok := range ex.Tokens {
+					if tok == want && !a.sess.Appended(j) {
+						a.sess.ToggleToken(j)
+						break
+					}
+				}
+			}
+			a.submit()
+			tt.Frame()
+			a.advance()
+		case domain.KindMatch:
+			a.sess.SolveMatch()
+			tt.Frame()
+			a.checkMatch()
+			tt.Frame()
+			a.advance()
+		default:
+			a.sess.Pick(ex.Answer)
+			a.submit()
+			tt.Frame()
+			a.advance()
 		}
 		tt.Frame()
 	}
@@ -858,6 +900,75 @@ func digitKeyFor(n int) ui.Key {
 	return ui.Key0
 }
 
+// TestLockedLessonSaysHowToUnlock keeps the lock honest: the lesson behind
+// the next one cannot be opened, and tapping it says why.
+func TestLockedLessonSaysHowToUnlock(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.DebugUnit(2)
+	tt.Frame()
+	if !tt.HasText("跳级测试 · 上一段") {
+		t.Fatal("a later unit does not offer its placement test")
+	}
+	if err := tt.Click("第 13 课"); err != nil {
+		t.Fatalf("tap the locked lesson: %v", err)
+	}
+	tt.Frame()
+	if a.sess != nil {
+		t.Fatal("a locked lesson started")
+	}
+	if !tt.HasText("完整以上的全部内容才可以解锁哦") {
+		t.Error("the lock did not explain itself")
+	}
+}
+
+// TestProfileShowsMinutesInMinutes checks the profile never changes unit:
+// 180 minutes stays 180 minutes, not three hours and a half.
+func TestProfileShowsMinutesInMinutes(t *testing.T) {
+	a, tt := newTestApp(t)
+	for range 3 {
+		a.Prog.AddStudy(60 * time.Minute)
+	}
+	a.goTo(ScreenProfile)
+	tt.Frame()
+	if !tt.HasText("180 分钟") {
+		t.Error("the profile does not show the minutes")
+	}
+	if !tt.HasText("累计学习") {
+		t.Error("the profile does not label the minutes")
+	}
+}
+
+// TestJumpTestUnlocksTheUnit plays a placement test through and checks it
+// records the earlier lessons as done and offers the unit's first lesson.
+func TestJumpTestUnlocksTheUnit(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.DebugUnit(2)
+	tt.Frame()
+	if err := tt.Click("跳级测试 · 上一段"); err != nil {
+		t.Fatalf("start the placement test: %v", err)
+	}
+	tt.Frame()
+	if a.sess == nil || !a.sess.Jump {
+		t.Fatal("the placement test did not start")
+	}
+	a.playThrough()
+	if a.result == nil {
+		t.Fatal("the placement test produced no result")
+	}
+	if !a.result.Jump || !a.result.JumpPass {
+		t.Fatalf("placement result = %+v", a.result)
+	}
+	next := a.Prog.NextLessonIn(domain.BookIntro)
+	l, ok := domain.LessonByID(next)
+	if !ok || l.Unit != 2 {
+		t.Errorf("next lesson %q is in unit %d, want 2", next, l.Unit)
+	}
+	tt.Frame()
+	if !tt.HasText("开始 · " + l.Title) {
+		t.Errorf("the result does not offer the unlocked lesson %q", l.Title)
+	}
+}
+
 // TestTheResultOffersTheWordsJustMissed checks the end of a run hands back
 // the words that were got wrong, which is the shortest path between a
 // mistake and its repair.
@@ -871,6 +982,11 @@ func TestTheResultOffersTheWordsJustMissed(t *testing.T) {
 		s := a.sess
 		ex, ok := s.Current()
 		if !ok {
+			if s.Phase == domain.PhaseDone {
+				// The result takes over on the next frame.
+				tt.Frame()
+				continue
+			}
 			t.Fatalf("no question at %d of %d", s.At, s.Total)
 		}
 		if missed && ex.Kind == domain.KindIntro {
@@ -890,7 +1006,7 @@ func TestTheResultOffersTheWordsJustMissed(t *testing.T) {
 				}
 				s.Pick(pick)
 				a.submit()
-			case ex.Kind == domain.KindTypeEN:
+			case ex.Kind == domain.KindTypeEN || ex.Kind == domain.KindSpell:
 				if !missed {
 					s.Typed = "wrong"
 					missed = true
@@ -1032,9 +1148,11 @@ func TestLookupCardStaysWhileThePointerIsInIt(t *testing.T) {
 	if !a.lookupOn {
 		t.Error("the card closed as the pointer moved toward it")
 	}
-	// Leaving both closes it, after a beat.
+	// Leaving both closes it, after a beat and a short retreat.
 	tt.Move(2, 2)
 	time.Sleep(280 * time.Millisecond)
+	tt.Frame()
+	time.Sleep(220 * time.Millisecond)
 	tt.Frame()
 	if a.lookupOn {
 		t.Error("the card stayed after the pointer left")

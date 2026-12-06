@@ -2,6 +2,7 @@ package domain
 
 import (
 	"math"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -115,9 +116,21 @@ func TestLessonPlanIsUsable(t *testing.T) {
 				if len(ex.Tokens) == 0 || len(ex.Solution) == 0 {
 					t.Errorf("%s ex %d: empty build", l.ID, i)
 				}
-			case KindTypeEN:
+			case KindTypeEN, KindSpell:
 				if ex.AnswerText == "" {
 					t.Errorf("%s ex %d: empty answer", l.ID, i)
+				}
+			case KindOdd:
+				if len(ex.Options) < 4 {
+					t.Errorf("%s ex %d: %d odd options", l.ID, i, len(ex.Options))
+				}
+				if ex.Answer < 0 || ex.Answer >= len(ex.Options) {
+					t.Errorf("%s ex %d: odd answer %d out of range", l.ID, i, ex.Answer)
+				}
+				// The odd option is, by construction, a different word from
+				// the one the exercise is filed under.
+				if len(ex.Options) > 0 && ex.Options[ex.Answer].WordID == ex.WordID {
+					t.Errorf("%s ex %d: odd answer is the headword", l.ID, i)
 				}
 			case KindMatch:
 				if len(ex.Pairs) != 4 {
@@ -145,6 +158,107 @@ func TestLessonPlanIsUsable(t *testing.T) {
 	}
 }
 
+// TestAccentAndReviewBatchPersist checks the two new settings survive a
+// round trip, which is what makes a chosen accent a choice and not a mood.
+func TestAccentAndReviewBatchPersist(t *testing.T) {
+	now := time.Now()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "progress.json")
+	p := NewProgress(now)
+	p.Settings.Accent = "#123456"
+	p.Settings.ReviewBatch = 30
+	if err := p.Save(path); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	got, err := Load(path, now)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got.Settings.Accent != "#123456" {
+		t.Errorf("accent = %q", got.Settings.Accent)
+	}
+	if got.Settings.ReviewBatch != 30 {
+		t.Errorf("review batch = %d", got.Settings.ReviewBatch)
+	}
+}
+
+// TestSkipToMarksEarlierUnits is the placement promise: passing the test for
+// a later unit marks everything before it as learned and leaves the first
+// lesson of that unit as the next one.
+func TestSkipToMarksEarlierUnits(t *testing.T) {
+	now := time.Now()
+	p := NewProgress(now)
+	book := BookIntro
+	units := []Unit{}
+	for _, u := range Units {
+		if u.Book == book {
+			units = append(units, u)
+		}
+	}
+	if len(units) < 2 {
+		t.Skip("book has only one unit")
+	}
+	target := units[1]
+	n := p.SkipTo(book, target.Index, 0.9, now)
+	if n == 0 {
+		t.Fatal("skip marked no lessons")
+	}
+	for _, l := range LessonsIn(book) {
+		if l.Unit >= target.Index {
+			break
+		}
+		if !p.LessonDone(l.ID) {
+			t.Errorf("lesson %s before the unit is not done", l.ID)
+		}
+	}
+	nextID := p.NextLessonIn(book)
+	next, ok := LessonByID(nextID)
+	if !ok || next.Unit != target.Index {
+		t.Errorf("next lesson %q is in unit %d, want %d", nextID, next.Unit, target.Index)
+	}
+}
+
+// TestTestSessionCoversEveryKind asks the bench for all kinds and checks the
+// two newest shapes are really in the queue.
+func TestTestSessionCoversEveryKind(t *testing.T) {
+	now := time.Now()
+	l := LessonsIn(BookIntro)[0]
+	s := NewTestSession(nil, l.Words, now, 3)
+	if !s.Test {
+		t.Fatal("a bench run is not marked as a test")
+	}
+	seen := map[Kind]bool{}
+	for _, ex := range s.Queue {
+		seen[ex.Kind] = true
+	}
+	for _, k := range []Kind{KindTypeEN, KindMatch, KindBuild, KindSentenceZH, KindOdd, KindSpell} {
+		if !seen[k] {
+			t.Errorf("the bench does not generate kind %v", k)
+		}
+	}
+	if len(s.Queue) < 8 {
+		t.Errorf("the bench generated %d questions, too few for every kind", len(s.Queue))
+	}
+}
+
+// TestJumpSessionIsMarked checks a placement run is built and labelled as
+// one, so finishing it is a skip rather than a lesson.
+func TestJumpSessionIsMarked(t *testing.T) {
+	now := time.Now()
+	p := NewProgress(now)
+	words := p.PriorWords(BookIntro, Units[1].Index)
+	if len(words) == 0 {
+		t.Skip("no words before the second unit")
+	}
+	s := NewJumpSession(words, p, now, 5)
+	if !s.Jump || s.LessonID != "jump" {
+		t.Fatalf("jump session = %+v", s)
+	}
+	if len(s.Queue) == 0 {
+		t.Fatal("the placement test has no questions")
+	}
+}
+
 // TestPerfectRunFinishes plays a lesson through with right answers only and
 // checks the session ends where it said it would.
 func TestPerfectRunFinishes(t *testing.T) {
@@ -160,7 +274,7 @@ func TestPerfectRunFinishes(t *testing.T) {
 		}
 		switch ex.Kind {
 		case KindIntro:
-		case KindTypeEN:
+		case KindTypeEN, KindSpell:
 			s.Typed = ex.AnswerText
 		case KindBuild:
 			s.Built = nil

@@ -69,7 +69,7 @@ func (a *App) wordsPage(c *ui.Context, tk design.Palette) {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 				text(c, itoa(len(filtered))+" 个", design.SizeCaption, 600, tk.Muted)
 				ui.Spacer(c).Grow(1)
-				batch := min(len(filtered), reviewBatch)
+				batch := min(len(filtered), a.reviewBatchSize())
 				if _, clicked := primaryAt(c, tk, "复习这 "+itoa(batch)+" 个", true, 36); clicked {
 					// Weakest first, which is the order the list is in.
 					a.startPractice(filtered[:batch], "复习单词")

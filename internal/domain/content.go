@@ -158,6 +158,10 @@ var (
 
 	poolsByLevel [7][]Word
 	poolsByPOS   [7]map[string][]Word
+	// poolsPOSNames is the parts of speech present at a level, sorted, so a
+	// question that has to pick a different one picks the same one for the
+	// same seed instead of whatever the map iterated first.
+	poolsPOSNames [7][]string
 
 	Units         []Unit
 	dicts         []Dict
@@ -281,6 +285,7 @@ func load() {
 	words, byID = nil, map[string]*Word{}
 	wordBooks, bookList = map[string][]string{}, map[string][]string{}
 	poolsByLevel, poolsByPOS = [7][]Word{}, [7]map[string][]Word{}
+	poolsPOSNames = [7][]string{}
 	Units, dicts, allLessons = nil, nil, nil
 	byLesson, lessonsByBook = map[string]*Lesson{}, map[string][]Lesson{}
 
@@ -738,11 +743,20 @@ func buildPools() {
 	for lv := range poolsByPOS {
 		poolsByPOS[lv] = map[string][]Word{}
 		poolsByLevel[lv] = poolsByLevel[lv][:0]
+		poolsPOSNames[lv] = nil
 	}
 	for _, w := range words {
 		lv := clampLevel(w.Level)
 		poolsByLevel[lv] = append(poolsByLevel[lv], w)
 		poolsByPOS[lv][w.POS] = append(poolsByPOS[lv][w.POS], w)
+	}
+	for lv := range poolsByPOS {
+		names := make([]string, 0, len(poolsByPOS[lv]))
+		for pos := range poolsByPOS[lv] {
+			names = append(names, pos)
+		}
+		sort.Strings(names)
+		poolsPOSNames[lv] = names
 	}
 }
 

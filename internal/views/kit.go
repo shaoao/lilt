@@ -8,6 +8,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
 	"lilt/internal/design"
+	"lilt/internal/sfx"
 )
 
 // The widgets Lilt is made of. Everything here takes the palette it should
@@ -130,10 +131,20 @@ func tagButton(c *ui.Context, tk design.Palette, key, label string, icon *ui.SVG
 		}
 		text(c, label, design.SizeMicro, 600, tk.Muted)
 	})
-	return b, b.Clicked()
+	return b, clickSound(b.Clicked())
 }
 
-// primary is the one solid button: ink, the wrong way round from the page.
+// clickSound plays the small tick under a button and returns the click, so a
+// helper can write `return b, clickSound(b.Clicked())` in one line.
+func clickSound(clicked bool) bool {
+	if clicked {
+		sfx.Click()
+	}
+	return clicked
+}
+
+// primary is the one solid button: the accent colour, the wrong way round
+// from the page.
 func primary(c *ui.Context, tk design.Palette, label string, enabled bool) (ui.Element, bool) {
 	return primaryAt(c, tk, label, enabled, 52)
 }
@@ -143,7 +154,7 @@ func primary(c *ui.Context, tk design.Palette, label string, enabled bool) (ui.E
 func primaryAt(c *ui.Context, tk design.Palette, label string, enabled bool, height float32) (ui.Element, bool) {
 	b := ui.ButtonBase(c).Height(height).PaddingX(26).Radius(min(16, height/2)).
 		Row().AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
-	bg, fg := tk.Ink, tk.InkText
+	bg, fg := tk.Accent, tk.AccentText
 	if !enabled {
 		// A well rather than a surface, so the shape of a button that
 		// cannot be pressed still reads as a button in both appearances.
@@ -154,7 +165,7 @@ func primaryAt(c *ui.Context, tk design.Palette, label string, enabled bool, hei
 	b.Children(func() {
 		text(c, label, design.SizeBody, 600, fg)
 	})
-	return b, b.Clicked()
+	return b, clickSound(b.Clicked())
 }
 
 // quiet is the second button: no fill, a hairline, the page showing
@@ -169,7 +180,7 @@ func quiet(c *ui.Context, tk design.Palette, label string) (ui.Element, bool) {
 	}
 	pressPose(b)
 	b.Children(func() { text(c, label, design.SizeCallout, 500, tk.Text) })
-	return b, b.Clicked()
+	return b, clickSound(b.Clicked())
 }
 
 // iconButton is a round, quiet target for one action.
@@ -184,7 +195,7 @@ func iconButton(c *ui.Context, tk design.Palette, icon *ui.SVG, size, box float3
 	b.Children(func() {
 		ui.Icon(c, icon).FontSize(size).TextColor(col)
 	})
-	return b, b.Clicked()
+	return b, clickSound(b.Clicked())
 }
 
 // pill is a small label on a tinted ground, for a streak, a count, a word's
@@ -233,7 +244,7 @@ func choiceRow(c *ui.Context, tk design.Palette, key string, options []string, c
 				b.Label(label)
 				bg, fg, weight := ui.Transparent, tk.Muted, 500
 				if sel {
-					bg, fg, weight = tk.Ink, tk.InkText, 600
+					bg, fg, weight = tk.Accent, tk.AccentText, 600
 				} else if b.Hovered() {
 					bg = tk.Raised
 				}
@@ -244,6 +255,7 @@ func choiceRow(c *ui.Context, tk design.Palette, key string, options []string, c
 				})
 				if b.Clicked() && !sel {
 					chosen, picked = i, true
+					sfx.Click()
 				}
 			}
 		})
@@ -297,13 +309,14 @@ func amountPicker(c *ui.Context, tk design.Palette, key string, options []Amount
 						h = 9 + 33*float32(o.XP-lo)/float32(hi-lo)
 					}
 					box := ui.Box(c).FillWidth().Radius(7)
-					box.Background(box.AnimateColor("fill", pick(tk.Ink, tk.Well, sel), design.Settle))
+					box.Background(box.AnimateColor("fill", pick(tk.Accent, tk.Well, sel), design.Settle))
 					box.Height(box.AnimateTo("h"+key, h, design.Thrown))
 				})
 				text(c, o.Label, design.SizeCaption, pickWeight(sel), pick(tk.Text, tk.Muted, sel))
 			})
 			if cell.Clicked() && !sel {
 				chosen, picked = o.XP, true
+				sfx.Click()
 			}
 		}
 	})
@@ -325,7 +338,7 @@ func bar(c *ui.Context, tk design.Palette, progress float32, key string) ui.Elem
 	track := ui.Row(c).Height(8).Radius(4).Background(tk.Raised).Clip().AlignItems(ui.Stretch)
 	v := track.AnimateTo(key, progress, design.Settle)
 	track.Children(func() {
-		fill := ui.Box(c).WidthPercent(v * 100).Radius(4).Background(tk.Ink)
+		fill := ui.Box(c).WidthPercent(v * 100).Radius(4).Background(tk.Accent)
 		if v > 0.999 {
 			fill.Radius(4)
 		}
@@ -343,7 +356,7 @@ func ring(c *ui.Context, tk design.Palette, progress float32, size, width float3
 		rad := r.W/2 - width/2
 		p.StrokePath(arc(cx, cy, rad, 0, 359.9), width, tk.Well)
 		if v > 0.002 {
-			p.StrokePath(arc(cx, cy, rad, -90, -90+360*v), width, tk.Ink)
+			p.StrokePath(arc(cx, cy, rad, -90, -90+360*v), width, tk.Accent)
 		}
 	})
 	return box
@@ -408,7 +421,11 @@ func speakerButton(c *ui.Context, tk design.Palette, size float32) (ui.Element, 
 	b.Children(func() {
 		ui.Icon(c, lucide.Volume2()).FontSize(size * 0.42).TextColor(tk.Text)
 	})
-	return b, b.Clicked()
+	clicked := b.Clicked()
+	if clicked {
+		sfx.Click()
+	}
+	return b, clicked
 }
 
 // hairline is a one-pixel separator that does not read as a border.

@@ -8,6 +8,7 @@ import (
 
 	"lilt/internal/design"
 	"lilt/internal/domain"
+	"lilt/internal/sfx"
 )
 
 // settings is where the app is made to fit the person using it: the look,
@@ -23,6 +24,7 @@ func (a *App) settingsPage(c *ui.Context, tk design.Palette) {
 			})
 
 			a.setAppearance(c, tk)
+			a.setAccent(c, tk)
 			a.setVoice(c, tk)
 			a.setStudy(c, tk)
 			a.setBook(c, tk)
@@ -69,6 +71,56 @@ func (a *App) setAppearance(c *ui.Context, tk design.Palette) {
 		text(c, "深色用的是纯黑，不是深灰；浅色用的是浅灰纸面，不是纯白。",
 			design.SizeMicro, 400, tk.Faint)
 	})
+}
+
+// setAccent chooses the colour the primary controls take. The fixed six come
+// first; the palette opens under them for a colour that is not among them.
+func (a *App) setAccent(c *ui.Context, tk design.Palette) {
+	group(c, tk, "主题强调色", func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(9).Children(func() {
+			for _, acc := range design.Accents {
+				a.accentDot(c, tk, acc.Key, acc.Name)
+			}
+			if _, clicked := tagButton(c, tk, "accentmore", "调色板", nil); clicked {
+				a.accentMore = !a.accentMore
+			}
+		})
+		if a.accentMore {
+			ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
+				for _, hex := range design.PaletteChoices {
+					a.accentDot(c, tk, hex, hex)
+				}
+			})
+		}
+		text(c, "强调色用在主按钮、进度条和头像上；对错与阶段颜色不跟着变。",
+			design.SizeMicro, 400, tk.Faint)
+	})
+}
+
+// accentDot is one swatch. It carries the colour itself, a ring when chosen,
+// and a label a reader can find it by.
+func (a *App) accentDot(c *ui.Context, tk design.Palette, key, name string) {
+	col, ok := design.AccentColor(tk.Dark, key)
+	if !ok {
+		col = tk.Text
+	}
+	selected := a.Prog.Settings.Accent == key
+	b := ui.ButtonBase(c).Key("accent"+key).Size(30, 30).Radius(15).Center().
+		Cursor(ui.CursorPointer)
+	b.Label(name)
+	b.Background(col)
+	if selected {
+		b.Border(2, tk.Text)
+	} else {
+		b.Border(1, tk.Border)
+	}
+	smallTip(c, tk, b, name)
+	pressPose(b)
+	if b.Clicked() && !selected {
+		a.Prog.Settings.Accent = key
+		sfx.Click()
+		a.save()
+	}
 }
 
 // setVoice picks the system voice and how fast it reads. It is the one
@@ -172,6 +224,39 @@ func (a *App) setStudy(c *ui.Context, tk design.Palette) {
 			a.save()
 		}
 		text(c, "认识的标准是这个词已经连着答对三次以上。", design.SizeMicro, 400, tk.Faint)
+
+		ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+
+		sound := a.Prog.Settings.Sound
+		a.switchRow(c, tk, &sound, "音效",
+			"答对、答错、按钮和完成课时都有一声轻提示音。")
+		if sound != a.Prog.Settings.Sound {
+			a.Prog.Settings.Sound = sound
+			sfx.SetEnabled(sound)
+			a.save()
+		}
+
+		ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+
+		// The kind bench is a workshop, not a lesson, so it sits at the
+		// bottom of the study settings rather than in the navigation.
+		row := ui.ButtonBase(c).Key("settings-lab").FillWidth().Padding(12).Radius(12).
+			Row().AlignItems(ui.Center).Gap(12).Cursor(ui.CursorPointer)
+		if row.Hovered() {
+			row.Background(row.AnimateColor("bg", tk.Well, design.Cross))
+		}
+		row.Label("题型测试")
+		row.Children(func() {
+			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
+				text(c, "题型测试", design.SizeBody, 500, tk.Text)
+				text(c, "一次生成全部题型，逐个试玩，不计入学习记录。",
+					design.SizeCaption, 400, tk.Faint)
+			})
+			ui.Icon(c, lucide.ChevronRight()).FontSize(15).TextColor(tk.Faint)
+		})
+		if row.Clicked() {
+			a.goTo(ScreenLab)
+		}
 	})
 }
 
@@ -304,10 +389,10 @@ func (a *App) setAbout(c *ui.Context, tk design.Palette) {
 			}
 		})
 		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			for _, line := range rel.Lines {
+			for _, ch := range rel.Entries() {
 				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
-					ui.Box(c).Size(5, 5).Radius(3).Background(tk.Faint).Top(7).Shrink(0)
-					text(c, line, design.SizeCaption, 400, tk.Text)
+					chip(c, tk, ch.Kind, nil, tk.Muted, tk.Well)
+					text(c, ch.Text, design.SizeCaption, 400, tk.Text)
 				})
 			}
 		})

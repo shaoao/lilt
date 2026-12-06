@@ -1,11 +1,14 @@
 package views
 
 import (
+	"time"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
 	"lilt/internal/design"
 	"lilt/internal/domain"
+	"lilt/internal/sfx"
 )
 
 // The unit page: the second level of the course. A unit is twelve lessons,
@@ -22,8 +25,12 @@ func (a *App) unitPage(c *ui.Context, tk design.Palette) {
 		a.goHome()
 		return
 	}
-	nextID := a.Prog.NextLessonID()
+	nextID := a.Prog.NextLessonIn(u.Book)
 	done, total := a.unitProgress(u)
+	ahead := false
+	if next, ok := domain.LessonByID(nextID); ok {
+		ahead = next.Unit < u.Index
+	}
 
 	ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.unitScroll).Children(func() {
 		ui.Column(c).FillWidth().MaxWidth(760).PaddingX(24).PaddingTop(12).PaddingBottom(64).
@@ -48,8 +55,21 @@ func (a *App) unitPage(c *ui.Context, tk design.Palette) {
 
 				// One button, and it is the next unfinished lesson of this
 				// unit — or the whole unit's worth of review when there is
-				// none left.
-				if next, ok := unitNext(u, nextID, a); ok {
+				// none left. A unit further along offers its placement test
+				// instead of a lesson it cannot open yet.
+				if ahead {
+					ui.Column(c).Gap(10).Padding(16).Radius(14).
+						Background(tk.Well).Children(func() {
+						text(c, "这一段还没解锁", design.SizeBody, 600, tk.Text)
+						text(c, "完成上一段，或通过一次跳级测试，就可以直接从这里开始；通过后前面的课时都算学过。",
+							design.SizeCaption, 400, tk.Muted)
+						btn, clicked := primaryAt(c, tk, "跳级测试 · 上一段", true, 42)
+						if clicked {
+							a.startJumpTest(u)
+						}
+						_ = btn
+					})
+				} else if next, ok := unitNext(u, nextID, a); ok {
 					btn, clicked := primary(c, tk, "继续 · "+next.Title, true)
 					btn.FillWidth()
 					if clicked {
@@ -59,6 +79,10 @@ func (a *App) unitPage(c *ui.Context, tk design.Palette) {
 					text(c, "这个单元已经学完了。复习会把它带回记忆曲线。",
 						design.SizeCaption, 400, tk.Faint)
 				}
+
+				if a.note != "" && time.Since(a.noteAt) < 2600*time.Millisecond {
+					text(c, a.note, design.SizeCaption, 500, tk.Warm)
+				}
 			})
 
 			// The lessons, newest state first-class: a row says what it
@@ -66,13 +90,11 @@ func (a *App) unitPage(c *ui.Context, tk design.Palette) {
 			list := ui.Column(c).FillWidth().Gap(2)
 			design.RiseIn(c, list)
 			list.Children(func() {
-				reached := false
 				for _, l := range u.Lessons {
-					if l.ID == nextID {
-						reached = true
-					}
 					isDone := a.Prog.LessonDone(l.ID)
-					unlocked := reached || isDone || nextID == ""
+					// Only the lesson in front is open. The old "reached"
+					// flag stayed true for every lesson after the next one.
+					unlocked := isDone || l.ID == nextID || nextID == ""
 					a.lessonRow(c, tk, l, isDone, l.ID == nextID, unlocked)
 				}
 			})
@@ -185,7 +207,11 @@ func (a *App) lessonRow(c *ui.Context, tk design.Palette, l domain.Lesson, done,
 	})
 
 	if unlocked && row.Clicked() {
+		sfx.Click()
 		a.startLesson(l.ID)
+	} else if !unlocked && row.Clicked() {
+		a.note = "完整以上的全部内容才可以解锁哦"
+		a.noteAt = time.Now()
 	}
 }
 

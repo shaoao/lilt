@@ -8,6 +8,7 @@ import (
 
 	"lilt/internal/design"
 	"lilt/internal/domain"
+	"lilt/internal/sfx"
 	"lilt/internal/speech"
 )
 
@@ -30,6 +31,9 @@ const (
 	// ScreenWords is every word the learner has met: the page the 统计
 	// count opens, where the vocabulary can be searched and reviewed.
 	ScreenWords
+	// ScreenLab is the question-kind test bench: every shape in one place,
+	// so a new one can be looked at without hunting through lessons.
+	ScreenLab
 )
 
 // Result is what a finished session came to.
@@ -54,6 +58,15 @@ type Result struct {
 	PrevLevel int
 	// Into and Need are the experience inside the current rank.
 	Into, Need int
+
+	// Jump marks the result of a placement test. Note is the sentence the
+	// screen shows instead of a lesson's usual line, and Unit/Book are
+	// where a pass lands the learner.
+	Jump     bool
+	JumpPass bool
+	Note     string
+	Unit     int
+	Book     string
 
 	// At is when the result appeared, which the confetti burst and the
 	// entrance both key off.
@@ -138,6 +151,7 @@ type App struct {
 	lookupHit    domain.Hit
 	lookupAnchor ui.Rect
 	lookupUntil  time.Time
+	lookupOut    time.Time
 	lookupH      float32
 
 	// The build exercise's moving pieces: the chip in flight, the rects
@@ -193,6 +207,22 @@ type App struct {
 	// the session there would leave the rest of that frame drawing from
 	// nothing.
 	leaving bool
+	// finishNext is the same idea for a completed run: the last answer is
+	// drawn once, and the result takes over on the next frame, so the page
+	// does not appear to reload itself.
+	finishNext bool
+	// exitAsk is the confirmation sheet shown when a lesson is closed
+	// before it is finished.
+	exitAsk bool
+	// jump is the placement test in progress, if any.
+	jump *jumpTarget
+	// studyMark is when the running session last banked its minutes.
+	studyMark time.Time
+
+	// labScroll keeps the kind test bench where it was left.
+	labScroll ui.ScrollState
+	// accentMore reveals the custom palette.
+	accentMore bool
 
 	// matchAt is when the last pair of a matching board was made. The
 	// board is held for a beat after it, so the four pairs are seen
@@ -238,13 +268,17 @@ func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.S
 // View is the root of the window.
 func (a *App) View(c *ui.Context) {
 	a.frameAt = time.Now()
+	sfx.SetEnabled(a.Prog.Settings.Sound)
 	tk := a.palette(c)
 	c.SetTheme(tk.Theme())
 
-	// A run that has answered everything but has not been advanced yet has
-	// nothing left to draw. Closing it here rather than rendering an empty
-	// question is what keeps a finished session from showing a blank page.
-	if a.sess != nil && a.sess.Phase == domain.PhaseDone {
+	// A run that has answered everything waits one frame before its result
+	// takes over. Finishing inside the frame that drew the last answer made
+	// the completion page look as if it loaded twice.
+	if a.finishNext {
+		a.finishNext = false
+		a.finish()
+	} else if a.sess != nil && a.sess.Phase == domain.PhaseDone {
 		a.finish()
 	}
 
@@ -253,10 +287,12 @@ func (a *App) View(c *ui.Context) {
 	if a.leaving {
 		a.leaving = false
 		if a.sess != nil {
-			// An abandoned run still spent real time in the lesson.
-			a.Prog.AddStudy(time.Since(a.sess.Started))
+			a.bankStudy()
+			a.studyMark = time.Time{}
 			a.sess = nil
 		}
+		a.exitAsk = false
+		a.jump = nil
 		a.save()
 	}
 
@@ -267,7 +303,6 @@ func (a *App) View(c *ui.Context) {
 	}
 	if a.result != nil {
 		a.resultView(c, tk)
-		a.lookupLayer(c, tk)
 		return
 	}
 	a.chrome(c, tk)
@@ -284,7 +319,7 @@ func (a *App) palette(c *ui.Context) design.Palette {
 	case "dark":
 		dark = true
 	}
-	return design.For(dark)
+	return design.WithAccent(design.For(dark), a.Prog.Settings.Accent)
 }
 
 // chrome is the window's frame around a page.
@@ -310,6 +345,8 @@ func (a *App) chrome(c *ui.Context, tk design.Palette) {
 				a.dictPage(c, tk)
 			case ScreenWords:
 				a.wordsPage(c, tk)
+			case ScreenLab:
+				a.labPage(c, tk)
 			case ScreenSettings:
 				a.settingsPage(c, tk)
 			}
@@ -371,6 +408,7 @@ func (a *App) backButton(c *ui.Context, tk design.Palette) {
 		ui.Icon(c, lucide.ChevronLeft()).FontSize(18).TextColor(col)
 	})
 	if b.Clicked() && can {
+		sfx.Click()
 		a.back()
 	}
 }
@@ -383,7 +421,7 @@ func (a *App) avatarButton(c *ui.Context, tk design.Palette) {
 	active := a.screen == ScreenProfile
 	b := ui.ButtonBase(c).Key("avatar").Size(28, 28).Radius(14).Center().
 		Cursor(ui.CursorPointer)
-	b.Background(tk.Ink)
+	b.Background(tk.Accent)
 	if active {
 		b.Border(2, tk.BorderStrong)
 	}
@@ -391,9 +429,10 @@ func (a *App) avatarButton(c *ui.Context, tk design.Palette) {
 	smallTip(c, tk, b, "我的")
 	pressPose(b)
 	b.Children(func() {
-		text(c, initial(a.Prog.Settings.Name), 12, 700, tk.InkText)
+		text(c, initial(a.Prog.Settings.Name), 12, 700, tk.AccentText)
 	})
 	if b.Clicked() {
+		sfx.Click()
 		a.goTo(ScreenProfile)
 	}
 }
@@ -423,6 +462,7 @@ func (a *App) gearButton(c *ui.Context, tk design.Palette) {
 		g.Rotate(g.AnimateTo("turn", turn, design.Snap))
 	})
 	if b.Clicked() {
+		sfx.Click()
 		a.goTo(ScreenSettings)
 	}
 }
@@ -453,6 +493,7 @@ func (a *App) navItem(c *ui.Context, tk design.Palette, label string, s Screen, 
 		}
 	})
 	if b.Clicked() {
+		sfx.Click()
 		a.tabTo(s)
 	}
 }
@@ -536,6 +577,9 @@ func (a *App) save() {
 	if a.Prog == nil || a.SavePath == "" {
 		return
 	}
+	// Time spent in an open lesson is banked at every write, so a crash or
+	// a quit costs no minutes.
+	a.bankStudy()
 	_ = a.Prog.Save(a.SavePath)
 	a.saveEvery = 0
 }
@@ -631,6 +675,8 @@ func (a *App) DebugShow(name string) {
 		a.dictAll = true
 	case "words":
 		a.screen = ScreenWords
+	case "lab":
+		a.screen = ScreenLab
 	case "unit":
 		if id := a.Prog.NextLessonID(); id != "" {
 			if l, ok := domain.LessonByID(id); ok {
@@ -718,6 +764,9 @@ func (a *App) playThrough() {
 		s := a.sess
 		ex, ok := s.Current()
 		if !ok {
+			if s.Phase == domain.PhaseDone {
+				a.finish()
+			}
 			return
 		}
 		switch ex.Kind {
@@ -730,7 +779,7 @@ func (a *App) playThrough() {
 				wrong = true
 			}
 			a.submit()
-		case domain.KindTypeEN:
+		case domain.KindTypeEN, domain.KindSpell:
 			if wrong {
 				s.Typed = ex.AnswerText
 			} else {
@@ -766,6 +815,8 @@ func (a *App) playThrough() {
 			s.Pick(pick)
 			a.submit()
 		}
+		// Every arm leaves the session waiting for the next question; this
+		// is the one place that moves it on, whichever arm ran.
 		if a.sess != nil && a.sess.Phase == domain.PhaseFeedback {
 			a.advance()
 		}
@@ -774,6 +825,17 @@ func (a *App) playThrough() {
 
 // DebugExercise advances a running session to the first exercise of a
 // kind, for the screenshot harness.
+// DebugAccent sets the emphasis colour for the screenshot harness.
+func (a *App) DebugAccent(key string) {
+	a.Prog.Settings.Accent = key
+}
+
+// DebugUnit opens a unit by index for the screenshot harness.
+func (a *App) DebugUnit(i int) {
+	a.unitOpen = i
+	a.screen = ScreenUnit
+}
+
 func (a *App) DebugExercise(kind string) {
 	want := map[string]domain.Kind{
 		"intro":     domain.KindIntro,
@@ -785,6 +847,8 @@ func (a *App) DebugExercise(kind string) {
 		"build":     domain.KindBuild,
 		"match":     domain.KindMatch,
 		"sentence":  domain.KindSentenceZH,
+		"odd":       domain.KindOdd,
+		"spell":     domain.KindSpell,
 	}
 	k, ok := want[kind]
 	if !ok || a.sess == nil {
@@ -801,7 +865,7 @@ func (a *App) DebugExercise(kind string) {
 		switch ex.Kind {
 		case domain.KindIntro:
 			a.sess.Skip(time.Now())
-		case domain.KindTypeEN:
+		case domain.KindTypeEN, domain.KindSpell:
 			a.sess.Typed = ex.AnswerText
 			a.submit()
 			a.advance()

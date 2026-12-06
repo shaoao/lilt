@@ -40,6 +40,13 @@ type Settings struct {
 	// pass over familiar words is worth something when it is chosen and
 	// worth nothing when it is not.
 	SkipKnown bool `json:"skip_known"`
+	// Accent is the colour the primary controls and the progress line
+	// take. "ink" is the neutral black-and-white look; a hex value is a
+	// colour the learner chose from the palette.
+	Accent string `json:"accent,omitempty"`
+	// ReviewBatch is how many words one review sitting takes on. 1000 is
+	// the "all of them" choice.
+	ReviewBatch int `json:"review_batch,omitempty"`
 }
 
 // DefaultSettings is what a new learner starts with.
@@ -49,6 +56,7 @@ func DefaultSettings() Settings {
 		Appearance: "system", Rate: 150, SpeakOnOpen: true, Sound: true,
 		HoverSpeak: &hover,
 		Goal:       20, Name: "学习者", Book: BookIntro,
+		Accent: "ink", ReviewBatch: 20,
 	}
 }
 
@@ -345,6 +353,91 @@ func (p *Progress) DueIDs(now time.Time, limit int) []string {
 	return out
 }
 
+// SmartReviewIDs picks a sitting by how much the words are at risk rather
+// than by how many happen to be due. Overdue words come first, the most
+// overdue first; if there are fewer than a sitting's worth, the weakest
+// words not yet due fill the rest, because a review is also the chance to
+// save a word before it slips.
+func (p *Progress) SmartReviewIDs(now time.Time, limit int) []string {
+	if limit <= 0 {
+		limit = len(p.Cards)
+	}
+	out := p.DueIDs(now, limit)
+	if len(out) >= limit {
+		return out
+	}
+	seen := make(map[string]bool, len(out))
+	for _, id := range out {
+		seen[id] = true
+	}
+	for _, id := range p.Learned(now) {
+		if seen[id] || len(out) >= limit {
+			continue
+		}
+		c := p.Card(id)
+		if c.RetrievabilityAt(now) > 0.88 {
+			continue
+		}
+		out = append(out, id)
+		seen[id] = true
+	}
+	return out
+}
+
+// PriorWords lists the words of the lessons before one unit of a book, in
+// the order the book teaches them. It is the material of a placement test:
+// what the learner would have met by the time they reached that unit.
+func (p *Progress) PriorWords(book string, unit int) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, l := range LessonsIn(book) {
+		if l.Unit >= unit {
+			break
+		}
+		for _, id := range l.Words {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// SkipTo marks everything before a unit of a book as learned, which is what
+// passing its placement test means. The lessons are recorded as done and
+// their words enter the schedule on a first successful review, so they come
+// back in the ordinary way instead of being forgotten by the jump.
+func (p *Progress) SkipTo(book string, unit int, accuracy float32, now time.Time) int {
+	n := 0
+	for _, l := range LessonsIn(book) {
+		if l.Unit >= unit {
+			break
+		}
+		if rec := p.Lessons[l.ID]; rec.Done == 0 {
+			rec.Done = 1
+			rec.Best = max(rec.Best, max(0.8, accuracy))
+			rec.LastAt = now.Unix()
+			p.Lessons[l.ID] = rec
+			n++
+		}
+		for _, id := range l.Words {
+			c := p.Card(id)
+			if c.State == StateNew {
+				c, _ = c.Review(Good, now)
+				p.Cards[id] = c
+			}
+		}
+	}
+	if n > 0 {
+		p.XP += n * 20
+		p.Days[DayKey(now)] = addXP(p.Days[DayKey(now)], n*20)
+		p.dirty = true
+	}
+	return n
+}
+
 // DueCount is how many items are waiting for review.
 func (p *Progress) DueCount(now time.Time) int {
 	n := 0
@@ -486,6 +579,12 @@ func Load(path string, now time.Time) (*Progress, error) {
 				if b.Settings.Rate == 0 {
 					b.Settings.Rate = 150
 				}
+				if b.Settings.Accent == "" {
+					b.Settings.Accent = "ink"
+				}
+				if b.Settings.ReviewBatch == 0 {
+					b.Settings.ReviewBatch = 20
+				}
 				if b.Version == 0 {
 					b.Version = 1
 				}
@@ -508,6 +607,12 @@ func Load(path string, now time.Time) (*Progress, error) {
 	}
 	if p.Settings.Rate == 0 {
 		p.Settings.Rate = 150
+	}
+	if p.Settings.Accent == "" {
+		p.Settings.Accent = "ink"
+	}
+	if p.Settings.ReviewBatch == 0 {
+		p.Settings.ReviewBatch = 20
 	}
 	if p.Version == 0 {
 		p.Version = 1

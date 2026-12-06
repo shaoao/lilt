@@ -47,6 +47,12 @@ type Palette struct {
 	// InkText sits on Ink.
 	InkText ui.Color
 
+	// Accent is the colour of the primary controls and every progress
+	// line. Ink is the neutral default; a chosen accent warms the whole
+	// interface without recolouring anything that carries meaning.
+	Accent     ui.Color
+	AccentText ui.Color
+
 	Success     ui.Color
 	SuccessTint ui.Color
 	Error       ui.Color
@@ -71,12 +77,14 @@ func Dark() Palette {
 		Faint:        ui.RGB(94, 94, 100),
 		Ink:          ui.RGB(242, 242, 244),
 		InkText:      ui.RGB(10, 10, 11),
-		Success:      ui.RGB(48, 209, 88),
-		SuccessTint:  ui.RGBA(48, 209, 88, 0.14),
-		Error:        ui.RGB(255, 92, 92),
-		ErrorTint:    ui.RGBA(255, 92, 92, 0.14),
-		Warm:         ui.RGB(255, 159, 10),
-		WarmTint:     ui.RGBA(255, 159, 10, 0.14),
+		Accent:       ui.RGB(242, 242, 244),
+		AccentText:   ui.RGB(10, 10, 11),
+		Success:      ui.RGB(59, 227, 143),
+		SuccessTint:  ui.RGBA(59, 227, 143, 0.14),
+		Error:        ui.RGB(255, 107, 107),
+		ErrorTint:    ui.RGBA(255, 107, 107, 0.14),
+		Warm:         ui.RGB(255, 184, 77),
+		WarmTint:     ui.RGBA(255, 184, 77, 0.14),
 	}
 }
 
@@ -96,12 +104,14 @@ func Light() Palette {
 		Faint:        ui.RGB(158, 158, 163),
 		Ink:          ui.RGB(24, 24, 27),
 		InkText:      ui.RGB(255, 255, 255),
-		Success:      ui.RGB(29, 141, 71),
-		SuccessTint:  ui.RGBA(29, 141, 71, 0.10),
-		Error:        ui.RGB(200, 40, 45),
-		ErrorTint:    ui.RGBA(200, 40, 45, 0.10),
-		Warm:         ui.RGB(180, 105, 10),
-		WarmTint:     ui.RGBA(180, 105, 10, 0.10),
+		Accent:       ui.RGB(24, 24, 27),
+		AccentText:   ui.RGB(255, 255, 255),
+		Success:      ui.RGB(15, 185, 129),
+		SuccessTint:  ui.RGBA(15, 185, 129, 0.10),
+		Error:        ui.RGB(240, 68, 56),
+		ErrorTint:    ui.RGBA(240, 68, 56, 0.10),
+		Warm:         ui.RGB(245, 165, 36),
+		WarmTint:     ui.RGBA(245, 165, 36, 0.12),
 	}
 }
 
@@ -111,15 +121,15 @@ func Light() Palette {
 // stage is shown is what makes the colours readable without a legend.
 var (
 	stageLight = [4]ui.Color{
-		ui.RGB(191, 76, 36),
-		ui.RGB(33, 96, 200),
-		ui.RGB(28, 128, 68),
-		ui.RGB(109, 64, 191),
+		ui.RGB(232, 94, 58),
+		ui.RGB(47, 107, 255),
+		ui.RGB(0, 196, 106),
+		ui.RGB(139, 92, 246),
 	}
 	stageDark = [4]ui.Color{
 		ui.RGB(255, 138, 92),
-		ui.RGB(106, 165, 255),
-		ui.RGB(74, 222, 128),
+		ui.RGB(110, 156, 255),
+		ui.RGB(59, 227, 143),
 		ui.RGB(183, 156, 255),
 	}
 )
@@ -141,6 +151,103 @@ func StageTint(dark bool, stage int) ui.Color {
 		return ui.RGBA(c.R, c.G, c.B, 0.16)
 	}
 	return ui.RGBA(c.R, c.G, c.B, 0.11)
+}
+
+// Accent is one named emphasis colour. The six fixed ones are picked to sit
+// beside the four stage colours without competing with them: none is the
+// same hue as a stage, and all are quiet enough to fill a button.
+type Accent struct {
+	Key   string
+	Name  string
+	Light ui.Color
+	Dark  ui.Color
+}
+
+// Accents are the fixed choices the settings page shows first.
+var Accents = []Accent{
+	{Key: "ink", Name: "墨黑", Light: ui.RGB(24, 24, 27), Dark: ui.RGB(242, 242, 244)},
+	{Key: "klein", Name: "克莱因蓝", Light: ui.RGB(47, 91, 255), Dark: ui.RGB(110, 156, 255)},
+	{Key: "jade", Name: "翡翠绿", Light: ui.RGB(0, 178, 107), Dark: ui.RGB(59, 227, 143)},
+	{Key: "coral", Name: "珊瑚橘", Light: ui.RGB(255, 90, 78), Dark: ui.RGB(255, 138, 128)},
+	{Key: "amber", Name: "琥珀金", Light: ui.RGB(214, 145, 10), Dark: ui.RGB(255, 196, 75)},
+	{Key: "violet", Name: "鸢尾紫", Light: ui.RGB(123, 97, 255), Dark: ui.RGB(179, 162, 255)},
+	{Key: "ocean", Name: "湖水青", Light: ui.RGB(8, 145, 178), Dark: ui.RGB(56, 208, 238)},
+}
+
+// PaletteChoices is the small custom palette: hues that stay legible as a
+// button fill in both appearances.
+var PaletteChoices = []string{
+	"#1F6FEB", "#2F5BFF", "#5B8CFF",
+	"#0FB981", "#00B27A", "#3DDC97",
+	"#E8590C", "#FF7A45", "#F5A524",
+	"#7B61FF", "#B15CFF", "#E64980",
+	"#0E7490", "#0891B2", "#22B8CF",
+	"#5C6B7A", "#8A94A6", "#C2410C",
+}
+
+// WithAccent returns the palette with its accent set. An unknown key falls
+// back to the neutral ink, so a settings file that names a colour this build
+// no longer has still opens.
+func WithAccent(p Palette, key string) Palette {
+	apply := func(c ui.Color) Palette {
+		p.Accent, p.AccentText = c, onColor(c)
+		return p
+	}
+	if key == "" || key == "ink" {
+		p.Accent, p.AccentText = p.Ink, p.InkText
+		return p
+	}
+	for _, a := range Accents {
+		if a.Key == key {
+			if p.Dark {
+				return apply(a.Dark)
+			}
+			return apply(a.Light)
+		}
+	}
+	if c, ok := ParseColor(key); ok {
+		return apply(c)
+	}
+	p.Accent, p.AccentText = p.Ink, p.InkText
+	return p
+}
+
+// ParseColor reads a #rrggbb or #rgb value.
+func ParseColor(s string) (ui.Color, bool) {
+	if len(s) != 7 && len(s) != 4 {
+		return ui.Color{}, false
+	}
+	if s[0] != '#' {
+		return ui.Color{}, false
+	}
+	for _, r := range s[1:] {
+		if !('0' <= r && r <= '9' || 'a' <= r && r <= 'f' || 'A' <= r && r <= 'F') {
+			return ui.Color{}, false
+		}
+	}
+	return ui.Hex(s), true
+}
+
+// onColor is black or white, whichever reads better on a fill.
+func onColor(c ui.Color) ui.Color {
+	lum := (0.299*float64(c.R) + 0.587*float64(c.G) + 0.114*float64(c.B)) / 255
+	if lum > 0.62 {
+		return ui.RGB(18, 18, 20)
+	}
+	return ui.RGB(255, 255, 255)
+}
+
+// AccentColor is the colour a named accent looks like in an appearance.
+func AccentColor(dark bool, key string) (ui.Color, bool) {
+	for _, a := range Accents {
+		if a.Key == key {
+			if dark {
+				return a.Dark, true
+			}
+			return a.Light, true
+		}
+	}
+	return ParseColor(key)
 }
 
 // For returns the palette of an appearance.
@@ -165,10 +272,10 @@ func (p Palette) Theme() *ui.Theme {
 		Border:          p.Border,
 		Text:            p.Text,
 		TextMuted:       p.Muted,
-		Accent:          p.Ink,
-		AccentHover:     p.Text,
-		AccentPressed:   p.Text,
-		AccentText:      p.InkText,
+		Accent:          p.Accent,
+		AccentHover:     p.Accent,
+		AccentPressed:   p.Accent,
+		AccentText:      p.AccentText,
 		Danger:          p.Error,
 		Warning:         p.Warm,
 		Success:         p.Success,

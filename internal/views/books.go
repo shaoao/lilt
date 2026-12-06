@@ -462,7 +462,12 @@ func (a *App) allWords(c *ui.Context, tk design.Palette, d domain.Dict) {
 		sheet := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
 			PassThrough()
 		sheet.Children(func() {
-			panel := ui.Column(c).Width(720).Height(560).Radius(design.RadiusPanel).
+			// The list is the page here, so the sheet takes nearly the
+			// window's height instead of a fixed, short box.
+			winW, winH := c.Size()
+			panelW := min(max(winW-64, 620), 900)
+			panelH := min(max(winH-72, 480), 860)
+			panel := ui.Column(c).Width(panelW).Height(panelH).Radius(design.RadiusPanel).
 				Background(tk.Surface).Border(1, tk.Border).
 				Shadow(0, 30, 80, -30, ui.RGBA(0, 0, 0, 0.45)).Modal()
 			panel.OnClick(func() {})
@@ -540,7 +545,7 @@ func (a *App) allWordsBody(c *ui.Context, tk design.Palette, d domain.Dict) {
 		})
 	}).Grow(1).Basis(0).Padding(0, 12)
 	ui.Box(c).Shrink(0).Padding(0, 20, 14, 20).Children(func() {
-		text(c, "输入单词或中文搜索 · 悬停看完整释义 · 点喇叭朗读",
+		text(c, "输入单词或中文搜索 · 点喇叭朗读",
 			design.SizeMicro, 400, tk.Faint)
 	})
 }

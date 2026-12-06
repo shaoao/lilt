@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"math/rand"
 	"slices"
 	"strings"
 	"time"
@@ -36,7 +37,80 @@ const (
 	// sentence rather than a word, which is where comprehension actually
 	// lives.
 	KindSentenceZH
+	// KindOdd shows four words and asks which one does not belong: the
+	// other three share a part of speech. It is a different kind of
+	// thinking from the rest — a word is judged against its neighbours
+	// rather than on its own.
+	KindOdd
+	// KindSpell shows a sentence with the word cut down to its first
+	// letter, and asks for the whole spelling. The sentence is the hint,
+	// which is what separates it from a bare spelling question.
+	KindSpell
 )
+
+// AllKinds is every kind in the order the test page lists them.
+var AllKinds = []Kind{
+	KindIntro, KindChooseZH, KindChooseEN, KindListen, KindTypeEN,
+	KindFill, KindBuild, KindMatch, KindSentenceZH, KindOdd, KindSpell,
+}
+
+// KindName is the short name a test page puts on a card.
+func (k Kind) KindName() string {
+	switch k {
+	case KindIntro:
+		return "新词认识"
+	case KindChooseZH:
+		return "英译中"
+	case KindChooseEN:
+		return "中译英"
+	case KindListen:
+		return "听音选词"
+	case KindTypeEN:
+		return "拼写"
+	case KindFill:
+		return "句子填空"
+	case KindBuild:
+		return "造句"
+	case KindMatch:
+		return "连线配对"
+	case KindSentenceZH:
+		return "句意理解"
+	case KindOdd:
+		return "找出不同类"
+	case KindSpell:
+		return "首字母补全"
+	}
+	return ""
+}
+
+// KindNote is one line a test card uses to say what the kind asks.
+func (k Kind) KindNote() string {
+	switch k {
+	case KindIntro:
+		return "先认识：词、音标、释义和一句例句"
+	case KindChooseZH:
+		return "看英文词，选出中文意思"
+	case KindChooseEN:
+		return "看中文，选出英文词"
+	case KindListen:
+		return "只听声音，选出听到的词"
+	case KindTypeEN:
+		return "看中文和音标，把单词写出来"
+	case KindFill:
+		return "句子缺一个词，从四个里选"
+	case KindBuild:
+		return "把打乱的词片排成一句话"
+	case KindMatch:
+		return "四个词和四个释义一一配对"
+	case KindSentenceZH:
+		return "看英文句子，选出正确的中文"
+	case KindOdd:
+		return "四个词里，哪一个和其他三个不是一类"
+	case KindSpell:
+		return "句子给出首字母，把整词补全"
+	}
+	return ""
+}
 
 // Instruction is the line above an exercise.
 func (k Kind) Instruction() string {
@@ -59,6 +133,10 @@ func (k Kind) Instruction() string {
 		return "配对"
 	case KindSentenceZH:
 		return "这句话是什么意思？"
+	case KindOdd:
+		return "找出不同类"
+	case KindSpell:
+		return "补全这个单词"
 	}
 	return ""
 }
@@ -79,6 +157,10 @@ func (k Kind) Expected() time.Duration {
 		return 12 * time.Second
 	case KindFill:
 		return 9 * time.Second
+	case KindOdd:
+		return 10 * time.Second
+	case KindSpell:
+		return 13 * time.Second
 	default:
 		return 7 * time.Second
 	}
@@ -172,6 +254,11 @@ type Session struct {
 	Title    string
 	Subtitle string
 	Review   bool
+	// Test marks a run built to look at the question kinds themselves. It
+	// never touches the learner's schedule or their lesson record.
+	Test bool
+	// Jump marks a placement test taken to start a later part of a book.
+	Jump bool
 
 	Queue []Exercise
 	At    int
@@ -257,27 +344,28 @@ func (s *Session) Accuracy() float32 {
 	return float32(s.Correct) / float32(n)
 }
 
-// Plan builds the exercise list for a set of words at a level.
+// tierKinds is the menu a word at a tier is asked from. Which two or three
+// it actually gets is drawn at random, so two sittings over the same words
+// do not ask the same questions in the same order.
+var tierKinds = map[int][]Kind{
+	0: {KindChooseZH, KindListen, KindSentenceZH, KindOdd, KindBuild, KindSpell},
+	1: {KindChooseEN, KindListen, KindFill, KindSentenceZH, KindBuild, KindSpell, KindOdd},
+	2: {KindFill, KindTypeEN, KindBuild, KindSentenceZH, KindOdd, KindChooseEN},
+	3: {KindTypeEN, KindBuild, KindSentenceZH, KindSpell, KindOdd, KindFill},
+}
+
+// plan builds the exercise list for a set of words at a level.
 //
-// The shape follows what the words already are to this learner. A brand new
-// word is met first as itself, then recognised; a word half known is asked
-// for by meaning and by sound; a word nearly settled is asked for as
-// spelling and inside a sentence; a settled word is asked for as a whole
-// sentence. That progression is the difference between tapping and
-// producing, and it is where most of the perceived difficulty lives.
+// The shape follows the words and then lets chance do the rest. A word is
+// asked from two or three directions, the questions are shuffled, and the
+// lesson is then checked for the kinds it should never be without: spelling,
+// a sentence, a sentence to build, and one odd one out. That is what keeps a
+// sitting varied without letting a whole kind go missing.
 func plan(words []string, prog *Progress, now time.Time, seed int, withIntro bool) []Exercise {
-	// Build each word's own run of questions, then deal them out in
-	// rounds. Meeting the whole set once before returning to any one word
-	// is what keeps a lesson from feeling like a single word drilled five
-	// times, and it spreads the repetitions out, which is the condition
-	// under which repetition actually helps.
-	perWord := make([][]Exercise, 0, len(words))
-	// Every new word is introduced before any of them is tested. Meeting
-	// the whole set first is what makes the practice afterwards read as
-	// "these five words" rather than as a run of unrelated sentences, and
-	// it is the cheap part of a lesson: a card to look at, not a question
-	// to get wrong.
+	rng := rand.New(rand.NewSource(int64(seed) + 7))
 	intros := make([]Exercise, 0, len(words))
+	pool := make([]Exercise, 0, len(words)*3)
+	seen := map[Kind]bool{}
 	n := 0
 
 	for i, id := range words {
@@ -286,108 +374,94 @@ func plan(words []string, prog *Progress, now time.Time, seed int, withIntro boo
 			continue
 		}
 		tier := prog.Tier(id, now)
-
-		var kinds []Kind
-		switch tier {
-		case 0:
-			// A word met for the first time is met three times: what it
-			// means, what it sounds like, and the sentence it lives in.
-			// The last one is the step from a word to language, and it
-			// costs nothing here because the introduction has just shown
-			// the sentence with its translation.
-			kinds = []Kind{KindChooseZH, KindListen, KindSentenceZH}
-		case 1:
-			kinds = []Kind{KindChooseEN, KindSentenceZH, KindFill}
-		case 2:
-			kinds = []Kind{KindFill, KindTypeEN}
-			// A word with a sentence can also be put back together: the
-			// whole sentence, not just the gap in it. Words whose entry
-			// carries no sentence simply skip the kind.
-			if w.Example != "" {
-				kinds = append(kinds, KindBuild)
-			}
-		default:
-			kinds = []Kind{KindTypeEN, KindBuild}
-		}
-
-		var run []Exercise
 		if withIntro && tier == 0 {
 			if ex, ok := buildExercise(KindIntro, w, seed+n*13); ok {
 				intros = append(intros, ex)
 				n++
 			}
 		}
-		for _, k := range kinds {
+
+		kinds := append([]Kind(nil), tierKinds[tier]...)
+		rng.Shuffle(len(kinds), func(a, b int) { kinds[a], kinds[b] = kinds[b], kinds[a] })
+		take := 2 + rng.Intn(2)
+		for _, k := range kinds[:min(take, len(kinds))] {
 			if ex, ok := buildExercise(k, w, seed+n*13+i*7); ok {
-				run = append(run, ex)
+				pool = append(pool, ex)
+				seen[k] = true
 				n++
 			}
 		}
-		if len(run) > 0 {
-			perWord = append(perWord, run)
-		}
 	}
 
-	out := make([]Exercise, 0, n)
-	for round := 0; ; round++ {
-		any := false
-		for _, run := range perWord {
-			if round < len(run) {
-				out = append(out, run[round])
-				any = true
-			}
-		}
-		if !any {
-			break
-		}
-	}
-	return spreadApart(append(intros, out...))
-}
-
-// spreadApart moves a question that ended up immediately after another
-// question about the same word.
-//
-// Dealing the rounds out keeps a word from being drilled five times in a row,
-// but the last word of a round can still land on its own tail when its run is
-// longer than the ones around it: two questions about one word, side by side,
-// which is exactly the pattern the dealing was there to avoid.
-func spreadApart(q []Exercise) []Exercise {
-	out := slices.Clone(q)
-	for i := 1; i < len(out); i++ {
-		if out[i].WordID == "" || out[i].WordID != out[i-1].WordID {
+	// Four kinds are the backbone of a lesson. If chance left one out, the
+	// first word that can carry it supplies it: a learner should never
+	// finish a lesson without having produced a word, read a sentence, put
+	// one together, or told four words apart.
+	for _, k := range []Kind{KindTypeEN, KindSentenceZH, KindBuild, KindOdd} {
+		if seen[k] {
 			continue
 		}
-		dup := out[i]
-		rest := slices.Delete(out, i, i+1)
-
-		// A slot is usable when neither side of it is another question
-		// about the same word. The search starts from where the question
-		// was, so the order the rounds were dealt in survives, and falls
-		// back to the whole queue because the last word of a round has
-		// nothing after it to move into.
-		at := -1
-		for _, from := range []int{i, 0} {
-			for k := from; k <= len(rest) && at < 0; k++ {
-				if k > 0 && rest[k-1].WordID == dup.WordID {
-					continue
-				}
-				if k < len(rest) && rest[k].WordID == dup.WordID {
-					continue
-				}
-				at = k
-			}
-			if at >= 0 {
+		for _, id := range words {
+			if ex, ok := buildExercise(k, MustWord(id), seed+n*13); ok {
+				pool = append(pool, ex)
+				seen[k] = true
+				n++
 				break
 			}
 		}
-		if at < 0 {
-			rest = append(rest, dup)
-		} else {
-			rest = slices.Insert(rest, at, dup)
-		}
-		out = rest
 	}
+
+	rng.Shuffle(len(pool), func(a, b int) { pool[a], pool[b] = pool[b], pool[a] })
+	out := append(intros, pool...)
+	separate(out, len(intros))
 	return out
+}
+
+// separate trades places with a later question when two neighbours ask the
+// same kind or the same word. The shuffle already makes runs unlikely; this
+// makes them impossible where the queue has room to fix one.
+func separate(q []Exercise, floor int) {
+	clash := func(a, b Exercise) bool {
+		if a.Kind == b.Kind {
+			return true
+		}
+		return a.WordID != "" && a.WordID == b.WordID
+	}
+	out := make([]Exercise, 0, len(q))
+	var held []Exercise
+	for _, ex := range q {
+		// The introductions are a block of their own and all share a
+		// kind. Holding them back would scatter them into the practice,
+		// which is the opposite of what they are for.
+		if ex.Kind != KindIntro && len(out) > 0 && clash(out[len(out)-1], ex) {
+			held = append(held, ex)
+			continue
+		}
+		out = append(out, ex)
+	}
+	// Each held question goes into the first gap where it clashes with
+	// neither neighbour. The last slot is a gap too: a question with
+	// nothing after it has only one neighbour to clear.
+	for len(held) > 0 {
+		ex := held[0]
+		held = held[1:]
+		placed := false
+		for i := max(floor, 0); i <= len(out); i++ {
+			if i > 0 && clash(out[i-1], ex) {
+				continue
+			}
+			if i < len(out) && clash(ex, out[i]) {
+				continue
+			}
+			out = slices.Insert(out, i, ex)
+			placed = true
+			break
+		}
+		if !placed {
+			out = append(out, ex)
+		}
+	}
+	copy(q, out)
 }
 
 // planMatch inserts one matching exercise, which works best as a warm-up
@@ -546,10 +620,90 @@ func buildExercise(k Kind, w Word, seed int) (Exercise, bool) {
 		ex.Solution = sol
 		ex.Tokens = shuffleTokens(sol, seed)
 		ex.Say = w.Example
+	case KindOdd:
+		opts, answer, ok := oddOneOut(w, seed)
+		if !ok {
+			return ex, false
+		}
+		ex.Head = ""
+		ex.Body = ""
+		ex.AnswerText = opts[answer].Text
+		ex.Options, ex.Answer = opts, answer
+		// The word itself is not read aloud: hearing the answer would give
+		// the question away.
+		ex.Say = ""
+	case KindSpell:
+		hint, ok := blankHint(w.Example, w.EN)
+		if !ok {
+			return ex, false
+		}
+		ex.Head = hint
+		ex.Body = w.ExampleZH
+		ex.AnswerText = w.EN
+		ex.Say = w.Example
 	default:
 		return ex, false
 	}
 	return ex, true
+}
+
+// blankHint replaces the word in a sentence with its first letter and a
+// short rule, which is the hint a spelling question needs to be about the
+// whole word rather than a guess from the gap.
+func blankHint(sentence, term string) (string, bool) {
+	fields := Tokens(sentence)
+	for i, f := range fields {
+		if strings.EqualFold(strings.Trim(f, ".,?!;:"), term) && len(term) > 0 {
+			suffix := f[len(strings.TrimRight(f, ".,?!;:")):]
+			fields[i] = string(term[0]) + strings.Repeat("_", max(1, len(term)-1)) + suffix
+			return strings.Join(fields, " "), true
+		}
+	}
+	return "", false
+}
+
+// oddOneOut builds the four options of a 找出不同类 question: three words
+// that share the headword's part of speech and one that does not. The odd
+// word is the answer, and it is placed by the same seeded shuffle as every
+// other board.
+func oddOneOut(w Word, seed int) ([]Option, int, bool) {
+	lv := clampLevel(w.Level)
+	same := sample(poolsByPOS[lv][w.POS], w, 2, seed)
+	if len(same) < 2 {
+		return nil, 0, false
+	}
+	var odd Word
+	for _, pos := range poolsPOSNames[lv] {
+		if pos == w.POS || len(poolsByPOS[lv][pos]) == 0 {
+			continue
+		}
+		pool := poolsByPOS[lv][pos]
+		odd = pool[(seed*7+3)%len(pool)]
+		if odd.EN != w.EN {
+			break
+		}
+	}
+	if odd.EN == "" {
+		return nil, 0, false
+	}
+	opts := []Option{
+		{Text: w.EN, WordID: w.EN},
+		{Text: same[0].EN, WordID: same[0].EN},
+		{Text: same[1].EN, WordID: same[1].EN},
+		{Text: odd.EN, WordID: odd.EN},
+	}
+	answer := 3
+	for i := len(opts) - 1; i > 0; i-- {
+		j := (seed*17 + i*11) % (i + 1)
+		opts[i], opts[j] = opts[j], opts[i]
+	}
+	for i, o := range opts {
+		if o.WordID == odd.EN {
+			answer = i
+			break
+		}
+	}
+	return opts, answer, true
 }
 
 // blank replaces the headword in a sentence with a gap, keeping the

@@ -23,17 +23,20 @@ func NewLessonSession(l Lesson, prog *Progress, now time.Time, seed int) *Sessio
 	}
 	queue := plan(l.Words, prog, now, seed, first)
 
-	// A matching round after the third question works as a breather and
-	// revisits words already met in this sitting.
+	// A matching round after a few questions works as a breather and
+	// revisits words already met in this sitting. Where it lands is drawn
+	// from the same seed as the rest of the lesson, so it is not always the
+	// third question.
 	if ex, ok := planMatch(l.Words, seed); ok {
-		// The matching round is a breather after the words have been met
-		// and a few of them have been answered, not a test in the middle
-		// of meeting them.
 		at := 0
 		for at < len(queue) && queue[at].Kind == KindIntro {
 			at++
 		}
-		at = min(len(queue), at+3)
+		span := len(queue) - at
+		if span > 1 {
+			at += 2 + (seed/7)%span
+		}
+		at = min(len(queue), at)
 		queue = slices.Insert(queue, at, ex)
 	}
 
@@ -66,6 +69,80 @@ func NewReviewSession(ids []string, prog *Progress, now time.Time, seed int, tit
 		Title:      title,
 		Subtitle:   fmt.Sprintf("%d 个待复习的词", len(ids)),
 		Review:     true,
+		Queue:      queue,
+		Total:      len(queue),
+		Started:    now,
+		ShownAt:    now,
+		Picked:     -1,
+		MatchOpen:  -1,
+		MatchOther: -1,
+		MatchBad:   -1,
+		Matched:    map[int]bool{},
+		retries:    map[string]int{},
+		expected:   map[string]bool{},
+	}
+	return s
+}
+
+// NewTestSession builds one question for each kind asked for, so the test
+// page can show every shape without a learner hunting through lessons for
+// it. A run it builds is marked Test: it never touches the schedule or the
+// lesson record.
+func NewTestSession(kinds []Kind, words []string, now time.Time, seed int) *Session {
+	if len(kinds) == 0 {
+		kinds = AllKinds
+	}
+	queue := make([]Exercise, 0, len(kinds))
+	n := 0
+	for i, k := range kinds {
+		if k == KindMatch {
+			if ex, ok := planMatch(words, seed+i); ok {
+				queue = append(queue, ex)
+			}
+			continue
+		}
+		for _, id := range words {
+			if ex, ok := buildExercise(k, MustWord(id), seed+n*13+i*7); ok {
+				queue = append(queue, ex)
+				n++
+				break
+			}
+		}
+	}
+	s := &Session{
+		ID:         fmt.Sprintf("T%d", now.UnixNano()),
+		LessonID:   "test",
+		Title:      "题型测试",
+		Subtitle:   fmt.Sprintf("%d 种题型", len(kinds)),
+		Test:       true,
+		Queue:      queue,
+		Total:      len(queue),
+		Started:    now,
+		ShownAt:    now,
+		Picked:     -1,
+		MatchOpen:  -1,
+		MatchOther: -1,
+		MatchBad:   -1,
+		Matched:    map[int]bool{},
+		retries:    map[string]int{},
+		expected:   map[string]bool{},
+	}
+	return s
+}
+
+// NewJumpSession builds a placement test over the words a learner would have
+// met before a later part of a book. Passing it starts that part directly.
+func NewJumpSession(words []string, prog *Progress, now time.Time, seed int) *Session {
+	queue := plan(words, prog, now, seed, false)
+	if len(queue) > 12 {
+		queue = queue[:12]
+	}
+	s := &Session{
+		ID:         fmt.Sprintf("J%d", now.UnixNano()),
+		LessonID:   "jump",
+		Title:      "跳级测试",
+		Subtitle:   fmt.Sprintf("%d 个词 · 正确率 80%% 即可跳级", len(words)),
+		Jump:       true,
 		Queue:      queue,
 		Total:      len(queue),
 		Started:    now,
@@ -269,7 +346,7 @@ func (s *Session) CanSubmit() bool {
 	switch ex.Kind {
 	case KindIntro:
 		return true
-	case KindTypeEN:
+	case KindTypeEN, KindSpell:
 		return strings.TrimSpace(s.Typed) != ""
 	case KindBuild:
 		return len(s.Built) > 0
@@ -290,7 +367,7 @@ func (s *Session) CorrectNow() bool {
 	switch ex.Kind {
 	case KindIntro:
 		return true
-	case KindTypeEN:
+	case KindTypeEN, KindSpell:
 		return norm(s.Typed) == norm(ex.AnswerText)
 	case KindBuild:
 		return norm(s.BuiltSentence()) == norm(strings.Join(ex.Solution, " "))

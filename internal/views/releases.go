@@ -21,9 +21,10 @@ const (
 	// catch up on, and short enough to read.
 	releasesShown = 6
 	// releasePanelWidth is the sheet's width.
-	releasePanelWidth = 660.0
-	// releasePanelHeight is the sheet's height.
-	releasePanelHeight = 560.0
+	releasePanelWidth = 700.0
+	// releasePanelHeight is the sheet's height. A changelog with three
+	// sections per version needs the room.
+	releasePanelHeight = 740.0
 )
 
 // releasesPanel draws the update sheet over the settings page.
@@ -89,7 +90,7 @@ func (a *App) releasesHead(c *ui.Context, tk design.Palette, close func()) {
 				bg := tk.Well
 				fg := tk.Muted
 				if active {
-					bg, fg = tk.Ink, tk.InkText
+					bg, fg = tk.Accent, tk.AccentText
 				} else if ch.Hovered() {
 					bg = tk.Raised
 				}
@@ -105,39 +106,42 @@ func (a *App) releasesHead(c *ui.Context, tk design.Palette, close func()) {
 	})
 }
 
-// releasesList draws the versions that survive the query and the category.
+// releasesList draws the versions that survive the query and the kind.
 func (a *App) releasesList(c *ui.Context, tk design.Palette) {
 	q := strings.ToLower(strings.TrimSpace(a.relQuery))
 	cats := releaseCategories()
-	category := ""
+	kind := ""
 	if a.relFilter > 0 && a.relFilter < len(cats) {
-		category = cats[a.relFilter]
+		kind = cats[a.relFilter]
 	}
 
 	type view struct {
 		release domain.Release
-		lines   []string
+		entries []domain.Change
 	}
 	var views []view
 	for i, r := range domain.Releases {
 		if i >= releasesShown {
 			break
 		}
-		if category != "" && r.Category != category {
-			continue
-		}
-		var lines []string
-		for _, line := range r.Lines {
-			if q != "" && !strings.Contains(strings.ToLower(line), q) {
+		var entries []domain.Change
+		for _, ch := range r.Entries() {
+			if kind != "" && ch.Kind != kind {
 				continue
 			}
-			lines = append(lines, line)
+			if q != "" && !strings.Contains(strings.ToLower(ch.Text+" "+ch.Kind), q) {
+				continue
+			}
+			entries = append(entries, ch)
 		}
-		if q != "" && len(lines) == 0 &&
-			!strings.Contains(strings.ToLower(r.Version+" "+r.Title), q) {
-			continue
+		if len(entries) == 0 {
+			// A query that names the version itself still finds it.
+			if q == "" || !strings.Contains(strings.ToLower(r.Version+" "+r.Title), q) {
+				continue
+			}
+			entries = r.Entries()
 		}
-		views = append(views, view{r, lines})
+		views = append(views, view{r, entries})
 	}
 
 	if len(views) == 0 {
@@ -150,48 +154,65 @@ func (a *App) releasesList(c *ui.Context, tk design.Palette) {
 	ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).Children(func() {
 		ui.Column(c).FillWidth().Padding(0, 20, 8, 20).Gap(10).Children(func() {
 			for _, v := range views {
-				a.releaseCard(c, tk, v.release, v.lines)
+				a.releaseCard(c, tk, v.release, v.entries)
 			}
 		})
 	})
 	ui.Box(c).Shrink(0).Padding(0, 20, 14, 20).Children(func() {
-		text(c, "按类别筛选，或直接搜一个词 · Esc 关闭",
+		text(c, "按新功能、优化、修复筛选，或直接搜一个词 · Esc 关闭",
 			design.SizeMicro, 400, tk.Faint)
 	})
 }
 
-// releaseCard is one version: its number, its title and what changed.
-func (a *App) releaseCard(c *ui.Context, tk design.Palette, r domain.Release, lines []string) {
-	box := ui.Column(c).FillWidth().Padding(14).Gap(8).Radius(14).Background(tk.Well)
+// releaseCard is one version: its number, its title, and its work grouped by
+// what kind it was.
+func (a *App) releaseCard(c *ui.Context, tk design.Palette, r domain.Release, entries []domain.Change) {
+	box := ui.Column(c).FillWidth().Padding(14).Gap(10).Radius(14).Background(tk.Well)
 	box.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			chip(c, tk, r.Version, nil, tk.InkText, tk.Ink)
+			chip(c, tk, r.Version, nil, tk.AccentText, tk.Accent)
 			text(c, r.Title, design.SizeBody, 600, tk.Text)
-			ui.Spacer(c).Grow(1)
-			if r.Category != "" {
-				text(c, r.Category, design.SizeMicro, 500, tk.Faint)
-			}
 		})
-		for _, line := range lines {
-			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
-				ui.Box(c).Size(4, 4).Radius(2).Background(tk.Faint).Top(7).Shrink(0)
-				text(c, line, design.SizeCaption, 400, tk.Text).Grow(1)
+		for _, kind := range domain.ReleaseKinds {
+			var lines []string
+			for _, ch := range entries {
+				if ch.Kind == kind {
+					lines = append(lines, ch.Text)
+				}
+			}
+			if len(lines) == 0 {
+				continue
+			}
+			fg, bg := changeColors(tk, kind)
+			ui.Column(c).FillWidth().Gap(5).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Children(func() {
+					chip(c, tk, kind, nil, fg, bg)
+				})
+				for _, line := range lines {
+					ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
+						ui.Box(c).Size(4, 4).Radius(2).Background(tk.Faint).Top(7).Shrink(0)
+						text(c, line, design.SizeCaption, 400, tk.Text).Grow(1)
+					})
+				}
 			})
 		}
 	})
 }
 
-// releaseCategories is 全部 followed by the categories the releases name, in
-// the order the newest releases use them.
-func releaseCategories() []string {
-	out := []string{"全部"}
-	seen := map[string]bool{"全部": true}
-	for _, r := range domain.Releases {
-		if r.Category == "" || seen[r.Category] {
-			continue
-		}
-		seen[r.Category] = true
-		out = append(out, r.Category)
+// changeColors is the fixed tag colour of a kind of work, so the three
+// sections read apart at a glance.
+func changeColors(tk design.Palette, kind string) (ui.Color, ui.Color) {
+	switch kind {
+	case "新功能":
+		return tk.Accent, tk.Well
+	case "修复":
+		return tk.Warm, tk.WarmTint
+	default:
+		return tk.Success, tk.SuccessTint
 	}
-	return out
+}
+
+// releaseCategories is 全部 followed by the three fixed kinds.
+func releaseCategories() []string {
+	return append([]string{"全部"}, domain.ReleaseKinds...)
 }

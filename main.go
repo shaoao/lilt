@@ -19,6 +19,7 @@ import (
 
 	"lilt/internal/design"
 	"lilt/internal/domain"
+	"lilt/internal/sfx"
 	"lilt/internal/speech"
 	"lilt/internal/views"
 )
@@ -47,6 +48,7 @@ func main() {
 
 	sp := speech.New()
 	app := views.New(prog, path, speech.Voices(), sp)
+	sfx.Start()
 
 	mygo.App.OnQuit(func() { app.Save() })
 
@@ -155,9 +157,16 @@ func debug(win *mygo.Window, app *views.App) {
 	if ap := os.Getenv("LILT_APPEARANCE"); ap != "" {
 		app.DebugAppearance(ap)
 	}
-	screen := os.Getenv("LILT_SCREEN")
-	if screen != "" {
+	if ac := os.Getenv("LILT_ACCENT"); ac != "" {
+		app.DebugAccent(ac)
+	}
+	if screen := os.Getenv("LILT_SCREEN"); screen != "" {
 		app.DebugShow(screen)
+	}
+	if u := os.Getenv("LILT_UNIT"); u != "" {
+		if n, err := strconv.Atoi(u); err == nil {
+			app.DebugUnit(n)
+		}
 	}
 	if kind := os.Getenv("LILT_EX"); kind != "" {
 		app.DebugExercise(kind)

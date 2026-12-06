@@ -247,7 +247,7 @@ func stackRing(c *ui.Context, tk design.Palette, p float32, size, width float32,
 		pt.StrokePath(arc(cx, cy, rad, 0, 359.9), width, tk.Well)
 		v := box.AnimateTo("ring", min(max(p, 0), 1), design.Settle)
 		if v > 0.002 {
-			pt.StrokePath(arc(cx, cy, rad, -90, -90+360*v), width, tk.Ink)
+			pt.StrokePath(arc(cx, cy, rad, -90, -90+360*v), width, tk.Accent)
 		}
 	})
 	box.Children(func() {

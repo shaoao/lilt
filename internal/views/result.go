@@ -31,8 +31,13 @@ func (a *App) resultView(c *ui.Context, tk design.Palette) {
 			col.Children(func() {
 				ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					complete := "课时完成"
-					if r.LessonID == "review" {
+					switch {
+					case r.LessonID == "review":
 						complete = "练习完成"
+					case r.LessonID == "test":
+						complete = "题型测试"
+					case r.Jump:
+						complete = "跳级测试"
 					}
 					text(c, complete, design.SizeCaption, 600, tk.Faint).LetterSpacing(1.2)
 					text(c, r.Title, design.SizeTitle, 700, tk.Text).TextAlign(ui.Center)
@@ -40,6 +45,10 @@ func (a *App) resultView(c *ui.Context, tk design.Palette) {
 						pill(c, tk, "全对", lucide.Check(), tk.Success, tk.SuccessTint)
 					}
 				})
+
+				if r.Note != "" {
+					a.jumpNote(c, tk, r)
+				}
 
 				// The one number: how much of it was right.
 				stackRing(c, tk, r.Accuracy, 132, 8,
@@ -94,6 +103,22 @@ func (a *App) resultView(c *ui.Context, tk design.Palette) {
 				a.resultActions(c, tk)
 			})
 		})
+	})
+}
+
+// jumpNote is the placement test's one sentence: what passing unlocked, or
+// how close the try came.
+func (a *App) jumpNote(c *ui.Context, tk design.Palette, r *Result) {
+	fg, bg, icon := tk.Warm, tk.WarmTint, lucide.AlertTriangle()
+	if r.JumpPass {
+		fg, bg, icon = tk.Success, tk.SuccessTint, lucide.Check()
+	}
+	band := ui.Row(c).FillWidth().Padding(14).Radius(14).Gap(10).
+		AlignItems(ui.Center).Background(bg)
+	design.Enter(c, band, "jumpnote", ui.Pose{Y: 14, Fade: 1, Scale: 0.97}, design.Thrown)
+	band.Children(func() {
+		ui.Icon(c, icon).FontSize(16).TextColor(fg)
+		text(c, r.Note, design.SizeCallout, 500, fg).Grow(1)
 	})
 }
 
@@ -226,7 +251,7 @@ func (a *App) resultActions(c *ui.Context, tk design.Palette) {
 	ui.Row(c).FillWidth().Gap(10).Children(func() {
 		// Practicing the misses is not an exit; it is the useful thing to
 		// do next, offered quietly beside the way out.
-		if ids := r.Wrong; len(ids) > 0 {
+		if ids := r.Wrong; len(ids) > 0 && !r.Jump && r.LessonID != "test" {
 			label := "重练 " + itoa(len(ids)) + " 个错词"
 			if practice {
 				label = "再练 " + itoa(len(ids)) + " 个"
@@ -237,6 +262,44 @@ func (a *App) resultActions(c *ui.Context, tk design.Palette) {
 		}
 
 		switch {
+		case r.Jump && r.JumpPass:
+			// A pass has already marked the earlier lessons done, so the
+			// next lesson of that book is the first one of this unit.
+			nextID := a.Prog.NextLessonIn(r.Book)
+			label := "开始这一段"
+			if l, ok := domain.LessonByID(nextID); ok {
+				label = "开始 · " + l.Title
+			}
+			btn, clicked := primary(c, tk, label, nextID != "")
+			btn.Grow(1)
+			if clicked && nextID != "" {
+				a.result = nil
+				a.startLesson(nextID)
+			}
+		case r.Jump:
+			btn, clicked := primary(c, tk, "再试一次", true)
+			btn.Grow(1)
+			if clicked {
+				a.result = nil
+				if u, ok := domain.UnitByIndex(r.Unit); ok {
+					a.startJumpTest(u)
+				}
+			}
+			if _, ok := quiet(c, tk, "回到这一段"); ok {
+				a.result = nil
+				a.unitOpen = r.Unit
+				a.goTo(ScreenUnit)
+			}
+		case r.LessonID == "test":
+			btn, clicked := primary(c, tk, "回到题型测试", true)
+			btn.Grow(1)
+			if clicked {
+				a.result = nil
+				a.goTo(ScreenLab)
+			}
+			if _, ok := quiet(c, tk, "再测一次"); ok {
+				a.startKindTest(nil)
+			}
 		case practice:
 			// Back to the queue it came from, not to the path: the
 			// learner interrupted a review sitting, not a lesson.
@@ -265,7 +328,7 @@ func (a *App) resultActions(c *ui.Context, tk design.Palette) {
 		// A lesson that has a next lesson still needs a way home, but it
 		// must not be the same words as the big button. It is a quiet
 		// arrow back to the path, and only when the primary goes on.
-		if !practice && hasNext {
+		if !practice && !r.Jump && r.LessonID != "test" && hasNext {
 			if _, ok := quiet(c, tk, "回到路径"); ok {
 				a.result = nil
 				a.goHome()

@@ -8,20 +8,65 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.8"
+const Version = "0.1.9"
+
+// Change is one line of a release, tagged with what kind of work it was.
+type Change struct {
+	Kind string
+	Text string
+}
 
 // Release is one round of work worth telling a learner about.
 type Release struct {
 	Version string
 	Title   string
-	// Category is the part of the app the release is mostly about, so the
-	// list can be filtered without guessing from the prose.
+	// Category is kept for the older releases, whose lines were not
+	// tagged one by one.
 	Category string
-	Lines    []string
+	// Changes is the tagged form: 新功能, 优化, 修复.
+	Changes []Change
+	// Lines is the untagged form the early releases used.
+	Lines []string
 }
+
+// Entries returns the release as tagged lines, giving an untagged old
+// release the one tag that is always true of it.
+func (r Release) Entries() []Change {
+	if len(r.Changes) > 0 {
+		return r.Changes
+	}
+	out := make([]Change, 0, len(r.Lines))
+	for _, l := range r.Lines {
+		out = append(out, Change{Kind: "优化", Text: l})
+	}
+	return out
+}
+
+// ReleaseKinds is the order a release's sections are read in.
+var ReleaseKinds = []string{"新功能", "优化", "修复"}
 
 // Releases is the whole list, newest first.
 var Releases = []Release{
+	{
+		Version: "0.1.9",
+		Title:   "更多题型，更像玩",
+		Changes: []Change{
+			{"新功能", "题型测试页：一次生成全部题型，也可以逐种试玩，不计入学习记录。"},
+			{"新功能", "新增两种题型：找出不同类和首字母补全，显示方式与已有的都不一样。"},
+			{"新功能", "主题强调色：六种预设加上一组调色板，主按钮、进度条和头像一起换色。"},
+			{"新功能", "按钮与答题音效：答对、答错、点击和完成课时各有各的声音，设置里可以关。"},
+			{"新功能", "跳级测试：想直接学后面一段，先做上一段的内容测试，通过就解锁，前面的课时算学过。"},
+			{"新功能", "复习数量可选 10 / 20 / 30 / 50 / 全部，并按遗忘风险挑词。"},
+			{"优化", "每课题型打散随机，听写、连线、造句和句子理解不会再缺席，也不再扎堆出现。"},
+			{"优化", "学习时长始终按分钟累计，进出课时、保存和退出都计时准确。"},
+			{"优化", "锁定课时只开一节，点锁住的课时会提示完整学完前面的内容才能解锁。"},
+			{"优化", "全部单词面板更高，长词表一屏能看更多。"},
+			{"修复", "课时完成页会重复加载一次的问题。"},
+			{"修复", "输入答案按回车后，空格无法继续下一题的问题。"},
+			{"修复", "查词卡片消失时补上了收起动画。"},
+			{"修复", "查词卡片只在学习页面出现，其他页面不再弹出。"},
+		},
+	},
 	{
 		Version:  "0.1.8",
 		Title:    "查得更全，课更顺",
