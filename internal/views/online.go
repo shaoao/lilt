@@ -554,6 +554,20 @@ func hasTag(b online.Book, tag string) bool {
 	return false
 }
 
+// bestTag is the tag a row shows: the most specific one it has, so "考研"
+// says more than "其他" when both are on the book.
+func bestTag(tags []string) string {
+	for _, t := range tags {
+		if t != "其他" && t != "通用" {
+			return t
+		}
+	}
+	if len(tags) > 0 {
+		return tags[0]
+	}
+	return ""
+}
+
 // onlineRow is one book: what it is, what it asks, and the ways in.
 func (a *App) onlineRow(c *ui.Context, tk design.Palette, b online.Book) {
 	row := ui.Row(c).Key("ob"+b.ID).FillWidth().Height(onlineRowHeight).
@@ -607,9 +621,9 @@ func (a *App) onlineRow(c *ui.Context, tk design.Palette, b online.Book) {
 			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 				lf, lb := levelTone(tk, b.Level, b.Difficulty)
 				chip(c, tk, b.Difficulty, nil, lf, lb)
-				if len(b.Tags) > 0 {
+				if tag := bestTag(b.Tags); tag != "" {
 					tf, tb := tagTone(tk, b.Category)
-					chip(c, tk, b.Tags[0], nil, tf, tb)
+					chip(c, tk, tag, nil, tf, tb)
 				}
 				meta := formatCount(b.Words) + " 词 · " + formatBytes(b.Bytes)
 				if b.Updated != "" {
