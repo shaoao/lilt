@@ -570,8 +570,7 @@ func TestProfileBadgesSayHowFarAlong(t *testing.T) {
 func TestResultAnnouncesANewRank(t *testing.T) {
 	a, tt := newTestApp(t)
 	// Rank 6 is reached at 700; a finished run pays 20.
-	a.Prog.XP = 690
-	a.DebugShow("result")
+	a.DebugResultAt(690)
 	if a.result == nil {
 		t.Fatal("no result")
 	}
@@ -583,8 +582,7 @@ func TestResultAnnouncesANewRank(t *testing.T) {
 		t.Error("a new rank was not announced")
 	}
 	// Inside the rank, the screen says how far the next one is instead.
-	a.Prog.XP = 700
-	a.DebugShow("result")
+	a.DebugResultAt(700)
 	if a.result.Level != 6 || a.result.Into != 20 {
 		t.Fatalf("result reads rank %d with %d in it", a.result.Level, a.result.Into)
 	}

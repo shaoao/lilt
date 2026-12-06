@@ -564,10 +564,115 @@ func (a *App) DebugShow(name string) {
 		now := time.Now()
 		a.sess = domain.NewLessonSession(l, a.Prog, now, 3)
 		a.sessionStarted(now)
-		a.sess.Done = len(a.sess.Queue)
-		a.sess.Correct = 12
-		a.sess.Wrong = 1
-		a.finish()
+		// The run is played rather than faked: a result page built from
+		// numbers alone cannot show the words that were missed, and those
+		// words are half of what the page is for.
+		a.playThrough()
+		if a.result == nil {
+			// Nothing was playable; say so with the shape of a lesson
+			// rather than an empty screen.
+			a.sess.Done = len(a.sess.Queue)
+			a.sess.Correct = 12
+			a.sess.Wrong = 1
+			a.finish()
+		}
+	}
+}
+
+// DebugResultAt shows a result page for a run that earned the given amount
+// of experience, for the rank tests. The page is built without playing
+// anything, so the numbers it announces are the ones asked for and not the
+// ones a particular lesson happens to pay.
+func (a *App) DebugResultAt(xp int) {
+	a.sess = nil
+	id := a.Prog.NextLessonID()
+	l, ok := domain.LessonByID(id)
+	if !ok {
+		all := domain.AllLessons()
+		if len(all) == 0 {
+			return
+		}
+		l = all[0]
+	}
+	a.Prog.XP = xp + 20
+	prev, _, _ := domain.LevelForXP(xp)
+	level, into, need := domain.LevelForXP(a.Prog.XP)
+	a.xpAtStart = xp
+	a.result = &Result{
+		Title:     l.Title,
+		LessonID:  l.ID,
+		Correct:   12,
+		Total:     13,
+		Accuracy:  12.0 / 13,
+		XP:        20,
+		Level:     level,
+		PrevLevel: prev,
+		Into:      into,
+		Need:      need,
+		At:        time.Now(),
+	}
+}
+
+// playThrough answers the running lesson: the first answer wrong, the rest
+// right. It is the harness's way of reaching a result page that has a miss
+// on it.
+func (a *App) playThrough() {
+	wrong := false
+	for guard := 0; a.sess != nil && guard < 400; guard++ {
+		s := a.sess
+		ex, ok := s.Current()
+		if !ok {
+			return
+		}
+		switch ex.Kind {
+		case domain.KindIntro:
+			s.Skip(time.Now())
+		case domain.KindMatch:
+			s.SolveMatch()
+			if !wrong {
+				s.MatchMiss = 1
+				wrong = true
+			}
+			a.submit()
+		case domain.KindTypeEN:
+			if wrong {
+				s.Typed = ex.AnswerText
+			} else {
+				s.Typed = "wrong"
+				wrong = true
+			}
+			a.submit()
+		case domain.KindBuild:
+			s.Built = nil
+			for _, want := range ex.Solution {
+				for j, tok := range ex.Tokens {
+					if tok == want && !s.Appended(j) {
+						s.ToggleToken(j)
+						break
+					}
+				}
+			}
+			if !wrong && len(s.Built) > 1 {
+				s.ToggleToken(s.Built[0])
+				wrong = true
+			}
+			a.submit()
+		default:
+			if len(ex.Options) < 2 {
+				s.Skip(time.Now())
+				continue
+			}
+			pick := ex.Answer
+			if !wrong {
+				pick = (ex.Answer + 1) % len(ex.Options)
+				wrong = true
+			}
+			s.Pick(pick)
+			a.submit()
+		}
+		if a.sess != nil && a.sess.Phase == domain.PhaseFeedback {
+			a.advance()
+		}
 	}
 }
 
