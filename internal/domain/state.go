@@ -74,13 +74,10 @@ type Settings struct {
 	// default: a learner listening is listening, and a card following the
 	// pointer is a reading tool they should ask for.
 	ListenLookup bool `json:"listen_lookup,omitempty"`
-	// LastScreen is the page the app was left on, so it opens there again.
-	// The three numbers beside it are the context a page of its own needs:
-	// which unit, which book, and how deep into 听力 the learner was.
+	// LastScreen is the app the learner was in, not the page: "listening"
+	// opens 听力's shelf, anything else opens 学习. Each app has one first
+	// page, so there is nothing else to remember.
 	LastScreen string `json:"last_screen,omitempty"`
-	LastUnit   int    `json:"last_unit,omitempty"`
-	LastDict   string `json:"last_dict,omitempty"`
-	LastListen int    `json:"last_listen,omitempty"`
 }
 
 // DeckAutoOn reports whether the review deck turns itself.

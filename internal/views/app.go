@@ -1201,87 +1201,22 @@ func (a *App) goHome() {
 	a.releasePage()
 }
 
-// screenName is a page's name in the record. A page with no name is the
-// home page, which is also what an older record means.
+// screenName is the app a screen belongs to: 听力 is a world of its own,
+// everything else is 学习. That is the only thing the record keeps, because
+// each app has one first page to come back to.
 func screenName(s Screen) string {
-	switch s {
-	case ScreenReview:
-		return "review"
-	case ScreenStats:
-		return "stats"
-	case ScreenProfile:
-		return "profile"
-	case ScreenSettings:
-		return "settings"
-	case ScreenUnit:
-		return "unit"
-	case ScreenBooks:
-		return "books"
-	case ScreenDict:
-		return "dict"
-	case ScreenWords:
-		return "words"
-	case ScreenLab:
-		return "lab"
-	case ScreenListening:
+	if s == ScreenListening {
 		return "listening"
-	case ScreenOnline:
-		return "online"
 	}
-	return "home"
+	return "study"
 }
 
-// restoreLastScreen opens the app on the page it was left on. A page that
-// needs context (a unit, a book) only opens when that context is still
-// there; otherwise the learner lands on the path, which is always valid.
+// restoreLastScreen opens the app the learner was in, on that app's first
+// page: 学习 on its path, 听力 on its shelf.
 func (a *App) restoreLastScreen() {
-	st := a.Prog.Settings
-	switch st.LastScreen {
-	case "review":
-		a.screen = ScreenReview
-	case "stats":
-		a.screen = ScreenStats
-	case "profile":
-		a.screen = ScreenProfile
-	case "settings":
-		a.screen = ScreenSettings
-	case "books":
-		a.screen = ScreenBooks
-	case "words":
-		a.screen = ScreenWords
-	case "lab":
-		a.screen = ScreenLab
-	case "unit":
-		if _, ok := domain.UnitByIndex(st.LastUnit); ok {
-			a.screen, a.unitOpen = ScreenUnit, st.LastUnit
-		}
-	case "dict":
-		if _, ok := domain.DictByID(st.LastDict); ok {
-			a.screen, a.dictOpen = ScreenDict, st.LastDict
-		}
-	case "listening":
+	if a.Prog.Settings.LastScreen == "listening" {
 		a.screen = ScreenListening
-		// A player page is remembered as the volume it belongs to: opening
-		// audio on launch would be sound arriving at a learner who has not
-		// asked for it.
-		a.listenView = st.LastListen
-		if a.listenView == 2 {
-			a.listenView = 1
-		}
-		if a.listenView < 0 || a.listenView > 3 {
-			a.listenView = 0
-		}
-		if a.listenView == 1 {
-			if b, ok := listening.BookByNumber(a.Prog.Settings.ListenBook); ok {
-				a.listenBook = b.Number
-			} else {
-				a.listenView = 0
-			}
-		}
-	case "online":
-		a.screen = ScreenOnline
-		a.onlineShownAt = time.Now()
-		a.startOnlineIndex()
+		a.listenView = 0
 	}
 }
 
@@ -1290,22 +1225,9 @@ func (a *App) save() {
 	if a.Prog == nil || a.SavePath == "" {
 		return
 	}
-	// The page is part of what is remembered: opening the app where it was
-	// left is the difference between a tool and a window that forgets.
+	// Which app was open is remembered; the page inside it is not. Coming
+	// back to 学习's path or 听力's shelf is what opening the app means.
 	a.Prog.Settings.LastScreen = screenName(a.screen)
-	a.Prog.Settings.LastUnit, a.Prog.Settings.LastDict, a.Prog.Settings.LastListen = 0, "", 0
-	switch a.screen {
-	case ScreenUnit:
-		a.Prog.Settings.LastUnit = a.unitOpen
-	case ScreenDict:
-		a.Prog.Settings.LastDict = a.dictOpen
-	case ScreenListening:
-		v := a.listenView
-		if v == 2 {
-			v = 1
-		}
-		a.Prog.Settings.LastListen = v
-	}
 	// Time spent in an open lesson is banked at every write, so a crash or
 	// a quit costs no minutes.
 	a.bankStudy()

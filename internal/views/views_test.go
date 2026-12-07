@@ -1574,44 +1574,31 @@ func TestDoubleClickOpensTheDetails(t *testing.T) {
 	}
 }
 
-// TestLastScreenOpensWhereItWasLeft: a record remembers the page, so the app
-// comes back to 听力 (and the volume inside it) rather than always to 学习.
+// TestLastScreenOpensWhereItWasLeft: the record keeps the app, not the page.
+// 听力 comes back on its shelf, and anything else comes back on 学习.
 func TestLastScreenOpensWhereItWasLeft(t *testing.T) {
 	a := &App{Prog: &domain.Progress{Settings: domain.DefaultSettings()}}
 	a.Prog.Settings.LastScreen = "listening"
-	a.Prog.Settings.LastListen = 1
-	a.Prog.Settings.ListenBook = 1
-	a.listenView = 0
+	a.listenView = 3
+	a.listenBook = 2
 	a.restoreLastScreen()
 	if a.screen != ScreenListening {
 		t.Fatalf("opened on screen %d, want 听力", a.screen)
 	}
-	if a.listenView != 1 || a.listenBook != 1 {
-		t.Errorf("listening opened at view %d book %d, want the first volume's page",
+	if a.listenView != 0 || a.listenBook != 0 {
+		t.Errorf("听力 opened at view %d book %d, want its shelf",
 			a.listenView, a.listenBook)
 	}
 
-	// A player page is remembered as the volume it belongs to: opening audio
-	// at launch is not something a learner asked for.
-	b := &App{Prog: &domain.Progress{Settings: domain.DefaultSettings()}}
-	b.Prog.Settings.LastScreen = "listening"
-	b.Prog.Settings.LastListen = 2
-	b.Prog.Settings.ListenBook = 2
-	b.listenView = 0
-	b.restoreLastScreen()
-	if b.listenView != 1 || b.listenBook != 2 {
-		t.Errorf("a remembered player page opened at view %d book %d, want the volume page",
-			b.listenView, b.listenBook)
-	}
-
-	// A unit that no longer exists falls back to the path instead of a blank
-	// page.
-	c := &App{Prog: &domain.Progress{Settings: domain.DefaultSettings()}}
-	c.Prog.Settings.LastScreen = "unit"
-	c.Prog.Settings.LastUnit = 9999
-	c.restoreLastScreen()
-	if c.screen != ScreenHome {
-		t.Errorf("a stale unit opened screen %d, want the path", c.screen)
+	// Pages inside 学习 are not remembered: a unit, a book or a stats page
+	// all come back as the path.
+	for _, last := range []string{"unit", "dict", "stats", "online", "books"} {
+		b := &App{Prog: &domain.Progress{Settings: domain.DefaultSettings()}}
+		b.Prog.Settings.LastScreen = last
+		b.restoreLastScreen()
+		if b.screen != ScreenHome {
+			t.Errorf("last screen %q opened screen %d, want the path", last, b.screen)
+		}
 	}
 }
 
