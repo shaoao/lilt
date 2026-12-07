@@ -17,43 +17,40 @@ import (
 func (a *App) profile(c *ui.Context, tk design.Palette) {
 	now := time.Now()
 	ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.profileScroll).Children(func() {
-		ui.Column(c).FillWidth().MaxWidth(660).PaddingX(24).PaddingTop(20).PaddingBottom(64).
-			Gap(20).AlignSelf(ui.Center).Children(func() {
+		ui.Column(c).FillWidth().MaxWidth(680).PaddingX(24).PaddingTop(20).PaddingBottom(64).
+			Gap(18).AlignSelf(ui.Center).Children(func() {
 			ui.Column(c).Gap(4).Children(func() {
 				text(c, "我的", design.SizeTitle, 700, tk.Text)
 				text(c, "学习的形状，一天一天长出来。", design.SizeCallout, 400, tk.Muted)
 			})
 
-			a.profileCard(c, tk)
-			a.goalCard(c, tk, now)
+			a.identityCard(c, tk)
+			a.todayCard(c, tk, now)
+			a.weekCard(c, tk, now)
 			a.badges(c, tk, now)
 		})
 	})
 }
 
-// profileCard is the name, the rank and the way to the next one.
-func (a *App) profileCard(c *ui.Context, tk design.Palette) {
+// identityCard is the name, the rank, and the four numbers behind it. One
+// card, no tiles: the page is a record, and a record reads as a row of
+// figures under a name.
+func (a *App) identityCard(c *ui.Context, tk design.Palette) {
 	level, into, need := domain.LevelForXP(a.Prog.XP)
-	box := card(c, tk).Padding(20).Gap(16)
+	box := card(c, tk).Padding(22).Gap(20)
 	design.RiseIn(c, box)
 
 	box.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(16).Children(func() {
-			// The monogram: the first letter of the name, in the ink of
-			// the page, so the avatar is the same in both appearances.
-			ui.Box(c).Size(56, 56).Radius(28).Background(tk.Ink).Center().Shrink(0).Children(func() {
-				text(c, initial(a.Prog.Settings.Name), 22, 700, tk.InkText)
+			ui.Box(c).Size(52, 52).Radius(26).Background(tk.Ink).Center().Shrink(0).Children(func() {
+				text(c, initial(a.Prog.Settings.Name), 21, 700, tk.InkText)
 			})
 
-			ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
-				name := a.Prog.Settings.Name
-				if name == "" {
-					name = "学习者"
-				}
-				field := ui.Box(c).FillWidth().Height(28)
+			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
+				field := ui.Box(c).FillWidth().Height(30)
 				field.Children(func() {
 					input := ui.TextInput(c, &a.Prog.Settings.Name).
-						FillWidth().Height(28).PaddingX(6).Radius(6).FontSize(19).
+						FillWidth().Height(30).PaddingX(0).Radius(6).FontSize(21).
 						Placeholder("你的名字")
 					input.Background(ui.Transparent).Border(0, ui.Transparent)
 					input.CaretWidth(0)
@@ -63,80 +60,229 @@ func (a *App) profileCard(c *ui.Context, tk design.Palette) {
 						}
 						a.save()
 					}
-					a.typingCaret(c, tk, input, a.Prog.Settings.Name, 19, 6, 3, 22)
+					a.typingCaret(c, tk, input, a.Prog.Settings.Name, 21, 0, 2, 24)
 				})
-				_ = name
 				text(c, itoa(level)+" 级 · "+domain.LevelName(level),
 					design.SizeCaption, 500, tk.Muted)
 			})
 
-			// The rank as a ring: the way to the next one is the only
-			// progress on this page worth a circle.
-			ui.Column(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
-				r := ring(c, tk, float32(into)/float32(max(1, need)), 58, 5)
-				r.Children(func() {
-					ui.Box(c).Fill().Center().Children(func() {
-						text(c, itoa(level), 17, 700, tk.Text)
-					})
-				})
+			if a.Prog.Streak > 0 {
+				pill(c, tk, itoa(a.Prog.Streak)+" 天", lucide.Flame(), tk.Warm, tk.WarmTint)
+			}
+		})
+
+		// The rank's progress is a hairline, not a ring: the page has one
+		// circle already, and a second one made the card a dashboard.
+		ui.Column(c).Gap(6).Children(func() {
+			bar(c, tk, float32(into)/float32(max(1, need)), "level")
+			text(c, "再用 "+itoa(max(0, need-into))+" 经验升到 "+itoa(level+1)+" 级",
+				design.SizeCaption, 400, tk.Faint)
+		})
+
+		a.figureRow(c, tk, []figure{
+			{itoa(a.Prog.KnownCount()), "认识的词"},
+			{itoa(a.Prog.Streak), "连续天数"},
+			{itoa(a.Prog.DoneCount()), "学完课"},
+			{itoa(a.Prog.StudyMinutes()) + " 分钟", "累计学习"},
+		})
+	})
+}
+
+// figure is one number and what it counts.
+type figure struct {
+	value string
+	label string
+}
+
+// figureRow is four numbers across the card: the page's first line of data,
+// set in the same type as the rest of it rather than in boxes of its own.
+func (a *App) figureRow(c *ui.Context, tk design.Palette, figs []figure) {
+	ui.Row(c).FillWidth().Children(func() {
+		for _, f := range figs {
+			size := float32(24)
+			if n := len([]rune(f.value)); n > 8 {
+				size = 15
+			} else if n > 4 {
+				size = 18
+			}
+			ui.Column(c).Grow(1).Basis(0).Shrink(0).Gap(3).Children(func() {
+				text(c, f.value, size, 700, tk.Text).SingleLine().NoWrap()
+				text(c, f.label, design.SizeMicro, 400, tk.Faint).SingleLine().NoWrap()
 			})
-		})
-
-		// Four numbers, one line: what a learner checks on a good day.
-		ui.Row(c).FillWidth().Gap(10).Children(func() {
-			a.miniStat(c, tk, itoa(a.Prog.Streak), "连续天数")
-			a.miniStat(c, tk, itoa(a.Prog.KnownCount()), "认识的词")
-			a.miniStat(c, tk, itoa(a.Prog.DoneCount()), "学完课")
-			minutes := a.Prog.StudyMinutes()
-			a.miniStat(c, tk, itoa(minutes)+" 分钟", "累计学习")
-		})
-
-		text(c, "再用 "+itoa(max(0, need-into))+" 经验升到 "+
-			itoa(level+1)+" 级 · 今日 "+itoa(a.Prog.TodayXP(time.Now()))+" 经验",
-			design.SizeCaption, 400, tk.Faint)
+		}
 	})
 }
 
-// miniStat is one of the three numbers under the name.
-func (a *App) miniStat(c *ui.Context, tk design.Palette, value, label string) {
-	size := float32(20)
-	if len([]rune(value)) > 6 {
-		size = 15
-	}
-	ui.Column(c).Grow(1).Basis(0).Gap(1).Padding(12).Radius(12).
-		Background(tk.Well).Children(func() {
-		text(c, value, size, 700, tk.Text).SingleLine().NoWrap()
-		text(c, label, design.SizeMicro, 400, tk.Faint)
-	})
-}
-
-// goalCard is the day's target: the one number that turns a session into a
-// habit rather than an intention.
-func (a *App) goalCard(c *ui.Context, tk design.Palette, now time.Time) {
+// todayCard is the day: one large figure, the line that says what is left in
+// words a learner can picture, and the size of the day chosen from a
+// segmented control. No ring and no little bar chart — the page already has
+// numbers, and they read better at full size than inside a dial.
+func (a *App) todayCard(c *ui.Context, tk design.Palette, now time.Time) {
 	got, goal := a.Prog.TodayXP(now), a.Prog.GoalXP()
-	box := card(c, tk).Padding(18).Gap(14)
+	day := a.Prog.Days[domain.DayKey(now)]
+	pct := min(1, float32(got)/float32(max(1, goal)))
+
+	box := card(c, tk).Padding(22).Gap(16)
 	design.RiseIn(c, box)
 
 	box.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			text(c, "今日目标", design.SizeCaption, 600, tk.Muted)
 			ui.Spacer(c).Grow(1)
-			text(c, itoa(got)+" / "+itoa(goal)+" 经验", design.SizeCaption, 500,
-				pick(tk.Success, tk.Faint, got >= goal))
+			text(c, "每天 "+itoa(goal)+" 经验", design.SizeMicro, 400, tk.Faint)
 		})
-		bar(c, tk, float32(got)/float32(max(1, goal)), "goal")
-		text(c, a.Prog.GoalLine(now), design.SizeCallout, 400, tk.Muted)
 
-		// The day's size, chosen as an amount rather than as a word: four
-		// bars of four heights, the chosen one standing up.
+		ui.Row(c).FillWidth().AlignItems(ui.End).Gap(8).Children(func() {
+			text(c, itoa(got), 44, 600, tk.Text).SingleLine().NoWrap()
+			ui.Column(c).Grow(1).Basis(0).Gap(2).Padding(0, 0, 6, 0).Children(func() {
+				text(c, "/ "+itoa(goal)+" 经验", design.SizeCaption, 500, tk.Faint)
+				text(c, "今天", design.SizeMicro, 400, tk.Faint)
+			})
+			if got >= goal {
+				chip(c, tk, "完成", lucide.Check(), tk.Success, tk.SuccessTint)
+			}
+		})
+
+		bar(c, tk, pct, "goal")
+
+		ui.Column(c).Gap(3).Children(func() {
+			text(c, goalLine(got, goal), design.SizeCallout, 500, tk.Text)
+			text(c, dayLine(day), design.SizeCaption, 400, tk.Muted)
+		})
+
+		// The day's size, chosen as an amount: four segments, the chosen one
+		// raised on its own surface.
 		options := []Amount{
 			{"轻松", 10}, {"常规", 20}, {"认真", 30}, {"疯狂", 50},
 		}
-		if chosen, picked := amountPicker(c, tk, "goal", options, goal); picked {
+		if chosen, picked := segmentedAmount(c, tk, "goal", options, goal); picked {
 			a.Prog.Settings.Goal = chosen
 			a.save()
 		}
+		text(c, "按第一遍答对算，大约 "+itoa((goal+9)/10)+" 道题",
+			design.SizeMicro, 400, tk.Faint)
 	})
+}
+
+// goalLine is the day's state in one sentence. The number left is turned into
+// questions, at the ten experience a first-try answer is worth.
+func goalLine(got, goal int) string {
+	left := goal - got
+	switch {
+	case left <= 0:
+		return "今天的目标完成了。"
+	case left <= 10:
+		return "就差一点 —— 再做 1 道题。"
+	default:
+		return "还差 " + itoa(left) + " 经验 —— 大约 " + itoa((left+9)/10) + " 道题。"
+	}
+}
+
+// dayLine says what today already holds, so the card is a record and not only
+// a request.
+func dayLine(day domain.DayStat) string {
+	if day.New == 0 && day.Reviews == 0 {
+		return "今天还没开始，第一道题就够。"
+	}
+	s := "新学 " + itoa(day.New) + " 个 · 复习 " + itoa(day.Reviews) + " 个"
+	if day.Reviews > 0 {
+		s += " · 答对 " + itoa(day.Correct)
+	}
+	return s
+}
+
+// weekCard is the week as a shape: seven days, the height of each one the work
+// that was actually done. A streak number says a habit exists; a week of
+// columns says whether it is holding.
+func (a *App) weekCard(c *ui.Context, tk design.Palette, now time.Time) {
+	weekday := int(now.Weekday())
+	if weekday == 0 {
+		weekday = 7 // Sunday closes the week, as a calendar does
+	}
+	monday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).
+		AddDate(0, 0, -(weekday - 1))
+
+	xs := make([]int, 7)
+	peak, total, days, best := 0, 0, 0, 0
+	for i := 0; i < 7; i++ {
+		d := monday.AddDate(0, 0, i)
+		if d.After(now) {
+			continue
+		}
+		st := a.Prog.Days[domain.DayKey(d)]
+		xs[i] = st.XP
+		if st.XP > 0 || st.Reviews+st.New > 0 {
+			days++
+		}
+		if st.XP > 0 {
+			best = max(best, st.XP)
+		}
+		total += st.XP
+		peak = max(peak, st.XP)
+	}
+	today := weekday - 1
+
+	labels := []string{"一", "二", "三", "四", "五", "六", "日"}
+
+	box := card(c, tk).Padding(20).Gap(16)
+	design.RiseIn(c, box)
+
+	box.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			text(c, "这周", design.SizeCaption, 600, tk.Muted)
+			ui.Spacer(c).Grow(1)
+			text(c, itoa(total)+" 经验", design.SizeMicro, 400, tk.Faint)
+		})
+		text(c, weekLine(days, weekday), design.SizeCallout, 500, tk.Text)
+
+		ui.Row(c).FillWidth().Height(74).AlignItems(ui.End).Gap(10).Children(func() {
+			for i := 0; i < 7; i++ {
+				i := i
+				ui.Column(c).Grow(1).Basis(0).Justify(ui.End).Gap(7).Children(func() {
+					ui.Column(c).FillWidth().Height(52).Justify(ui.End).Children(func() {
+						h := float32(4)
+						if xs[i] > 0 {
+							h = 8 + 44*float32(xs[i])/float32(max(1, peak))
+						}
+						b := ui.Box(c).Width(26).AlignSelf(ui.Center).Radius(8)
+						switch {
+						case i == today && xs[i] > 0:
+							b.Background(tk.Ink)
+						case xs[i] > 0:
+							b.Background(withAlpha(tk.Ink, 0.22))
+						default:
+							b.Background(withAlpha(tk.Ink, 0.10))
+						}
+						b.Height(b.AnimateTo("week"+itoa(i), h, design.Settle))
+					})
+					text(c, labels[i], design.SizeMicro, pickWeight(i == today),
+						pick(tk.Text, tk.Faint, i == today || xs[i] > 0)).
+						TextAlign(ui.Center).FillWidth()
+				})
+			}
+		})
+
+		foot := "最长连续 " + itoa(a.Prog.BestStreak) + " 天"
+		if best > 0 {
+			foot += " · 最好的一天 " + itoa(best) + " 经验"
+		}
+		text(c, foot, design.SizeCaption, 400, tk.Faint)
+	})
+}
+
+// weekLine is the week in one sentence, and it is allowed one small joke
+// because a page about a habit should be a place a learner wants to be.
+func weekLine(days, weekday int) string {
+	switch {
+	case days == 0:
+		return "这周还没有记录。今天算第一天。"
+	case days >= weekday:
+		return "这周每天都来了。"
+	case days == 1:
+		return "这周来了 1 天，接着来。"
+	default:
+		return "这周来了 " + itoa(days) + " 天，节奏还在。"
+	}
 }
 
 // badges is what has been earned, and how close the rest is. A locked badge
@@ -146,14 +292,21 @@ func (a *App) badges(c *ui.Context, tk design.Palette, now time.Time) {
 	design.RiseIn(c, box)
 
 	have, of := a.Prog.Earned(now)
+	list := a.Prog.Achievements(now)
 	box.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			text(c, "成就", design.SizeCaption, 600, tk.Muted)
 			ui.Spacer(c).Grow(1)
 			text(c, itoa(have)+"/"+itoa(of)+" 已获得", design.SizeMicro, 400, tk.Faint)
 		})
-		ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
-			for i, b := range a.Prog.Achievements(now) {
+		// The nearest one, said out loud above the grid: a goal is a
+		// number away, not somewhere down a list.
+		if next, ok := nextBadge(list); ok {
+			text(c, "离「"+next.Title+"」还差 "+itoa(max(0, next.Of-next.At)),
+				design.SizeCaption, 500, tk.Text)
+		}
+		ui.Row(c).FillWidth().Wrap().Gap(2).Children(func() {
+			for i, b := range list {
 				if a.badge(c, tk, b, i) {
 					if b.Have() {
 						a.noteNow("已获得 · " + b.Title)
@@ -166,41 +319,53 @@ func (a *App) badges(c *ui.Context, tk design.Palette, now time.Time) {
 	})
 }
 
-// badge is one achievement. It reports whether it was tapped.
+// nextBadge is the locked achievement closest to being earned.
+func nextBadge(list []domain.Achievement) (domain.Achievement, bool) {
+	best, ok := domain.Achievement{}, false
+	var at float32 = -1
+	for _, b := range list {
+		if b.Have() {
+			continue
+		}
+		if f := b.Fraction(); f > at {
+			best, at, ok = b, f, true
+		}
+	}
+	return best, ok
+}
+
+// badge is one achievement. It reports whether it was tapped. The grid has no
+// plates under it: an achievement is a thing done, and a wall of grey tiles
+// reads as a dashboard of things not done.
 func (a *App) badge(c *ui.Context, tk design.Palette, b domain.Achievement, i int) bool {
 	earned := b.Have()
-	cell := ui.ButtonBase(c).Key("badge" + b.ID).
-		WidthPercent(31).Shrink(0).Padding(12).Radius(12).Gap(8).
+	cell := ui.ButtonBase(c).Key("badge"+b.ID).
+		WidthPercent(32).Shrink(0).Padding(10, 8).Radius(12).Gap(0).
 		Cursor(ui.CursorPointer)
-	cell.Background(cell.AnimateColor("bg", tk.Well, design.Cross))
+	bg := ui.Transparent
 	if cell.Hovered() {
-		cell.Background(cell.AnimateColor("bg", tk.Raised, design.Cross))
+		bg = withAlpha(tk.Ink, 0.05)
 	}
+	cell.Background(cell.AnimateColor("bg", bg, design.Cross))
 
-	cell.Column().Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			dot := ui.Box(c).Size(26, 26).Radius(13).Center().Shrink(0)
-			earnedHere := earned
-			dot.Children(func() {
-				if earnedHere {
-					ui.Icon(c, lucide.Check()).FontSize(13).TextColor(tk.Success)
-				} else {
-					ui.Icon(c, lucide.Lock()).FontSize(11).TextColor(tk.Faint)
-				}
-			})
-			if earnedHere {
-				dot.Background(tk.SuccessTint)
+	cell.Row().AlignItems(ui.Center).Gap(10).Children(func() {
+		ui.Box(c).Size(26, 26).Radius(13).Center().Shrink(0).Children(func() {
+			if earned {
+				ui.Icon(c, lucide.Check()).FontSize(13).TextColor(tk.Success)
 			} else {
-				dot.Background(tk.Surface).Border(1, tk.Border)
+				ui.Icon(c, lucide.Lock()).FontSize(10).TextColor(withAlpha(tk.Ink, 0.28))
 			}
-			ui.Column(c).Grow(1).Basis(0).Gap(0).Children(func() {
-				text(c, b.Title, design.SizeCaption, 600, pick(tk.Text, tk.Faint, earned)).
-					SingleLine().NoWrap()
-				text(c, itoa(min(b.At, b.Of))+" / "+itoa(b.Of), design.SizeMicro, 400, tk.Faint).
-					SingleLine().NoWrap()
-			})
 		})
-		bar(c, tk, b.Fraction(), "badge"+itoa(i))
+		ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
+			text(c, b.Title, design.SizeCaption, 600, pick(tk.Text, tk.Muted, earned)).
+				SingleLine().NoWrap()
+			line := itoa(min(b.At, b.Of)) + " / " + itoa(b.Of)
+			if earned {
+				line = "已完成"
+			}
+			text(c, line, design.SizeMicro, 400, pick(tk.Success, tk.Faint, earned)).
+				SingleLine().NoWrap()
+		})
 	})
 	return cell.Clicked()
 }

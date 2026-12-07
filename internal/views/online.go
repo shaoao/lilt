@@ -46,6 +46,7 @@ func (a *App) openOnlineShelf(c *ui.Context) {
 	a.onlineAt = ui.ListState{}
 	a.onlineTag = ""
 	a.onlineFilterOpen = false
+	a.onlineShownAt = time.Now()
 	a.leavePreview()
 	if !a.onlineReady && !a.onlineLoading {
 		a.startOnlineIndex()
@@ -110,8 +111,10 @@ func (a *App) pollOnline(c *ui.Context) {
 		a.onlineRefreshing = false
 	default:
 	}
-	if a.onlineLoading {
-		c.After(120 * time.Millisecond)
+	if a.onlineLoading || a.onlineSettling() {
+		// A spinner turned once every 120ms is a spinner that stutters.
+		// While anything is still arriving, every frame is drawn.
+		c.AnimationFrame()
 	}
 
 	select {
@@ -135,6 +138,9 @@ func (a *App) startOnlineBook(b online.Book, action string) {
 		return
 	}
 	a.onlineBusy, a.onlineAction = b.ID, action
+	// A new attempt is not the last one's failure: without this the error
+	// card stayed up over the spinner it had just started.
+	a.onlinePreviewErr = ""
 	a.onlineProgDone.Store(0)
 	a.onlineProgTotal.Store(0)
 	// The index already knows how big the file is. When an edge answers
@@ -316,11 +322,11 @@ func (a *App) onlinePanel(c *ui.Context, tk design.Palette) {
 		// The sheet leaves along the path it arrived on: down, a little
 		// smaller, fading. The state is kept until that has played, so the
 		// exit frames still have a sheet to draw.
-		if time.Since(a.onlineCloseAt) >= 190*time.Millisecond {
+		if time.Since(a.onlineCloseAt) >= design.SheetExit {
 			a.clearOnlinePanel()
 			return
 		}
-		c.After(time.Until(a.onlineCloseAt.Add(190 * time.Millisecond)))
+		c.After(time.Until(a.onlineCloseAt.Add(design.SheetExit)))
 	}
 	if a.onlineOpen && !a.onlineClosing {
 		if !a.onlineReady && !a.onlineLoading && a.onlineErr == "" {
@@ -353,20 +359,20 @@ func (a *App) onlinePanel(c *ui.Context, tk design.Palette) {
 			panelH := min(max(winH-72, 500), 880)
 			panelX := (winW - panelW) / 2
 			panelY := (winH - panelH) / 2
-			panel := ui.Column(c).Width(panelW).Height(panelH).Radius(design.RadiusPanel).
-				Background(tk.Surface).Border(1, tk.Border).
-				Shadow(0, 30, 80, -30, ui.RGBA(0, 0, 0, 0.45)).Modal()
+			// The window arrives the way every window arrives: the surface
+			// fades up from the page and the contents settle the last few
+			// points into place. The quantity is read from the clock, so
+			// the entrance plays on a window the app rebuilds every frame.
+			k := windowIn(a.onlineShownAt, a.onlineCloseAt, a.onlineClosing)
+			panel := ui.Column(c).Key("onlineshelf").Width(panelW).Height(panelH).
+				Radius(design.RadiusPanel).Modal()
 			panel.OnClick(func() {})
 			panel.ClipInset(0, 0, 0, 0, design.RadiusPanel)
 			if a.onlineClosing {
-				if !design.Still() {
-					panel.AnimatePose(ui.Pose{Y: 16, Scale: 0.97, Fade: 1},
-						ui.Animation{Duration: 190 * time.Millisecond, Ease: ui.EaseOut})
-				}
-			} else {
-				design.Enter(c, panel, "onlineshelf", ui.Pose{Y: 16, Scale: 0.97, Fade: 1}, design.Settle)
+				panel.PassThrough()
 			}
-			panel.Children(func() {
+			inner := windowLook(c, tk, panel, k)
+			inner.Children(func() {
 				a.onlineHead(c, tk, close)
 				a.onlineBody(c, tk)
 				a.onlineToast(c, tk)
@@ -413,6 +419,7 @@ func (a *App) clearOnlinePanel() {
 	a.onlineFilterOpen = false
 	a.onlineManage = false
 	a.leavePreview()
+	a.onlineShownAt = time.Time{}
 }
 
 // onlineHead is the panel's title, its numbers, the search field, and the
@@ -616,10 +623,21 @@ func (a *App) enterOnlinePage(from float32) {
 	a.onlinePageAt = time.Now()
 }
 
+// onlineSettling reports whether the panel is still inside the short window
+// it takes to show its contents arriving. The shelf is held back for that
+// window even when its list is already in memory, so opening the panel always
+// reads as fetching something rather than as switching a flag.
+func (a *App) onlineSettling() bool {
+	if a.onlineShownAt.IsZero() {
+		return false
+	}
+	return time.Since(a.onlineShownAt) < onlineSettle
+}
+
 // onlineShelfBody is the shelf itself: the count, the virtual list, and the
 // line that says what the row buttons do.
 func (a *App) onlineShelfBody(c *ui.Context, tk design.Palette) {
-	if !a.onlineReady {
+	if !a.onlineReady || a.onlineSettling() {
 		a.onlineLoadingBody(c, tk)
 		return
 	}
@@ -994,34 +1012,74 @@ func (a *App) bookLastAt(id string) int64 {
 	return last
 }
 
-// onlineLoadingBody is the wait, and the way out of a failed one.
+// onlineSettle is how long the shelf is held behind its skeleton when the
+// panel opens. Short enough not to be a wait, long enough to be seen.
+const onlineSettle = 280 * time.Millisecond
+
+// onlineLoadingBody is the wait, and the way out of a failed one. It is a
+// skeleton of the rows that are coming, breathing, rather than a spinner in
+// the middle of an empty panel: the shape of the answer is the animation.
 func (a *App) onlineLoadingBody(c *ui.Context, tk design.Palette) {
-	ui.Box(c).Grow(1).Basis(0).Center().Children(func() {
-		ui.Column(c).AlignItems(ui.Center).Gap(10).Children(func() {
-			if a.onlineLoading {
-				spin := ui.Box(c).Size(26, 26)
-				rot := spin.Keyframes("spin", []ui.Keyframe{
-					{Value: 0},
-					{At: 900 * time.Millisecond, Value: 360, Ease: ui.Linear},
-				}, ui.KeyframeOptions{Repeat: ui.RepeatForever})
-				spin.Rotate(rot).Children(func() {
-					ui.Icon(c, lucide.LoaderCircle()).FontSize(24).TextColor(tk.Faint)
-				})
-				text(c, "正在读取词库…", design.SizeCallout, 400, tk.Muted)
-				text(c, "第一次打开会慢一点，之后会记住这份书单。",
-					design.SizeMicro, 400, tk.Faint)
-			} else {
+	if a.onlineErr != "" && !a.onlineLoading {
+		ui.Box(c).Grow(1).Basis(0).Center().Children(func() {
+			ui.Column(c).AlignItems(ui.Center).Gap(10).Children(func() {
 				ui.Icon(c, lucide.WifiOff()).FontSize(22).TextColor(tk.Faint)
 				text(c, "在线词库没有读下来", design.SizeCallout, 500, tk.Text)
-				if a.onlineErr != "" {
-					text(c, a.onlineErr, design.SizeMicro, 400, tk.Faint)
-				}
+				text(c, a.onlineErr, design.SizeMicro, 400, tk.Faint)
 				if _, clicked := primaryAt(c, tk, "再试一次", true, 38); clicked {
 					a.startOnlineIndex()
 				}
-			}
+			})
 		})
+		return
+	}
+
+	// The rows that are coming, drawn where they will be and no narrower: a
+	// skeleton in the same shape as the list means the list does not jump
+	// when it arrives.
+	ui.Column(c).Grow(1).Basis(0).MinHeight(0).Padding(0, 12, 0, 12).Gap(0).Children(func() {
+		ui.Box(c).Padding(16, 6, 16, 4).Shrink(0).Children(func() {
+			a.skeletonLine(c, tk, 96, 0)
+		})
+		for i := 0; i < 6; i++ {
+			a.skeletonRow(c, tk, i)
+		}
 	})
+}
+
+// skeletonRow is one row of the shelf before its contents are known: a cover,
+// two lines of title, and the room the button will take.
+func (a *App) skeletonRow(c *ui.Context, tk design.Palette, i int) {
+	ui.Row(c).FillWidth().Height(66).Gap(14).AlignItems(ui.Center).
+		Padding(16, 8).Children(func() {
+		a.skeletonBox(c, tk, 34, 34, 10, i)
+		ui.Column(c).Grow(1).Basis(0).Gap(8).Children(func() {
+			a.skeletonLine(c, tk, 178, i)
+			a.skeletonLine(c, tk, 300, i+3)
+		})
+		a.skeletonBox(c, tk, 54, 26, 13, i+7)
+	})
+}
+
+// skeletonBox is a block of placeholder material.
+func (a *App) skeletonBox(c *ui.Context, tk design.Palette, w, h, r float32, seed int) {
+	box := ui.Box(c).Size(w, h).Radius(r).Background(withAlpha(tk.Ink, 0.11))
+	box.Opacity(box.Keyframes("breathe"+itoa(seed), []ui.Keyframe{
+		{Value: 0.68},
+		{At: 700 * time.Millisecond, Value: 1, Ease: ui.EaseInOut},
+		{At: 1400 * time.Millisecond, Value: 0.68, Ease: ui.EaseInOut},
+	}, ui.KeyframeOptions{Repeat: ui.RepeatForever}))
+}
+
+// skeletonLine is one line of placeholder text, breathing a beat behind the
+// block above it.
+func (a *App) skeletonLine(c *ui.Context, tk design.Palette, w float32, seed int) {
+	line := ui.Box(c).Width(w).Height(11).Radius(5).Background(withAlpha(tk.Ink, 0.07))
+	line.Opacity(line.Keyframes("breathe"+itoa(100+seed), []ui.Keyframe{
+		{Value: 0.45},
+		{At: 700 * time.Millisecond, Value: 0.95, Ease: ui.EaseInOut},
+		{At: 1400 * time.Millisecond, Value: 0.45, Ease: ui.EaseInOut},
+	}, ui.KeyframeOptions{Repeat: ui.RepeatForever}))
 }
 
 // filteredOnlineBooks narrows the shelf by the query, the category and the
@@ -1305,15 +1363,9 @@ func (a *App) onlinePreviewBody(c *ui.Context, tk design.Palette) {
 	if len(a.onlinePreviewWord) == 0 {
 		ui.Box(c).Grow(1).Basis(0).Center().Children(func() {
 			ui.Column(c).AlignItems(ui.Center).Gap(10).Children(func() {
+				// The wait is asked for before the failure, so a retry
+				// shows the spinner and not the card it is retrying.
 				switch {
-				case a.onlinePreviewErr != "":
-					ui.Icon(c, lucide.WifiOff()).FontSize(22).TextColor(tk.Faint)
-					text(c, a.onlinePreviewErr, design.SizeCallout, 500, tk.Text)
-					if b, ok := a.bookByID(a.onlinePreview); ok {
-						if _, clicked := primaryAt(c, tk, "再试一次", true, 38); clicked {
-							a.startOnlineBook(b, "preview")
-						}
-					}
 				case a.onlineBusy == a.onlinePreview:
 					spin := ui.Box(c).Size(26, 26)
 					rot := spin.Keyframes("spin", []ui.Keyframe{
@@ -1324,6 +1376,14 @@ func (a *App) onlinePreviewBody(c *ui.Context, tk design.Palette) {
 						ui.Icon(c, lucide.LoaderCircle()).FontSize(24).TextColor(tk.Faint)
 					})
 					text(c, "正在打开词表…", design.SizeCallout, 400, tk.Muted)
+				case a.onlinePreviewErr != "":
+					ui.Icon(c, lucide.WifiOff()).FontSize(22).TextColor(tk.Faint)
+					text(c, a.onlinePreviewErr, design.SizeCallout, 500, tk.Text)
+					if b, ok := a.bookByID(a.onlinePreview); ok {
+						if _, clicked := primaryAt(c, tk, "再试一次", true, 38); clicked {
+							a.startOnlineBook(b, "preview")
+						}
+					}
 				default:
 					text(c, "这本书的词表还没打开", design.SizeCallout, 400, tk.Faint)
 				}

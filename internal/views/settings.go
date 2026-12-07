@@ -87,6 +87,7 @@ func (a *App) setAccent(c *ui.Context, tk design.Palette) {
 			if clicked {
 				a.accentPop = !a.accentPop
 				a.accentPopAt = more.Bounds()
+				a.accentShownAt = time.Now()
 			}
 		})
 		text(c, "强调色用在主按钮、进度条和头像上；对错与阶段颜色不跟着变。",
@@ -120,21 +121,14 @@ func (a *App) accentPicker(c *ui.Context, tk design.Palette) {
 		if !a.accentPop {
 			return
 		}
-		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(pw).Padding(14).Gap(10).
-			Radius(16).Background(tk.Surface).Border(1, tk.Border).Modal()
-		if !tk.Dark {
-			panel.Shadow(0, 20, 48, -18, ui.RGBA(0, 0, 0, 0.28))
-		} else {
-			panel.Shadow(0, 24, 56, -18, ui.RGBA(0, 0, 0, 0.78))
-		}
+		k := windowIn(a.accentShownAt, time.Time{}, false)
+		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(pw).
+			Radius(16).Modal()
 		panel.OnClick(func() {})
-		panel.Transition(ui.ElementTransition{
-			ExitDuration: 130 * time.Millisecond,
-			ExitEase:     ui.EaseOut,
-			Exit:         &ui.Motion{Y: -5, Scale: 0.97, Opacity: 0},
-		})
-		design.Enter(c, panel, "accent-pop", ui.Pose{Y: -6, Scale: 0.96, Fade: 1}, design.Settle)
-		panel.Children(func() {
+		panel.Transition(design.ExitTransition(design.CardPose))
+		inner := windowLook(c, tk, panel, k)
+		inner.Padding(14).Gap(10)
+		inner.Children(func() {
 			text(c, "选择一个颜色", design.SizeMicro, 600, tk.Faint)
 			groups := []struct {
 				name string
@@ -275,7 +269,10 @@ func (a *App) setVoice(c *ui.Context, tk design.Palette) {
 			if int(rate) != a.Prog.Settings.Rate {
 				a.Prog.Settings.Rate = int(rate)
 				a.Voice.SetRate(int(rate))
-				a.save()
+				// A drag changes the value on every frame, and every write
+				// marshals the whole record: the pace is kept in memory at
+				// once and written when the hand has stopped moving.
+				a.saveSoon(c)
 			}
 			text(c, itoa(int(rate)), design.SizeCaption, 500, tk.Faint).Width(34)
 		})
@@ -436,6 +433,7 @@ func (a *App) segment(c *ui.Context, tk design.Palette, group, label string, on 
 // picker otherwise needs a click under its button.
 func (a *App) DebugAccentPop() {
 	a.accentPop = true
+	a.accentShownAt = time.Now()
 	a.accentPopAt = ui.Rect{X: 444, Y: 381, W: 64, H: 32}
 }
 
@@ -552,6 +550,8 @@ func (a *App) setAbout(c *ui.Context, tk design.Palette) {
 			ui.Spacer(c).Grow(1)
 			if _, clicked := tagButton(c, tk, "releases", "查看更新", lucide.ChevronRight()); clicked {
 				a.relOpen = true
+				a.relShownAt = time.Now()
+				a.relClosing = false
 				a.relQuery = ""
 				a.relFilter = 0
 			}

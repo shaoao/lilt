@@ -258,52 +258,40 @@ type Amount struct {
 	XP    int
 }
 
-// amountPicker chooses between four amounts of daily work.
-//
-// It is not a segmented control, because the thing being chosen is a
-// quantity: four bars of four heights say "how much" before any word does,
-// and the chosen bar rises on a spring while the others settle back. The
-// heights are the amounts themselves, so the picture cannot lie about the
-// choice.
-func amountPicker(c *ui.Context, tk design.Palette, key string, options []Amount, current int) (int, bool) {
+// segmentedAmount is the same choice as a segmented control: four amounts,
+// one of them raised on its own surface. It is the control Apple uses when
+// the choice is one of a few named options, and it keeps the card from
+// turning into a chart of its own settings.
+func segmentedAmount(c *ui.Context, tk design.Palette, key string, options []Amount, current int) (int, bool) {
 	if len(options) == 0 {
 		return current, false
 	}
-	lo, hi := options[0].XP, options[len(options)-1].XP
 	chosen := current
 	picked := false
 
-	ui.Row(c).FillWidth().AlignItems(ui.End).Gap(8).Children(func() {
+	ui.Row(c).FillWidth().Padding(3).Radius(11).Background(tk.Well).Children(func() {
 		for _, o := range options {
 			sel := o.XP == current
-			cell := ui.ButtonBase(c).Key(key + o.Label).Grow(1).Basis(0).Height(100).
-				Padding(8).Radius(12).Column().AlignItems(ui.Center).
-				Justify(ui.End).Gap(5).Cursor(ui.CursorPointer)
+			seg := ui.ButtonBase(c).Key(key + o.Label).Grow(1).Basis(0).Height(30).
+				Radius(8).Center().Cursor(ui.CursorPointer)
+			pressPose(seg)
 			bg := ui.Transparent
-			if cell.Hovered() {
-				bg = tk.Well
+			if sel {
+				bg = tk.Surface
+				if tk.Dark {
+					bg = tk.Raised
+				}
+			} else if seg.Hovered() {
+				bg = withAlpha(tk.Ink, 0.04)
 			}
-			cell.Background(cell.AnimateColor("bg", bg, design.Cross))
-			cell.Label(o.Label)
-			pressPose(cell)
-
-			cell.Children(func() {
-				text(c, itoa(o.XP), design.SizeMicro, 500, pick(tk.Text, tk.Faint, sel))
-				// The bar sits in a well of its own height, anchored to the
-				// bottom, so the four of them share a floor and only the
-				// heights differ.
-				ui.Column(c).FillWidth().Height(46).Justify(ui.End).Children(func() {
-					h := float32(9)
-					if hi > lo {
-						h = 9 + 33*float32(o.XP-lo)/float32(hi-lo)
-					}
-					box := ui.Box(c).FillWidth().Radius(7)
-					box.Background(box.AnimateColor("fill", pick(tk.Accent, tk.Well, sel), design.Settle))
-					box.Height(box.AnimateTo("h"+key, h, design.Thrown))
-				})
+			seg.Background(seg.AnimateColor("bg", bg, design.Cross))
+			if sel && !tk.Dark {
+				seg.Shadow(0, 1, 4, -1, ui.RGBA(0, 0, 0, 0.12))
+			}
+			seg.Children(func() {
 				text(c, o.Label, design.SizeCaption, pickWeight(sel), pick(tk.Text, tk.Muted, sel))
 			})
-			if cell.Clicked() && !sel {
+			if seg.Clicked() && !sel {
 				chosen, picked = o.XP, true
 			}
 		}
@@ -323,7 +311,10 @@ func pickWeight(selected bool) int {
 // one motion rather than a jump.
 func bar(c *ui.Context, tk design.Palette, progress float32, key string) ui.Element {
 	progress = min(max(progress, 0), 1)
-	track := ui.Row(c).Height(8).Radius(4).Background(tk.Raised).Clip().AlignItems(ui.Stretch)
+	// A well, not a raised surface: in the light appearance a raised track
+	// is the same white as the card it sits on, so the line vanished and
+	// only the fill was left floating in the card.
+	track := ui.Row(c).Height(6).Radius(3).Background(tk.Well).Clip().AlignItems(ui.Stretch)
 	v := track.AnimateTo(key, progress, design.Settle)
 	track.Children(func() {
 		// A sliver of a percent is a dot, not a length: rounding a single
@@ -331,7 +322,7 @@ func bar(c *ui.Context, tk design.Palette, progress float32, key string) ui.Elem
 		if v <= 0.004 {
 			return
 		}
-		fill := ui.Box(c).WidthPercent(v * 100).Radius(4).Background(tk.Accent)
+		fill := ui.Box(c).WidthPercent(v * 100).Radius(3).Background(tk.Accent)
 		if v > 0.999 {
 			fill.Radius(4)
 		}
@@ -606,6 +597,37 @@ func optionN(c *ui.Context, tk design.Palette, key any, label, sub string, st Ti
 		}
 	})
 	return t, t.Clicked()
+}
+
+// windowIn is how far a window has come in from behind the page, or how far
+// it has gone back: 0 is not there yet, 1 is home. It is read from the clock
+// because the app rebuilds its windows every frame, and an entrance kept in a
+// window's own state never gets a second frame to play in.
+func windowIn(shownAt, closeAt time.Time, closing bool) float32 {
+	if closing {
+		if closeAt.IsZero() {
+			return 0
+		}
+		t := float32(time.Since(closeAt)) / float32(design.SheetExit)
+		return max(0, 1-min(1, t))
+	}
+	return design.Ease(shownAt)
+}
+
+// windowLook paints a window's surface for that part of the entrance and
+// hands back the column its contents go in. Every window in the app arrives
+// this way — the surface fading up from the page while the contents settle
+// the last few points into place — so a sheet, a card and a popover read as
+// the same kind of thing arriving.
+func windowLook(c *ui.Context, tk design.Palette, panel ui.Element, k float32) ui.Element {
+	panel.Background(withAlpha(tk.Surface, k)).
+		Border(1, withAlpha(tk.Border, k)).
+		Shadow(0, 30, 80, -30, ui.RGBA(0, 0, 0, 0.45*k))
+	if k < 1 {
+		c.Invalidate()
+	}
+	return ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0).
+		Translate(0, 14*(1-k)).Opacity(k)
 }
 
 // shell is the window's frame: the bar across the top, then the page.

@@ -9,6 +9,8 @@
 package design
 
 import (
+	"strconv"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -74,7 +76,7 @@ func Dark() Palette {
 		BorderStrong: ui.RGBA(255, 255, 255, 0.22),
 		Text:         ui.RGB(245, 245, 247),
 		Muted:        ui.RGB(158, 158, 165),
-		Faint:        ui.RGB(94, 94, 100),
+		Faint:        ui.RGB(112, 112, 118),
 		Ink:          ui.RGB(242, 242, 244),
 		InkText:      ui.RGB(10, 10, 11),
 		Accent:       ui.RGB(242, 242, 244),
@@ -101,7 +103,7 @@ func Light() Palette {
 		BorderStrong: ui.RGBA(0, 0, 0, 0.28),
 		Text:         ui.RGB(24, 24, 27),
 		Muted:        ui.RGB(110, 110, 115),
-		Faint:        ui.RGB(158, 158, 163),
+		Faint:        ui.RGB(140, 140, 146),
 		Ink:          ui.RGB(24, 24, 27),
 		InkText:      ui.RGB(255, 255, 255),
 		Accent:       ui.RGB(24, 24, 27),
@@ -377,18 +379,112 @@ var (
 // MyGo shows a new element at its first pose, so coming in from off a few
 // points takes two builds: pose it away, ask for the next frame, and pose
 // it home in that one. This is the helper that hides that from every page.
+// Enter brings an element in from a pose. It is driven from the clock rather
+// than from the element's own state: a view that is rebuilt every frame keeps
+// no state of its own, and an entrance kept there never gets a second frame to
+// move in — the element simply shows at the pose it was meant to start from.
+// A key remembers when its element last appeared, so a panel that closes and
+// opens again comes in every time, and one that stays put costs nothing.
 func Enter(c *ui.Context, e ui.Element, key string, from ui.Pose, a ui.Animation) {
 	if still {
 		return
 	}
-	entered := ui.Local(e, key, func() bool { return false })
-	p := ui.Pose{}
-	if !*entered {
-		p, *entered = from, true
-		c.Invalidate()
+	now := time.Now()
+	k, fresh := progress(key, now, duration(a))
+	if debugEnter {
+		println("enter", key, int(k*1000))
 	}
-	e.AnimatePose(p, a)
+	if k >= 1 {
+		// Home: an element that stays put costs nothing, which is what a page
+		// of cards needs on every frame after the page has arrived. The one
+		// frame that finishes the entrance puts it back at rest.
+		if fresh {
+			e.Opacity(1)
+			e.Translate(0, 0)
+			e.Scale(1, 1)
+		}
+		return
+	}
+	c.Invalidate()
+	ease := 1 - (1-k)*(1-k)*(1-k)
+
+	scale := from.Scale
+	if scale == 0 {
+		scale = 1
+	}
+	e.Opacity(1 - from.Fade*(1-ease))
+	if from.X != 0 || from.Y != 0 {
+		e.Translate(from.X*(1-ease), from.Y*(1-ease))
+	}
+	if scale != 1 {
+		s := scale + (1-scale)*ease
+		e.Scale(s, s)
+	}
 }
+
+// Ease is how far an entrance that began at started has come, eased out: 0
+// at the start, 1 once it is home. A panel is moved with it rather than with
+// a transform — the layer a window is drawn on does not carry the transforms
+// of the elements in it, so the entrance is built from things the layer does
+// draw: where the contents sit, and how opaque the surface is.
+func Ease(started time.Time) float32 {
+	if started.IsZero() {
+		return 1
+	}
+	t := float32(time.Since(started)) / float32(SettleTime)
+	if t >= 1 {
+		return 1
+	}
+	if t < 0 {
+		return 0
+	}
+	return 1 - (1-t)*(1-t)*(1-t)
+}
+
+// duration is how long an entrance takes: its animation's own, or the
+// toolkit's default when it is a spring without one.
+func duration(a ui.Animation) time.Duration {
+	if a.Duration > 0 {
+		return a.Duration
+	}
+	if a.Spring.Duration > 0 {
+		return a.Spring.Duration
+	}
+	return 340 * time.Millisecond
+}
+
+// progress says how far along an entrance is, and remembers that the key
+// appeared at this moment. An element missing for longer than a breath starts
+// again; one drawn on every frame keeps its place.
+func progress(key string, now time.Time, d time.Duration) (float32, bool) {
+	const breath = 120 * time.Millisecond
+	v, ok := intros.Load(key)
+	rec, _ := v.(*intro)
+	if !ok || rec == nil || now.Sub(rec.last) > breath {
+		rec = &intro{at: now}
+		intros.Store(key, rec)
+	}
+	rec.last = now
+	t := float32(now.Sub(rec.at)) / float32(max(time.Millisecond, d))
+	if t >= 1 {
+		fresh := !rec.done
+		rec.done = true
+		return 1, fresh
+	}
+	return max(0, t), false
+}
+
+type intro struct {
+	at, last time.Time
+	done     bool
+}
+
+var intros sync.Map
+
+var debugEnter = false
+
+// DebugEntrances prints how far along each entrance is, for a test.
+func DebugEntrances(v bool) { debugEnter = v }
 
 // still suppresses every entrance, for a still capture. A screenshot only
 // sees the frames the window happened to draw, so an entrance caught halfway
@@ -402,9 +498,72 @@ func SetStill(v bool) { still = v }
 // Still reports whether entrances are off.
 func Still() bool { return still }
 
+// Every panel that opens over a page moves the same way: it comes from a few
+// points away, a hair smaller than it will be, and it leaves along that same
+// path. The sheet over the page and the card over a word differ in where they
+// are anchored, not in how they move, because a window that opens four
+// different ways reads as four different windows.
+const SheetExit = 180 * time.Millisecond
+
+// SettleTime is how long the standard spring takes to settle.
+const SettleTime = 340 * time.Millisecond
+
+var (
+	// SheetPose is a sheet's resting place: up from below it, barely
+	// smaller, nothing of it showing yet.
+	SheetPose = ui.Pose{Y: 14, Scale: 0.97, Fade: 1}
+	// CardPose is a card's: down from the word it belongs to, since a card
+	// anchored under a word should look like it came out of that word.
+	CardPose = ui.Pose{Y: -7, Scale: 0.98, Fade: 1}
+)
+
+// SheetEnter brings a sheet in.
+func SheetEnter(c *ui.Context, e ui.Element, key string) {
+	Enter(c, e, key, SheetPose, Settle)
+}
+
+// CardEnter brings an anchored card in.
+func CardEnter(c *ui.Context, e ui.Element, key string) {
+	Enter(c, e, key, CardPose, Settle)
+}
+
+// Leaving sends a sheet back along the path it arrived on. The caller keeps
+// the sheet's state for SheetExit after this, or the frames of the retreat
+// would have nothing to draw.
+func Leaving(e ui.Element, from ui.Pose) {
+	if still {
+		return
+	}
+	e.AnimatePose(from, ui.Animation{Duration: SheetExit, Ease: ui.EaseOut})
+}
+
+// ExitTransition is the same retreat for an element the compositor removes on
+// its own: one copy animating out, rather than a rebuild on every frame.
+func ExitTransition(from ui.Pose) ui.ElementTransition {
+	return ui.ElementTransition{
+		ExitDuration: SheetExit,
+		ExitEase:     ui.EaseOut,
+		Exit:         &ui.Motion{Y: from.Y, Scale: from.Scale, Opacity: 0},
+	}
+}
+
 // RiseIn is the standard entrance: a little up, a little in.
 func RiseIn(c *ui.Context, e ui.Element) {
 	Enter(c, e, "rise", ui.Pose{Y: 10, Fade: 1}, Settle)
+}
+
+// PageIn is the entrance of a page under the chrome. Forward comes from the
+// right and back from the left, both by a few points: the direction is felt
+// as the page arrives rather than watched as a slide.
+func PageIn(c *ui.Context, e ui.Element, dir int, page int) {
+	p := ui.Pose{Y: 10, Fade: 1}
+	switch {
+	case dir > 0:
+		p = ui.Pose{X: 12, Fade: 1}
+	case dir < 0:
+		p = ui.Pose{X: -12, Fade: 1}
+	}
+	Enter(c, e, "page·"+strconv.Itoa(page), p, Settle)
 }
 
 // Star is a check mark, drawn rather than typed so it can be trimmed in.

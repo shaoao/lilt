@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"time"
 )
 
@@ -80,6 +79,46 @@ func DefaultSettings() Settings {
 	}
 }
 
+// fillDefaults replaces the fields left empty by a record written by an
+// older build, one field at a time. A missing appearance must not cost the
+// learner their book, their voice or their pins: only the fields that are
+// actually empty are filled.
+func (s *Settings) fillDefaults() {
+	d := DefaultSettings()
+	if s.Appearance == "" {
+		s.Appearance = d.Appearance
+	}
+	if s.Rate == 0 {
+		s.Rate = d.Rate
+	}
+	if s.Accent == "" {
+		s.Accent = d.Accent
+	}
+	if s.ReviewBatch == 0 {
+		s.ReviewBatch = d.ReviewBatch
+	}
+	if s.Goal == 0 {
+		s.Goal = d.Goal
+	}
+	if s.Name == "" {
+		s.Name = d.Name
+	}
+	if s.Book == "" {
+		s.Book = d.Book
+	}
+	if s.DailyWords == 0 {
+		s.DailyWords = d.DailyWords
+	}
+	if s.HoverSpeak == nil {
+		s.HoverSpeak = d.HoverSpeak
+	}
+	if s.DeckAuto == nil {
+		s.DeckAuto = d.DeckAuto
+	}
+	// Sound and SpeakOnOpen default to on, and a stored false is a choice;
+	// only a record that predates them is missing them entirely.
+}
+
 // DailyWordCount is the day's plan, defaulted for a record written before
 // the choice existed.
 func (s Settings) DailyWordCount() int {
@@ -136,7 +175,30 @@ type Progress struct {
 	// dirty marks changes not yet written, so the app can save on a timer
 	// rather than on every keystroke of a lesson.
 	dirty bool
+
+	// rev counts changes to the record. The pages do not read cards one at
+	// a time; they read whole-book counts and a sorted list of every word
+	// met, and those are the same from frame to frame until the record
+	// changes. snap keeps them and is rebuilt when rev (or the day, or a
+	// due time crossing now) makes it wrong.
+	rev  uint64
+	snap *snapshot
 }
+
+// touch marks the record changed, so the next page rebuilds its counts.
+func (p *Progress) touch() {
+	p.rev++
+	p.dirty = true
+}
+
+// Rev is the record's change count, for a page that caches a list built
+// from it.
+func (p *Progress) Rev() uint64 { return p.rev }
+
+// Touch marks the record changed after a caller has edited Cards itself.
+// Every write through a Progress method touches on its own; this is for the
+// debug seeds and the tests, which build a record by hand.
+func (p *Progress) Touch() { p.touch() }
 
 // NewProgress is a clean slate.
 func NewProgress(now time.Time) *Progress {
@@ -216,7 +278,7 @@ func (p *Progress) RecordAnswer(a Answer, now time.Time) {
 	p.Days[day] = d
 
 	p.touchStreak(now)
-	p.dirty = true
+	p.touch()
 }
 
 // touchStreak keeps the count of days in a row with at least one answer.
@@ -254,7 +316,7 @@ func (p *Progress) FinishLesson(id string, accuracy float32, perfect bool, now t
 	p.Lessons[id] = rec
 	p.XP += 20
 	p.Days[DayKey(now)] = addXP(p.Days[DayKey(now)], 20)
-	p.dirty = true
+	p.touch()
 }
 
 func addXP(d DayStat, xp int) DayStat {
@@ -348,73 +410,23 @@ func (p *Progress) LessonKnown(l Lesson, now time.Time) bool {
 // words a 高考 book already taught, and the page should say so rather than
 // pretend the work is all new.
 //
-// It walks the book's own lessons and the learner's own cards, never the
-// whole course: the 词库 page asks this for nine books on every frame.
+// The counts come from the snapshot, which walks the cards once for all nine
+// books instead of once per book on every frame.
 func (p *Progress) DictProgress(d Dict) (done, total, known int) {
-	lessons := LessonsIn(d.ID)
-	total = len(lessons)
-	for _, l := range lessons {
-		if p.LessonDone(l.ID) {
-			done++
-		}
+	s := p.ensure(time.Now())
+	if c, ok := s.dicts[d.ID]; ok {
+		return c[0], c[1], c[2]
 	}
-	if d.ID == BookIntro {
-		// The opening's words are hand-written, so they are not in a
-		// dictionary index: count them where they are taught.
-		for _, l := range lessons {
-			for _, id := range l.Words {
-				if p.Card(id).State != StateNew {
-					known++
-				}
-			}
-		}
-		return done, total, known
-	}
-	// Nine books share most of their words, so the answer to "how much of
-	// this book do I know" is a lookup per known word, not a walk of the
-	// book.
-	for id, c := range p.Cards {
-		if c.State == StateNew {
-			continue
-		}
-		if slices.Contains(wordBooks[id], d.ID) {
-			known++
-		}
-	}
-	return done, total, known
+	return 0, d.Lessons, 0
 }
 
 // DueIDs lists the items due at now, most overdue first, up to limit.
 func (p *Progress) DueIDs(now time.Time, limit int) []string {
-	type entry struct {
-		id   string
-		lack time.Duration
+	due := p.ensure(now).due
+	if limit <= 0 || limit > len(due) {
+		limit = len(due)
 	}
-	var due []entry
-	for id, c := range p.Cards {
-		if c.State == StateNew {
-			continue
-		}
-		over, by := c.Overdue(now)
-		if !over {
-			continue
-		}
-		due = append(due, entry{id, by})
-	}
-	// Equal overdue times are common: words learned in one sitting come due
-	// together. Without a second key the order of those words follows the
-	// map's iteration and the list reshuffles on every frame it is drawn.
-	sort.Slice(due, func(i, j int) bool {
-		if due[i].lack != due[j].lack {
-			return due[i].lack > due[j].lack
-		}
-		return due[i].id < due[j].id
-	})
-	out := make([]string, 0, min(limit, len(due)))
-	for i := 0; i < len(due) && i < limit; i++ {
-		out = append(out, due[i].id)
-	}
-	return out
+	return due[:limit:limit]
 }
 
 // SmartReviewIDs picks a sitting by how much the words are at risk rather
@@ -423,28 +435,38 @@ func (p *Progress) DueIDs(now time.Time, limit int) []string {
 // words not yet due fill the rest, because a review is also the chance to
 // save a word before it slips.
 func (p *Progress) SmartReviewIDs(now time.Time, limit int) []string {
+	s := p.ensure(now)
 	if limit <= 0 {
 		limit = len(p.Cards)
 	}
-	out := p.DueIDs(now, limit)
-	if len(out) >= limit {
-		return out
+	if got, ok := s.smart[limit]; ok {
+		return got
 	}
-	seen := make(map[string]bool, len(out))
-	for _, id := range out {
-		seen[id] = true
-	}
-	for _, id := range p.Learned(now) {
-		if seen[id] || len(out) >= limit {
-			continue
+	out := make([]string, 0, limit)
+	out = append(out, s.due[:min(limit, len(s.due))]...)
+	if len(out) < limit {
+		seen := make(map[string]bool, len(out))
+		for _, id := range out {
+			seen[id] = true
 		}
-		c := p.Card(id)
-		if c.RetrievabilityAt(now) > 0.88 {
-			continue
+		for _, id := range s.learned {
+			if len(out) >= limit {
+				break
+			}
+			if seen[id] {
+				continue
+			}
+			if c := p.Cards[id]; c.RetrievabilityAt(now) > 0.88 {
+				continue
+			}
+			out = append(out, id)
+			seen[id] = true
 		}
-		out = append(out, id)
-		seen[id] = true
 	}
+	if s.smart == nil {
+		s.smart = map[int][]string{}
+	}
+	s.smart[limit] = out
 	return out
 }
 
@@ -497,35 +519,16 @@ func (p *Progress) SkipTo(book string, unit int, accuracy float32, now time.Time
 	if n > 0 {
 		p.XP += n * 20
 		p.Days[DayKey(now)] = addXP(p.Days[DayKey(now)], n*20)
-		p.dirty = true
+		p.touch()
 	}
 	return n
 }
 
 // DueCount is how many items are waiting for review.
-func (p *Progress) DueCount(now time.Time) int {
-	n := 0
-	for _, c := range p.Cards {
-		if c.State == StateNew {
-			continue
-		}
-		if over, _ := c.Overdue(now); over {
-			n++
-		}
-	}
-	return n
-}
+func (p *Progress) DueCount(now time.Time) int { return p.ensure(now).dueN }
 
 // KnownCount is how many words the learner has met.
-func (p *Progress) KnownCount() int {
-	n := 0
-	for _, c := range p.Cards {
-		if c.State != StateNew {
-			n++
-		}
-	}
-	return n
-}
+func (p *Progress) KnownCount() int { return p.ensure(time.Now()).known }
 
 // MasteryCount is how many words are settled enough to be recalled after a
 // month.
@@ -638,18 +641,7 @@ func Load(path string, now time.Time) (*Progress, error) {
 				if b.Days == nil {
 					b.Days = map[string]DayStat{}
 				}
-				if b.Settings.Appearance == "" {
-					b.Settings = DefaultSettings()
-				}
-				if b.Settings.Rate == 0 {
-					b.Settings.Rate = 150
-				}
-				if b.Settings.Accent == "" {
-					b.Settings.Accent = "ink"
-				}
-				if b.Settings.ReviewBatch == 0 {
-					b.Settings.ReviewBatch = 20
-				}
+				b.Settings.fillDefaults()
 				if b.Version == 0 {
 					b.Version = 1
 				}
@@ -667,18 +659,7 @@ func Load(path string, now time.Time) (*Progress, error) {
 	if p.Days == nil {
 		p.Days = map[string]DayStat{}
 	}
-	if p.Settings.Appearance == "" {
-		p.Settings = DefaultSettings()
-	}
-	if p.Settings.Rate == 0 {
-		p.Settings.Rate = 150
-	}
-	if p.Settings.Accent == "" {
-		p.Settings.Accent = "ink"
-	}
-	if p.Settings.ReviewBatch == 0 {
-		p.Settings.ReviewBatch = 20
-	}
+	p.Settings.fillDefaults()
 	if p.Version == 0 {
 		p.Version = 1
 	}
@@ -688,13 +669,14 @@ func Load(path string, now time.Time) (*Progress, error) {
 // DueIDsIn is DueIDs limited to the words one book teaches, which is what the
 // book's own page offers when a learner wants to review that book alone.
 func (p *Progress) DueIDsIn(book string, now time.Time, limit int) []string {
-	out := make([]string, 0, limit)
-	for _, id := range p.DueIDs(now, len(p.Cards)) {
-		if slices.Contains(wordBooks[id], book) {
-			out = append(out, id)
-			if len(out) == limit {
-				break
-			}
+	out := make([]string, 0, min(limit, 16))
+	for _, id := range p.ensure(now).due {
+		if !slices.Contains(wordBooks[id], book) {
+			continue
+		}
+		out = append(out, id)
+		if len(out) >= limit {
+			break
 		}
 	}
 	return out
@@ -702,106 +684,38 @@ func (p *Progress) DueIDsIn(book string, now time.Time, limit int) []string {
 
 // Learned lists every word the learner has met, weakest first: the words
 // closest to slipping are the ones a review list is for.
-func (p *Progress) Learned(now time.Time) []string {
-	out := make([]string, 0, len(p.Cards))
-	for id, c := range p.Cards {
-		if c.State == StateNew {
-			continue
-		}
-		if _, ok := Lookup(id); !ok {
-			continue
-		}
-		out = append(out, id)
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		a, b := p.Card(out[i]), p.Card(out[j])
-		sa, sb := a.RetrievabilityAt(now), b.RetrievabilityAt(now)
-		if sa != sb {
-			return sa < sb
-		}
-		return out[i] < out[j]
-	})
-	return out
-}
+func (p *Progress) Learned(now time.Time) []string { return p.ensure(now).learned }
+
+// LearnedCount is how many words the learner has met, without sorting them.
+func (p *Progress) LearnedCount(now time.Time) int { return len(p.ensure(now).learned) }
 
 // Forecast counts what is due on each of the next days, today first. An
 // item already overdue counts today, which is when it will be met.
 func (p *Progress) Forecast(now time.Time, days int) []int {
-	out := make([]int, max(1, days))
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	for _, c := range p.Cards {
-		if c.State == StateNew || c.Due == 0 {
-			continue
-		}
-		// Day boundaries are taken in one place: the learner's own day.
-		// Mixing the record's location with now's would put a word due
-		// tomorrow evening into today's bucket.
-		at := time.Unix(c.Due, 0).In(today.Location())
-		day := int(time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, at.Location()).Sub(today).Hours() / 24)
-		if day < 0 {
-			day = 0
-		}
-		if day < len(out) {
-			out[day]++
-		}
+	if days <= 0 {
+		days = 1
 	}
+	f := p.ensure(now).forecast
+	out := make([]int, days)
+	copy(out, f[:min(days, len(f))])
 	return out
 }
 
 // DueBuckets splits the queue by how late it is: words more than a day
 // overdue, words due today, and the rest that are waiting.
 func (p *Progress) DueBuckets(now time.Time) (late, today, later int) {
-	for _, c := range p.Cards {
-		if c.State == StateNew || c.Due == 0 {
-			continue
-		}
-		over, by := c.Overdue(now)
-		if !over {
-			later++
-			continue
-		}
-		if by >= 24*time.Hour {
-			late++
-		} else {
-			today++
-		}
-	}
-	return late, today, later
+	b := p.ensure(now).buckets
+	return b[0], b[1], b[2]
 }
 
 // AverageRetrievability is how much of the learned vocabulary is held
 // right now, on the memory model's own terms.
 func (p *Progress) AverageRetrievability(now time.Time) float32 {
-	n, sum := 0, 0.0
-	for _, c := range p.Cards {
-		if c.State == StateNew {
-			continue
-		}
-		n++
-		sum += c.RetrievabilityAt(now)
-	}
-	if n == 0 {
-		return 0
-	}
-	return float32(sum / float64(n))
+	return p.ensure(now).avg
 }
 
 // StageCounts counts the learned words in the four buckets.
-func (p *Progress) StageCounts(now time.Time) [4]int {
-	var out [4]int
-	for id, c := range p.Cards {
-		if c.State == StateNew {
-			continue
-		}
-		// A card can outlive its word when a book is edited; counting it
-		// would make the buckets disagree with the shelf they describe.
-		if _, ok := Lookup(id); !ok {
-			continue
-		}
-		out[c.Stage(now)]++
-	}
-	return out
-}
+func (p *Progress) StageCounts(now time.Time) [4]int { return p.ensure(now).stages }
 
 // Ease marks a word as too easy for the learner. The card's stability is
 // doubled and its next review pushed out, which is the same thing a clean

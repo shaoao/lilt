@@ -2,6 +2,7 @@ package views
 
 import (
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
@@ -29,30 +30,54 @@ const (
 
 // releasesPanel draws the update sheet over the settings page.
 func (a *App) releasesPanel(c *ui.Context, tk design.Palette) {
-	if !a.relOpen {
+	if !a.relOpen && !a.relClosing {
 		return
 	}
+	if a.relClosing {
+		if time.Since(a.relCloseAt) >= design.SheetExit {
+			a.relClosing = false
+			a.relQuery = ""
+			a.relFilter = 0
+			return
+		}
+		c.After(time.Until(a.relCloseAt.Add(design.SheetExit)))
+	}
+	// Closing is a retreat, not a disappearance: the sheet is kept for the
+	// length of the same motion every other sheet in the app leaves on.
 	close := func() {
+		if a.relClosing {
+			return
+		}
 		a.relOpen = false
-		a.relQuery = ""
-		a.relFilter = 0
+		a.relClosing, a.relCloseAt = true, time.Now()
+		c.Invalidate()
 	}
 
 	ui.Overlay(c, func() {
 		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
 		back.Material(glass.Blur{Radius: 18})
-		back.OnClick(close)
+		alpha := float32(1)
+		if a.relClosing {
+			alpha = 0
+		}
+		back.Opacity(back.AnimateTo("ofade", alpha, design.Cross))
+		if !a.relClosing {
+			back.OnClick(close)
+		}
 	})
 	ui.Overlay(c, func() {
 		sheet := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().PassThrough()
 		sheet.Children(func() {
 			panel := ui.Column(c).Width(releasePanelWidth).Height(releasePanelHeight).
-				Radius(design.RadiusPanel).Background(tk.Surface).Border(1, tk.Border).
-				Shadow(0, 30, 80, -30, ui.RGBA(0, 0, 0, 0.45)).Modal()
+				Radius(design.RadiusPanel).Modal()
 			panel.OnClick(func() {})
+			if a.relClosing {
+				panel.PassThrough()
+			}
 			panel.ClipInset(0, 0, 0, 0, design.RadiusPanel)
-			design.Enter(c, panel, "releases", ui.Pose{Y: 16, Scale: 0.97, Fade: 1}, design.Settle)
-			panel.Children(func() {
+			k := windowIn(a.relShownAt, a.relCloseAt, a.relClosing)
+			inner := windowLook(c, tk, panel, k)
+			inner.Children(func() {
 				a.releasesHead(c, tk, close)
 				a.releasesList(c, tk)
 			})

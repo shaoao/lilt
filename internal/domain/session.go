@@ -9,19 +9,13 @@ import (
 
 // NewLessonSession builds a run through one lesson.
 //
-// The first sitting on a lesson introduces its words before asking about
-// them; a lesson repeated, or a lesson whose words are already known, skips
-// straight to the questions. That is the only difference between "new
-// lesson" and "practice", and it is what lets the same lesson serve both.
+// Every word the learner has never met is introduced before it is asked
+// about, whether or not the rest of the lesson is new: a lesson that mixes
+// a word from an earlier sitting with five unseen ones must not quiz the
+// five cold. plan decides per word, by its tier, so the whole lesson no
+// longer needs to be new for an introduction to happen.
 func NewLessonSession(l Lesson, prog *Progress, now time.Time, seed int) *Session {
-	first := true
-	for _, id := range l.Words {
-		if prog.Card(id).State != StateNew {
-			first = false
-			break
-		}
-	}
-	queue := plan(l.Words, prog, now, seed, first)
+	queue := plan(l.Words, prog, now, seed, true)
 
 	// A matching round after a few questions works as a breather and
 	// revisits words already met in this sitting. Where it lands is drawn
@@ -417,6 +411,20 @@ func (s *Session) Submit(now time.Time) (Answer, bool) {
 		At:         now,
 	}
 	s.Answers = append(s.Answers, a)
+	// A board is one exercise but four words: each pair is a word that was
+	// retrieved, so each pair gets its own answer and its own card. One
+	// stub for the board would leave the four words exactly where they
+	// were.
+	if ex.Kind == KindMatch && len(ex.PairWords) > 0 {
+		s.Recorded = s.Recorded[:0]
+		for _, w := range ex.PairWords {
+			one := a
+			one.WordID = w
+			s.Recorded = append(s.Recorded, one)
+		}
+	} else {
+		s.Recorded = append(s.Recorded[:0], a)
+	}
 	s.Done++
 	if correct {
 		s.Correct++
@@ -477,6 +485,7 @@ func (s *Session) next(now time.Time) {
 	s.MatchMiss = 0
 	s.MatchBad = -1
 	s.MatchBadSide = -1
+	s.Recorded = s.Recorded[:0]
 	s.ShownAt = now
 	if s.At >= len(s.Queue) {
 		s.Phase = PhaseDone

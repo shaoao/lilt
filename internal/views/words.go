@@ -69,7 +69,7 @@ func (a *App) wordsPage(c *ui.Context, tk design.Palette) {
 			// How many one sitting takes on is a choice, not a number the
 			// button decides alone: it is shown here, beside the button it
 			// changes, so the two never disagree.
-			a.reviewBatchRow(c, tk)
+			a.reviewBatchRow(c, tk, filtered)
 
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 				text(c, itoa(len(filtered))+" 个", design.SizeCaption, 600, tk.Muted)
@@ -222,7 +222,10 @@ func (a *App) wordRow(c *ui.Context, tk design.Palette, id string, now time.Time
 	cw := a.Prog.Card(id)
 	open := a.wordsOpen == id
 
-	row := ui.Column(c).FillWidth()
+	// The row keeps its word as its name, so a shelf that is rebuilt on every
+	// frame keeps the measurements it already made instead of laying out two
+	// hundred rows again to show the same twelve.
+	row := ui.Column(c).Key(id).FillWidth()
 	if divider {
 		row.BorderWidth(1, 0, 0, 0).BorderColor(tk.Border)
 	}

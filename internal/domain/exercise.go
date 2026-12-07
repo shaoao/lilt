@@ -189,6 +189,10 @@ type Exercise struct {
 	// stays in Pairs: the order is only where a thing sits on screen.
 	Pairs   []Pair
 	Shuffle []int
+	// PairWords are the words a board pairs, in pair order. One board is
+	// four words retrieved, so each of them is graded when the board is
+	// answered; without them a board would leave every card untouched.
+	PairWords []string
 
 	// Say is what the voice reads when the exercise opens.
 	Say string
@@ -250,6 +254,10 @@ type Session struct {
 	Started time.Time
 	ShownAt time.Time
 	Answers []Answer
+	// Recorded is what the last Submit is worth to the schedule: the
+	// answer itself, or one answer per pair for a board. The view folds
+	// exactly these into the record.
+	Recorded []Answer
 
 	Phase Phase
 
@@ -479,12 +487,17 @@ func planMatch(words []string, seed int) (Exercise, bool) {
 		j := (seed*11 + i*5) % (i + 1)
 		order[i], order[j] = order[j], order[i]
 	}
+	boardWords := make([]string, len(pairs))
+	for i, p := range pairs {
+		boardWords[i] = p.Left
+	}
 	return Exercise{
-		ID:      fmt.Sprintf("m%d", seed),
-		Kind:    KindMatch,
-		Pairs:   pairs,
-		Shuffle: order,
-		Answer:  0,
+		ID:        fmt.Sprintf("m%d", seed),
+		Kind:      KindMatch,
+		Pairs:     pairs,
+		PairWords: boardWords,
+		Shuffle:   order,
+		Answer:    0,
 	}, true
 }
 

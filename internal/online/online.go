@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net"
 	"net/http"
@@ -174,9 +175,37 @@ func escapePath(p string) string {
 // Filename is the name a book is kept under in a folder.
 func Filename(id string) string {
 	if id == "" {
-		id = "book"
+		return "book.json"
 	}
-	return id + ".json"
+	// The id comes from a file anyone can publish, so it is a name only once
+	// it has been proven to be one: a book called "../progress" would
+	// otherwise be written over the learner's record.
+	clean := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			return r
+		case r == '-' || r == '_' || r == '.':
+			return r
+		}
+		return '-'
+	}, id)
+	clean = strings.Trim(clean, ".")
+	for strings.Contains(clean, "..") {
+		clean = strings.ReplaceAll(clean, "..", ".")
+	}
+	clean = strings.Trim(clean, ".")
+	if clean == "" || clean == "." {
+		clean = "book"
+	}
+	if clean != id {
+		// Two ids that clean to the same name would share one file, so a
+		// name that had to be changed carries its own tag: the same id
+		// always lands in the same place, and different ids never collide.
+		h := fnv.New32a()
+		h.Write([]byte(id))
+		clean += "-" + fmt.Sprintf("%08x", h.Sum32())
+	}
+	return clean + ".json"
 }
 
 // Store writes a book file into dir, all at once: a reader in another
@@ -224,10 +253,21 @@ func Remove(dir, id string) error {
 // failure slow to report.
 func fetchShelf(path string, on func(done, total int64)) ([]byte, error) {
 	var last error
+	// Four mirrors, two tries each, and a one-minute wait on a hanging
+	// server is five minutes of a learner watching a spinner with no way
+	// out. The whole search is bounded instead: the time a person would
+	// give a page to load, not the time a machine would.
+	deadline := time.Now().Add(25 * time.Second)
 	for _, base := range mirrors {
 		for attempt := 0; attempt < 2; attempt++ {
+			if time.Now().After(deadline) {
+				if last == nil {
+					last = errors.New("连接超时")
+				}
+				return nil, last
+			}
 			if attempt > 0 {
-				time.Sleep(600 * time.Millisecond)
+				time.Sleep(400 * time.Millisecond)
 			}
 			body, err := get(base+"/"+path, on)
 			if err == nil {

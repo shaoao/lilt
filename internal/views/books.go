@@ -62,6 +62,10 @@ func (a *App) booksPage(c *ui.Context, tk design.Palette) {
 
 			a.studyingHero(c, tk, cur)
 			a.recentSection(c, tk)
+			// The learner's own word lists sit with the books they are
+			// actually using, not at the bottom of the catalogue under a
+			// word that also names a group down there.
+			a.mineSection(c, tk, cur.ID)
 			a.pinnedSection(c, tk)
 			a.shelf(c, tk, cur.ID)
 
@@ -82,6 +86,29 @@ func (a *App) booksPage(c *ui.Context, tk design.Palette) {
 // pretending to know the whole path on every machine.
 func bookFolderHint() string { return "Application Support/Lilt/books" }
 
+// mineSection is the word lists a learner brought with them: the only part
+// of the shelf that is theirs rather than the app's.
+func (a *App) mineSection(c *ui.Context, tk design.Palette, current string) {
+	var mine []domain.Dict
+	for _, d := range domain.Dicts() {
+		if d.Group == "我的" && d.ID != current {
+			mine = append(mine, d)
+		}
+	}
+	if len(mine) == 0 {
+		return
+	}
+	run := uint64(1)
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		a.sectionHead(c, tk, "我的", lampMine(tk), itoa(len(mine))+" 本")
+		for i, d := range mine {
+			row := a.bookRow(c, tk, d, "mine")
+			stagger(row, run, i)
+			run++
+		}
+	})
+}
+
 // recentEntry is one book in the last-studied list.
 type recentEntry struct {
 	d      domain.Dict
@@ -93,10 +120,13 @@ type recentEntry struct {
 // being walked has a card of its own and a pinned book has its own section, so
 // neither is repeated here.
 func (a *App) recentBooks(limit int) []recentEntry {
-	cur := a.Prog.Settings.Book
+	// The book the page is about, resolved: a setting that names a book
+	// that is no longer on the shelf falls back to the opening one, and the
+	// card above would then be repeated here as "recently studied".
+	cur, _ := a.dict()
 	var out []recentEntry
 	for _, d := range domain.Dicts() {
-		if d.ID == cur || a.Prog.Settings.BookPinned(d.ID) {
+		if d.ID == cur.ID || a.Prog.Settings.BookPinned(d.ID) {
 			continue
 		}
 		last := a.bookLastAt(d.ID)
@@ -137,9 +167,14 @@ func lampRecent(tk design.Palette) ui.Color   { fg, _ := levelTone(tk, 2, ""); r
 func lampPinned(tk design.Palette) ui.Color   { fg, _ := levelTone(tk, 0, ""); return fg }
 func lampMine(tk design.Palette) ui.Color     { fg, _ := levelTone(tk, 4, ""); return fg }
 
-// studyingHero is the one book being walked, given a card of its own: a ring
-// for how far it got, the next lesson by name, and one way onward. It is the
-// tallest thing on the page because it is the only thing asking to be resumed.
+// studyingHero is the one book being walked, given a card of its own: the
+// next lesson by name, how far it got, and one way onward.
+//
+// The card is a white surface with a hairline and a soft shadow, the same
+// material as every other card on the page: it is the tallest thing on the
+// screen because it is the only thing asking to be resumed, not because it is
+// painted a different colour. The progress line is the one place the accent
+// appears, so the eye lands on it and then on the button beside it.
 func (a *App) studyingHero(c *ui.Context, tk design.Palette, d domain.Dict) {
 	done, total, known := a.Prog.DictProgress(d)
 	if total == 0 {
@@ -152,60 +187,88 @@ func (a *App) studyingHero(c *ui.Context, tk design.Palette, d domain.Dict) {
 	next, hasNext := domain.LessonByID(a.Prog.NextLessonIn(d.ID))
 
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		a.sectionHead(c, tk, "正在学", lampStudying(tk), "双击打开详情")
-		box := ui.ButtonBase(c).Key("hero" + d.ID).FillWidth().Padding(16).Gap(14).
-			Radius(design.RadiusCard).Column().Cursor(ui.CursorPointer)
-		box.Label(d.Title)
-		box.Background(accentTint(tk)).Border(1, tk.Accent)
+		a.sectionHead(c, tk, "正在学", lampStudying(tk), "")
+
+		box := ui.ButtonBase(c).Key("hero"+d.ID).FillWidth().
+			Padding(20, 22, 18, 22).Gap(15).Radius(20).Column().Cursor(ui.CursorPointer)
+		box.Label(d.Title + " · 点开看这本书的详情")
+		box.Background(tk.Surface).Border(1, tk.Border)
 		if !tk.Dark {
-			box.Shadow(0, 10, 28, -12, ui.RGBA(0, 0, 0, 0.14))
+			// A card on a grey page needs the shadow to lift it; on black
+			// the hairline and the value step already do the work.
+			box.Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.04)).
+				Shadow(0, 10, 28, -12, ui.RGBA(0, 0, 0, 0.12))
 		}
 		pressPose(box)
 		design.RiseIn(c, box)
+
 		box.Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(16).Children(func() {
-				r := ring(c, tk, pct, 58, 4)
-				r.Children(func() {
-					ui.Box(c).Fill().Center().Children(func() {
-						text(c, initial(d.Title), 18, 700, tk.Text)
-					})
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(14).Children(func() {
+				ui.Box(c).Size(46, 46).Radius(13).Center().Shrink(0).
+					Background(tk.Well).Children(func() {
+					text(c, initial(d.Title), 17, 700, tk.Text)
 				})
 
-				ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
-						text(c, d.Title, design.SizeHeadline, 700, tk.Text)
-						chip(c, tk, "正在学", lucide.Check(), tk.Success, tk.SuccessTint)
-					})
+				ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
+					text(c, d.Title, design.SizeHeadline, 650, tk.Text).
+						SingleLine().NoWrap()
 					line := d.Sub
 					if hasNext {
 						line = "下一课 · " + next.Title
 					}
 					if line != "" {
-						text(c, line, design.SizeCaption, 400, tk.Muted).SingleLine().NoWrap()
-					}
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-						ui.Box(c).Grow(1).Basis(0).Children(func() {
-							bar(c, tk, pct, "hero"+d.ID)
-						})
-						text(c, itoa(done)+" / "+itoa(total)+" 课 · 已认识 "+
-							itoa(min(known, d.Words))+" 词", design.SizeMicro, 400, tk.Faint).
+						text(c, line, design.SizeCaption, 400, tk.Muted).
 							SingleLine().NoWrap()
-					})
+					}
 				})
 
 				if hasNext {
-					btn, clicked := primaryAt(c, tk, "继续", true, 44)
-					btn.PaddingX(20)
-					btn.Label("继续 " + d.Title)
-					if clicked {
+					cta := ui.ButtonBase(c).Key("herogo" + d.ID).Height(34).PaddingX(14).
+						Radius(17).Row().AlignItems(ui.Center).Gap(4).
+						Cursor(ui.CursorPointer).Shrink(0)
+					cta.Label("继续 " + d.Title)
+					// Painted, not animated in: a colour that eases in from
+					// an empty element starts at black, so the one button on
+					// the page that matters would fade up out of the card
+					// every time the shelf is opened.
+					cta.Background(tk.Accent)
+					pressPose(cta)
+					cta.Children(func() {
+						text(c, "继续", design.SizeCallout, 600, tk.AccentText)
+						ui.Icon(c, lucide.ChevronRight()).FontSize(14).TextColor(tk.AccentText)
+					})
+					if cta.Clicked() {
 						a.startLesson(next.ID)
 					}
 				} else {
-					pill(c, tk, "这本书学完了", lucide.Check(), tk.Success, tk.SuccessTint)
+					pill(c, tk, "学完了", lucide.Check(), tk.Success, tk.SuccessTint)
 				}
 			})
+
+			// The line and the two numbers under it: how far, out of how
+			// much, and how many words came with it. The numbers sit on
+			// one row with a spacer between them, so neither can push the
+			// other into a second line on a narrow window.
+			ui.Column(c).FillWidth().Gap(7).Children(func() {
+				track := ui.Box(c).FillWidth().Height(5).Radius(3).
+					Background(tk.Well).Clip()
+				track.Children(func() {
+					v := track.AnimateTo("hero-pct"+d.ID, pct, design.Settle)
+					if v > 0.002 {
+						ui.Box(c).Height(5).Radius(3).Background(tk.Accent).
+							WidthPercent(v * 100)
+					}
+				})
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+					text(c, itoa(done)+" / "+itoa(total)+" 课", design.SizeMicro, 500, tk.Faint)
+					ui.Spacer(c).Grow(1)
+					text(c, "已认识 "+itoa(min(known, d.Words))+" 词 · "+
+						itoa(int(pct*100+0.5))+"%", design.SizeMicro, 400, tk.Faint)
+				})
+			})
 		})
-		if box.DoubleClicked() {
+
+		if box.Clicked() {
 			a.openDict(d.ID)
 		}
 	})
@@ -218,10 +281,11 @@ func (a *App) recentSection(c *ui.Context, tk design.Palette) {
 	if len(entries) == 0 {
 		return
 	}
-	n := a.Prog.Settings.DailyWordCount()
+	// No daily quota in the heading: the setting behind it was never read
+	// by the scheduler, so the line promised a number of words a day that
+	// nothing in the app kept.
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		a.sectionHead(c, tk, "最近在学", lampRecent(tk),
-			"每天 "+itoa(n)+" 词 · "+spanWords(dailyMinutes(n)))
+		a.sectionHead(c, tk, "最近在学", lampRecent(tk), "")
 		for _, e := range entries {
 			a.recentRow(c, tk, e)
 		}
@@ -275,12 +339,17 @@ func (a *App) recentRow(c *ui.Context, tk design.Palette, e recentEntry) {
 
 	row := ui.ButtonBase(c).Key("orecent" + e.d.ID).FillWidth().Padding(12).Gap(12).
 		Radius(design.RadiusCard).Row().AlignItems(ui.Center).Cursor(ui.CursorPointer)
-	row.Label(e.d.Title)
-	row.Background(tk.Surface).Border(1, tk.Border)
+	row.Label(e.d.Title + " · 点开看这本书的详情")
+	row.Border(1, tk.Border)
+	// One click opens the book, so the whole row is the target: the fill
+	// eases rather than switching, which is what made a hovered row look
+	// like it had been repainted rather than lifted.
+	bg := tk.Surface
 	if row.Hovered() {
-		row.Background(tk.Raised)
+		bg = tk.Well
 	}
-	smallTip(c, tk, row, "双击查看详情")
+	row.Background(row.AnimateColor("fill", bg, design.Cross))
+	smallTip(c, tk, row, "查看详情")
 	pressPose(row)
 
 	var toneFg, toneBg = tk.Muted, tk.Well
@@ -326,7 +395,7 @@ func (a *App) recentRow(c *ui.Context, tk design.Palette, e recentEntry) {
 			chip(c, tk, "学完", nil, tk.Success, tk.SuccessTint)
 		}
 	})
-	if row.DoubleClicked() {
+	if row.Clicked() {
 		a.openDict(e.d.ID)
 	}
 }
@@ -336,16 +405,15 @@ func (a *App) recentRow(c *ui.Context, tk design.Palette, e recentEntry) {
 // The book being walked is not repeated here — it is the card above, and the
 // same book twice on one screen is the clutter this page exists to avoid.
 func (a *App) shelf(c *ui.Context, tk design.Palette, current string) {
-	groups := []string{"起步", "升学", "大学", "经典", "留学", "进阶", "兴趣", "我的"}
-	mine := 0
-	for _, d := range domain.Dicts() {
-		if d.ID != current {
-			mine++
-		}
-	}
+	groups := []string{"起步", "升学", "大学", "经典", "留学", "进阶", "兴趣"}
 	run := uint64(1)
 	ui.Column(c).FillWidth().Gap(14).Children(func() {
-		a.sectionHead(c, tk, "我的", lampMine(tk), itoa(mine)+" 本")
+		// A rule, not a fourth heading: the three parts above are what the
+		// learner is in the middle of, and everything under this line is
+		// the catalogue. A heading here used to say "我的 · 12 本", which
+		// counted the books on the shelf under a word that named a group
+		// further down the page.
+		ui.Box(c).FillWidth().Height(1).Background(tk.Border).MarginBottom(2)
 		for _, g := range groups {
 			var in []domain.Dict
 			for _, d := range domain.Dicts() {
@@ -581,7 +649,9 @@ func (a *App) dictPage(c *ui.Context, tk design.Palette) {
 				}
 			})
 			if a.note != "" && time.Since(a.noteAt) < 3*time.Second {
-				text(c, a.note, design.SizeCaption, 400, tk.Error)
+				// A note about this book is not a failure: "这本书今天
+				// 没有到期的词" in red read like something had broken.
+				text(c, a.note, design.SizeCaption, 400, tk.Muted)
 			}
 			if studying && !hasNext {
 				text(c, "这本书的词已经走完一遍。复习会按记忆曲线把它们带回来，也可以换一本新的。",
@@ -613,6 +683,9 @@ func (a *App) dictPage(c *ui.Context, tk design.Palette) {
 					ui.Spacer(c).Grow(1)
 					if _, clicked := tagButton(c, tk, "dictall", "查看全部", lucide.ChevronRight()); clicked {
 						a.dictAll = true
+						a.allClosing = false
+						a.allShownAt = time.Now()
+						a.allShownAt = time.Now()
 						a.dictQuery = ""
 						a.dictAllAt = ui.ListState{}
 					}
@@ -683,13 +756,28 @@ func (a *App) previewWord(c *ui.Context, tk design.Palette, w domain.Word) {
 // inside, and built as a virtual list so three thousand words cost what ten
 // cost.
 func (a *App) allWords(c *ui.Context, tk design.Palette, d domain.Dict) {
-	if !a.dictAll {
+	if !a.dictAll && !a.allClosing {
 		return
 	}
+	if a.allClosing {
+		if time.Since(a.allCloseAt) >= design.SheetExit {
+			a.allClosing = false
+			a.allShownAt = time.Now()
+			a.dictQuery = ""
+			return
+		}
+		c.After(time.Until(a.allCloseAt.Add(design.SheetExit)))
+	}
 	close := func() {
+		if a.allClosing {
+			return
+		}
+		// The sheet is closed at once; the flag below only keeps it drawn
+		// for the frames of its retreat.
 		a.dictAll = false
-		a.dictQuery = ""
+		a.allClosing, a.allCloseAt = true, time.Now()
 		a.lookupOn = false
+		c.Invalidate()
 	}
 	// Two layers: the frost, then the sheet. A blur paints over what was
 	// painted before it, backgrounds included, so the panel cannot live in
@@ -699,7 +787,14 @@ func (a *App) allWords(c *ui.Context, tk design.Palette, d domain.Dict) {
 	ui.Overlay(c, func() {
 		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
 		back.Material(glass.Blur{Radius: 18})
-		back.OnClick(close)
+		alpha := float32(1)
+		if a.allClosing {
+			alpha = 0
+		}
+		back.Opacity(back.AnimateTo("ofade", alpha, design.Cross))
+		if !a.allClosing {
+			back.OnClick(close)
+		}
 	})
 	ui.Overlay(c, func() {
 		sheet := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
@@ -714,13 +809,16 @@ func (a *App) allWords(c *ui.Context, tk design.Palette, d domain.Dict) {
 			winW, winH := c.Size()
 			panelW := min(max(winW-64, 620), 900)
 			panelH := min(max(winH-72, 480), 860)
-			panel := ui.Column(c).Width(panelW).Height(panelH).Radius(design.RadiusPanel).
-				Background(tk.Surface).Border(1, tk.Border).
-				Shadow(0, 30, 80, -30, ui.RGBA(0, 0, 0, 0.45)).Modal()
+			panel := ui.Column(c).Width(panelW).Height(panelH).
+				Radius(design.RadiusPanel).Modal()
 			panel.OnClick(func() {})
 			panel.ClipInset(0, 0, 0, 0, design.RadiusPanel)
-			design.Enter(c, panel, "dictall", ui.Pose{Y: 16, Scale: 0.97, Fade: 1}, design.Settle)
-			panel.Children(func() {
+			if a.allClosing {
+				panel.PassThrough()
+			}
+			k := windowIn(a.allShownAt, a.allCloseAt, a.allClosing)
+			inner := windowLook(c, tk, panel, k)
+			inner.Children(func() {
 				a.allWordsHead(c, tk, d, close)
 				a.allWordsBody(c, tk, d)
 			})

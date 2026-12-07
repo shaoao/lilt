@@ -117,15 +117,34 @@ type App struct {
 
 	// dictAll is the book's whole word list, open over its page, with the
 	// query typed into it and the place its list was left at.
-	dictAll   bool
-	dictQuery string
-	dictAllAt ui.ListState
+	dictAll bool
+	// The whole-word-list sheet, kept for the length of its retreat.
+	allClosing bool
+	allCloseAt time.Time
+	dictQuery  string
+	dictAllAt  ui.ListState
 
 	// The update panel: open over the settings page, searchable and
 	// filtered by the part of the app a release touched.
-	relOpen   bool
-	relQuery  string
-	relFilter int
+	relOpen bool
+	// A sheet on its way out keeps its state until its retreat has played;
+	// these two say when it started.
+	relClosing  bool
+	relCloseAt  time.Time
+	exitClosing bool
+	// exitCloseFrames counts the frames the retreat has been drawn for. A
+	// frame that takes longer than the retreat itself must not skip it: the
+	// sheet is on screen the moment it starts leaving, and it goes after it
+	// has been seen leaving.
+	exitCloseFrames int
+	exitCloseAt     time.Time
+	relQuery        string
+	relFilter       int
+
+	// navDir is which way the last page turn went: 1 forward, -1 back, 0
+	// for a tab or a return home. The page entrance reads it, so the
+	// direction a learner moved is legible in the first frame.
+	navDir int
 
 	// The learned-words page: its query, its filter, the row whose details
 	// are open, and the place the list was left at.
@@ -184,6 +203,18 @@ type App struct {
 	// the air started.
 	bankRects []ui.Rect
 	flyFrom   map[int]ui.Rect
+	// flyWait marks a piece that has been placed but not yet measured in the
+	// line, so the bank keeps drawing it for the one frame in between. land*
+	// is a piece that was just dropped: how far it still has to travel to
+	// the slot it landed in, and which play of it this is.
+	flyWait map[int]bool
+	// flying is every piece in the air, by token: a flight is a state the
+	// frame paints each time, not a one-off pose.
+	flying    map[int]*flight
+	landToken int
+	landDX    float32
+	landDY    float32
+	landRun   uint64
 	// typeFocus makes the next spelling field take the keyboard, for the
 	// screenshot harness: a caret only shows in a focused field.
 	typeFocus  bool
@@ -192,8 +223,11 @@ type App struct {
 	dragActive bool
 	dragIndex  int
 	dragKey    int
-	dragDX     float32
-	dragDY     float32
+	// dropAt is the slot the piece in hand is over, live while it is held,
+	// so the pieces around it can step aside before it is let go.
+	dropAt int
+	dragDX float32
+	dragDY float32
 	// dragBuiltX and dragBuiltY are the translation the last frame painted,
 	// as opposed to dragDX and dragDY, which the newest pointer event set.
 	// The pointer's local position is measured after the painted one, so a
@@ -240,11 +274,6 @@ type App struct {
 	// it is capped because a habit of pushing should not become a leak.
 	hist []Screen
 
-	// leaving defers the end of a run by one frame. Closing a lesson
-	// happens in the middle of building the lesson's own frame; clearing
-	// the session there would leave the rest of that frame drawing from
-	// nothing.
-	leaving bool
 	// finishNext is the same idea for a completed run: the last answer is
 	// drawn once, and the result takes over on the next frame, so the page
 	// does not appear to reload itself.
@@ -261,8 +290,23 @@ type App struct {
 	// jumpHintAt is when a locked lesson was tapped: the placement block on
 	// the unit page nudges itself so the learner sees the way forward.
 	jumpHintAt time.Time
-	// studyMark is when the running session last banked its minutes.
-	studyMark time.Time
+	// saveAt is when a write asked for by saveSoon falls due.
+	saveAt time.Time
+
+	// studyMark is when the running session last banked its minutes, and
+	// studySpent is how much of this sitting has been banked, so a window
+	// left open cannot bank three hours over and over.
+	studyMark  time.Time
+	studySpent time.Duration
+
+	// returnTo is the page a sitting was started from, so its result can
+	// lead back there rather than to a page the learner never came from.
+	returnTo Screen
+
+	// wordsKey and wordsIDs are the filter's last answer, so the shelf is
+	// filtered when the query or the bucket changes rather than per frame.
+	wordsKey string
+	wordsIDs []string
 
 	// labScroll keeps the kind test bench where it was left.
 	labScroll ui.ScrollState
@@ -319,6 +363,18 @@ type App struct {
 	onlineShelf   online.Index
 	onlineReady   bool
 	onlineLoading bool
+	// onlineShownAt is when the panel last opened. The shelf fades in over
+	// the first fraction of a second even when its list is already in
+	// memory: a panel that snaps its contents into place reads as if
+	// nothing was fetched at all.
+	onlineShownAt time.Time
+	// allShownAt, relShownAt, exitShownAt and accentShownAt are the same
+	// moment for the other windows: the frame they opened is the frame their
+	// entrance counts from.
+	allShownAt    time.Time
+	relShownAt    time.Time
+	exitShownAt   time.Time
+	accentShownAt time.Time
 	onlineErr     string
 	onlineIdxCh   chan onlineIndexResult
 	onlineBookCh  chan onlineBookResult
@@ -442,6 +498,10 @@ func (a *App) View(c *ui.Context) {
 	// A run that has answered everything waits one frame before its result
 	// takes over. Finishing inside the frame that drew the last answer made
 	// the completion page look as if it loaded twice.
+	if !a.saveAt.IsZero() && time.Now().After(a.saveAt) {
+		a.saveAt = time.Time{}
+		a.save()
+	}
 	if a.finishNext {
 		a.finishNext = false
 		a.finish()
@@ -449,36 +509,23 @@ func (a *App) View(c *ui.Context) {
 		a.finish()
 	}
 
-	// The end of a run is applied here, at the top of a frame, and never
-	// inside the frame that asked for it. By now the contraction has
-	// played to its end, so the page can be cleared without a flash.
-	if a.leaving {
-		a.leaving = false
-		if a.sess != nil {
-			a.bankStudy()
-			a.studyMark = time.Time{}
-			a.sess = nil
-		}
-		a.exitAsk = false
-		a.exiting = false
-		a.jump = nil
-		a.resetDeck()
-		a.save()
-	}
-
 	// A closing lesson shrinks away first. The session is kept until the
 	// contraction has played, so every frame of the exit still has a page
 	// to draw and its pose stays applied.
 	if a.exiting {
-		if time.Since(a.exitAt) >= 170*time.Millisecond {
-			a.leaving = true
+		if time.Since(a.exitAt) < 170*time.Millisecond {
+			// The contraction is a pose the compositor runs; rebuilding
+			// the page on every frame of it only made leaving slow.
+			a.lesson(c, tk)
+			a.lookupLayer(c, tk)
+			return
 		}
-		// The contraction is a pose the compositor runs; rebuilding the
-		// page on every frame of it only made leaving feel slow. One frame
-		// lands at the end to clear the session.
-		a.lesson(c, tk)
-		a.lookupLayer(c, tk)
-		return
+		// The contraction has played. The run ends and the page beneath is
+		// drawn in this same frame: ending on a frame that only cleared
+		// the session left the window on the blank background until the
+		// next event, which is the white screen a learned saw on the way
+		// out of a review.
+		a.endRun()
 	}
 
 	if a.sess != nil {
@@ -492,6 +539,42 @@ func (a *App) View(c *ui.Context) {
 	}
 	a.chrome(c, tk)
 	a.lookupLayer(c, tk)
+}
+
+// releasePage lets go of what the page being left was holding: the rects a
+// lesson rebuilt every frame, the list the word page cached, the word a
+// lookup was showing. None of it means anything on the page arriving, and
+// keeping it is memory held for a page nobody is looking at.
+func (a *App) releasePage() {
+	a.bankRects = a.bankRects[:0]
+	a.builtRects = a.builtRects[:0]
+	a.dragRects = a.dragRects[:0]
+	a.wordsIDs = nil
+	a.wordsKey = ""
+	a.lookupOn = false
+	a.hoverKey, a.hoverSaid = "", ""
+	a.chipRun = nil
+}
+
+// endRun closes a sitting: the minutes are banked, the session goes, and the
+// deck is put back so the page it came from is rebuilt from the record rather
+// than from the run that just ended.
+func (a *App) endRun() {
+	if a.sess != nil {
+		a.bankStudy()
+		a.studyMark = time.Time{}
+		a.studySpent = 0
+		a.sess = nil
+	}
+	a.exitAsk = false
+	a.exiting = false
+	a.jump = nil
+	a.finishNext = false
+	a.resetDeck()
+	a.releasePage()
+	a.flying = nil
+	a.flyWait = nil
+	a.save()
 }
 
 // palette resolves the appearance the window should draw in, honouring an
@@ -510,8 +593,11 @@ func (a *App) palette(c *ui.Context) design.Palette {
 // chrome is the window's frame around a page.
 func (a *App) chrome(c *ui.Context, tk design.Palette) {
 	shell(c, tk, func() { a.topBar(c, tk) }, func() {
+		// A page turn has a direction: forward comes in from the right,
+		// back from the left, a tab from below, so the way a learner moved
+		// is legible in the first frame of the new page.
 		page := ui.Column(c).Grow(1).Basis(0).MinHeight(0).Key(a.screen)
-		design.RiseIn(c, page)
+		design.PageIn(c, page, a.navDir, int(a.screen))
 		page.Children(func() {
 			switch a.screen {
 			case ScreenHome:
@@ -564,7 +650,7 @@ func (a *App) topBar(c *ui.Context, tk design.Palette) {
 			pill(c, tk, itoa(a.Prog.Streak), lucide.Flame(), tk.Warm, tk.WarmTint)
 		}
 		if _, ok := iconButton(c, tk, appearanceIcon(tk.Dark), 16, 32, tk.Muted); ok {
-			a.flipAppearance()
+			a.flipAppearance(tk.Dark)
 		}
 		a.avatarButton(c, tk)
 		a.gearButton(c, tk)
@@ -698,9 +784,12 @@ func (a *App) navActive(s Screen) bool {
 }
 
 // flipAppearance toggles between the two looks, and records the choice so
-// the next launch opens the same way.
-func (a *App) flipAppearance() {
-	if a.appearance == "dark" {
+// the next launch opens the same way. It turns away from the look that is
+// showing rather than from the name of the preference: a window following
+// the system is already dark or already light, and turning "system" into
+// "dark" is a press that changes nothing on screen.
+func (a *App) flipAppearance(dark bool) {
+	if dark {
 		a.appearance = "light"
 	} else {
 		a.appearance = "dark"
@@ -719,6 +808,8 @@ func (a *App) tabTo(s Screen) {
 	}
 	a.screen = s
 	a.hist = nil
+	a.navDir = 0
+	a.releasePage()
 }
 
 // goTo moves to a page, keeping the one left behind so the arrow can come
@@ -734,6 +825,8 @@ func (a *App) goTo(s Screen) {
 		a.hist = a.hist[len(a.hist)-24:]
 	}
 	a.screen = s
+	a.navDir = 1
+	a.releasePage()
 }
 
 // back returns to the page before this one.
@@ -745,6 +838,8 @@ func (a *App) back() {
 	a.resetDeck()
 	a.screen = a.hist[len(a.hist)-1]
 	a.hist = a.hist[:len(a.hist)-1]
+	a.navDir = -1
+	a.releasePage()
 }
 
 // goHome is where every page's way out leads: the path, with nothing behind
@@ -753,7 +848,9 @@ func (a *App) back() {
 func (a *App) goHome() {
 	a.screen = ScreenHome
 	a.hist = nil
+	a.navDir = 0
 	a.resetDeck()
+	a.releasePage()
 }
 
 // save writes the learner's history.
@@ -766,6 +863,13 @@ func (a *App) save() {
 	a.bankStudy()
 	_ = a.Prog.Save(a.SavePath)
 	a.saveEvery = 0
+}
+
+// saveSoon writes the record after a short quiet, for a control that changes
+// on every frame while it is being dragged.
+func (a *App) saveSoon(c *ui.Context) {
+	a.saveAt = time.Now().Add(350 * time.Millisecond)
+	c.After(400 * time.Millisecond)
 }
 
 // note shows a short line for a while.
@@ -816,7 +920,10 @@ func (a *App) DebugBook(id string) {
 
 // DebugExitAsk opens the exit sheet on the running lesson, for the
 // screenshot harness: the sheet only appears after a click otherwise.
-func (a *App) DebugExitAsk() { a.exitAsk = true }
+func (a *App) DebugExitAsk() {
+	a.exitAsk = true
+	a.exitShownAt = time.Now()
+}
 
 // DebugStreak puts the streak banner on screen, for the screenshot harness:
 // the real one only appears between two answers, which a still frame cannot
@@ -868,6 +975,8 @@ func (a *App) DebugShow(name string) {
 	case "dictall":
 		a.openDebugDict()
 		a.dictAll = true
+		a.allClosing = false
+		a.allShownAt = time.Now()
 	case "words":
 		a.screen = ScreenWords
 	case "lab":
@@ -884,6 +993,8 @@ func (a *App) DebugShow(name string) {
 	case "releases":
 		a.screen = ScreenSettings
 		a.relOpen = true
+		a.relShownAt = time.Now()
+		a.relClosing = false
 	case "lesson":
 		if id := a.Prog.NextLessonID(); id != "" {
 			a.startLesson(id)
@@ -1260,6 +1371,7 @@ func (a *App) DebugSeedHistory() {
 	a.Prog.BestStreak = 9
 	a.Prog.LastDay = domain.DayKey(today)
 	a.Prog.XP = 628
+	a.Prog.Touch()
 }
 
 // DebugWarm gives the words of the next lesson a few successful reviews, so
@@ -1279,6 +1391,7 @@ func (a *App) DebugWarm(n int) {
 		}
 		a.Prog.Cards[w] = c
 	}
+	a.Prog.Touch()
 }
 
 // DebugXP sets the record's experience, for reaching a rank boundary in a
@@ -1311,4 +1424,5 @@ func (a *App) DebugKnowEverything() {
 			a.Prog.Cards[id] = c
 		}
 	}
+	a.Prog.Touch()
 }

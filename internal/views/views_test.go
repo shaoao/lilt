@@ -211,6 +211,7 @@ func TestBuildExerciseRenders(t *testing.T) {
 		}
 		a.Prog.Cards[id] = c
 	}
+	a.Prog.Touch()
 	l := lessonAt(t, 0)
 	a.startLesson(l.ID)
 	tt.Frame()
@@ -295,6 +296,7 @@ func TestReviewPageWithNothingDue(t *testing.T) {
 	c := a.Prog.Card("hello")
 	c, _ = c.Review(domain.Good, time.Now())
 	a.Prog.Cards["hello"] = c
+	a.Prog.Touch()
 	tt.Frame()
 	if !tt.HasText("今天没有到期的词") {
 		t.Error("the empty review page does not tell a learner their queue is resting")
@@ -374,6 +376,51 @@ func TestClosingALessonComesHomeSafely(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("继续学习") {
 		t.Error("closing a lesson did not come back to the path")
+	}
+}
+
+// TestClosingAReviewDrawsThePageBeneath is the white screen a learner saw on
+// the way out of a review: the contraction ended on a frame that only cleared
+// the session, and nothing drew the page underneath until the next event, so
+// the window sat on a blank background with the lesson shrunk to nothing.
+func TestClosingAReviewDrawsThePageBeneath(t *testing.T) {
+	a, tt := newTestApp(t)
+	now := time.Now()
+	for _, id := range []string{"water", "house"} {
+		c := a.Prog.Card(id)
+		c, _ = c.Review(domain.Good, now.AddDate(0, 0, -2))
+		a.Prog.Cards[id] = c
+	}
+	a.Prog.Touch()
+
+	a.screen = ScreenWords
+	tt.Frame()
+	a.startReview()
+	tt.Frame()
+	if a.sess == nil {
+		t.Fatal("the review did not start")
+	}
+
+	// Nothing has been answered, so the cross closes the run at once.
+	if err := tt.Click("关闭课时"); err != nil {
+		t.Fatalf("click close: %v", err)
+	}
+	tt.Frame()
+	if a.exiting != true {
+		t.Fatal("the run is not closing")
+	}
+	time.Sleep(240 * time.Millisecond)
+	// One frame, and only one: this is the frame the window used to be left
+	// on, and it has to carry the page beneath it.
+	tt.Frame()
+	if a.sess != nil {
+		t.Fatal("the run did not end")
+	}
+	if !tt.HasText("学过的词") {
+		t.Error("the frame that ends a review does not draw the page beneath it")
+	}
+	if a.screen != ScreenWords {
+		t.Errorf("came out on %v, wanted the words page the review began on", a.screen)
 	}
 }
 
@@ -694,7 +741,10 @@ func TestTheShelfShowsEveryBookAndItsProgress(t *testing.T) {
 	// What the current book's card should say, computed rather than
 	// written down: the shelf is data and the test should follow it.
 	_, total, known := a.Prog.DictProgress(domain.Dicts()[0])
-	want := "1 / " + itoa(total) + " 课 · 已认识 " + itoa(known) + " 词"
+	// The card gives the two numbers their own corners rather than one
+	// sentence, so they are read as two facts and not as one long label.
+	wantDone := "1 / " + itoa(total) + " 课"
+	wantKnown := "已认识 " + itoa(known) + " 词"
 	for _, dark := range []bool{true, false} {
 		tt.SetDark(dark)
 		tt.Frame()
@@ -705,8 +755,10 @@ func TestTheShelfShowsEveryBookAndItsProgress(t *testing.T) {
 		}
 		// Progress inside the current book is on the page: the lesson
 		// number reached, and how much of the book is already known.
-		if !tt.HasText(want) {
-			t.Errorf("the shelf in dark=%v does not show %q", dark, want)
+		for _, w := range []string{wantDone, wantKnown} {
+			if !tt.HasText(w) {
+				t.Errorf("the shelf in dark=%v does not show %q", dark, w)
+			}
 		}
 	}
 	// Choosing from the shelf really moves the path.
@@ -1344,6 +1396,7 @@ func TestReviewDeckTurnsWithoutABlankTop(t *testing.T) {
 		c, _ = c.Review(domain.Good, now.AddDate(0, 0, -2))
 		a.Prog.Cards[id] = c
 	}
+	a.Prog.Touch()
 	a.screen = ScreenReview
 	tt.Frame()
 	if a.deckLen != 2 {

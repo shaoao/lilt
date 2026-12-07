@@ -39,7 +39,7 @@ func (a *App) review(c *ui.Context, tk design.Palette) {
 
 			// The shape of the coming two weeks, before the queue: a
 			// learner who sees the wave coming can plan around it.
-			a.forecast(c, tk, now)
+			a.reviewLoad(c, tk, now)
 
 			if total == 0 {
 				a.reviewEmpty(c, tk, now)
@@ -81,7 +81,7 @@ func (a *App) review(c *ui.Context, tk design.Palette) {
 						hold := int(math.Round(float64(a.Prog.AverageRetrievability(now)) * 100))
 						chip(c, tk, "平均保持 "+itoa(hold)+"%", nil, tk.Muted, tk.Well)
 					})
-					a.reviewBatchRow(c, tk)
+					a.reviewBatchRow(c, tk, nil)
 					ui.Spacer(c).Grow(1)
 					btn, clicked := primary(c, tk, "开始复习", true)
 					btn.FillWidth().Height(46)
@@ -478,7 +478,10 @@ func (a *App) deckInput(ev ui.InputEvent) bool {
 
 // reviewBatchRow is the size of a sitting, chosen rather than fixed. It
 // sits under the start button because it changes what that button will do.
-func (a *App) reviewBatchRow(c *ui.Context, tk design.Palette) {
+// A sitting is a set of words, not just a number of them: preview is the
+// list the button would take, and the row under it names the first few so
+// "50" is fifty words the learner can picture rather than a bigger integer.
+func (a *App) reviewBatchRow(c *ui.Context, tk design.Palette, preview []string) {
 	options := []int{10, 20, 30, 50, 1000}
 	labels := []string{"10", "20", "30", "50", "全部"}
 	cur := 1
@@ -494,45 +497,65 @@ func (a *App) reviewBatchRow(c *ui.Context, tk design.Palette) {
 			a.Prog.Settings.ReviewBatch = options[chosen]
 			a.save()
 		}
+		ui.Spacer(c).Grow(1)
+		text(c, "按遗忘风险挑", design.SizeMicro, 400, tk.Faint)
 	})
-	text(c, "按遗忘风险挑选：越久没见、越不牢的词越先出现。",
-		design.SizeMicro, 400, tk.Faint)
+
+	if len(preview) == 0 {
+		return
+	}
+	// The first few words of the sitting, and how many are behind them.
+	n := min(len(preview), a.reviewBatchSize())
+	show := min(n, 7)
+	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
+		for _, id := range preview[:show] {
+			w := domain.MustWord(id)
+			chip(c, tk, w.EN, nil, tk.Muted, tk.Well)
+		}
+		if n > show {
+			text(c, "还有 "+itoa(n-show)+" 个", design.SizeMicro, 500, tk.Faint)
+		}
+	})
 }
 
-// forecast is the memory curve made visible: how many words come back on
-// each of the next fourteen days. It is not a chart for its own sake; it is
-// the answer to "is this a wave I can sit through, or a mountain?"
+// reviewLoad is the next two weeks of reviews, drawn as the days they land
+// on rather than as a curve.
 //
-// It is drawn as a curve rather than a row of bars because the thing being
-// shown is a shape: the load rises and falls. Bars turn that shape into a
-// barcode, and a learner reads a barcode one day at a time.
-func (a *App) forecast(c *ui.Context, tk design.Palette, now time.Time) {
+// The curve this replaced was pretty and unreadable: no numbers, no axis, and
+// a shape that answered "is this a wave or a mountain?" only for someone who
+// already knew what the line meant. A word list is a schedule, so it is drawn
+// as one: a column a day, the tallest day named in a sentence above it, and a
+// tooltip on every column for the exact count.
+func (a *App) reviewLoad(c *ui.Context, tk design.Palette, now time.Time) {
 	const days = 14
 	counts := a.Prog.Forecast(now, days)
-	peak := 1
-	total := 0
-	for _, n := range counts {
-		peak = max(peak, n)
+	peak, total, peakAt := 0, 0, 0
+	for i, n := range counts {
 		total += n
+		if n > peak {
+			peak, peakAt = n, i
+		}
 	}
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 
-	box := card(c, tk).Padding(18).Gap(10)
+	box := card(c, tk).Padding(18).Gap(12)
 	design.RiseIn(c, box)
 	box.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			text(c, "记忆曲线", design.SizeCaption, 600, tk.Muted)
+			text(c, "复习安排", design.SizeCaption, 600, tk.Muted)
 			ui.Spacer(c).Grow(1)
-			text(c, "未来两周 · 共 "+itoa(total)+" 次复习", design.SizeMicro, 400, tk.Faint)
+			text(c, "未来两周 · 共 "+itoa(total)+" 个", design.SizeMicro, 400, tk.Faint)
 		})
 
-		chart := ui.Box(c).FillWidth().Height(128)
+		text(c, loadLine(counts, total, peak, peakAt), design.SizeCallout, 500, tk.Text)
+
+		chart := ui.Box(c).FillWidth().Height(104)
 		chart.Draw(func(p *ui.Painter, r ui.Rect) {
-			drawForecast(p, r, counts, peak, tk)
+			drawLoad(p, r, counts, peak, peakAt, tk)
 		})
 		chart.Children(func() {
-			// One strip a day, laid over the curve. The strip is what the
-			// pointer can find, and what names the day it is standing on.
+			// One strip a day over the columns: the pointer finds a day,
+			// and the tooltip names it with the count.
 			strips := ui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
 			strips.Children(func() {
 				for i, n := range counts {
@@ -544,6 +567,8 @@ func (a *App) forecast(c *ui.Context, tk design.Palette, now time.Time) {
 					when := day.Format("1月2日")
 					if i == 0 {
 						when = "今天"
+					} else if i == 1 {
+						when = "明天"
 					}
 					smallTip(c, tk, col, when+" · "+itoa(n)+" 个词")
 				}
@@ -553,106 +578,105 @@ func (a *App) forecast(c *ui.Context, tk design.Palette, now time.Time) {
 		ui.Row(c).FillWidth().Children(func() {
 			text(c, "今天", design.SizeMicro, 500, tk.Muted)
 			ui.Spacer(c).Grow(1)
-			text(c, "+7 天", design.SizeMicro, 400, tk.Faint)
+			text(c, "7 天后", design.SizeMicro, 400, tk.Faint)
 			ui.Spacer(c).Grow(1)
 			text(c, today.AddDate(0, 0, days-1).Format("1月2日"), design.SizeMicro, 400, tk.Faint)
 		})
-		if total == 0 {
-			text(c, "两周内没有安排。学几课，这条曲线就会长出来。",
-				design.SizeCaption, 400, tk.Faint)
-		}
 	})
 }
 
-// drawForecast paints the curve, its area and its points. Everything is
-// placed in the painter's box, so the chart resizes with the card.
-func drawForecast(p *ui.Painter, r ui.Rect, counts []int, peak int, tk design.Palette) {
-	if r.W <= 0 || r.H <= 0 || len(counts) < 2 {
+// loadLine says in words what the columns say in shape, because a learner
+// should not have to read a chart to learn when the work lands.
+func loadLine(counts []int, total, peak, peakAt int) string {
+	if total == 0 || peak == 0 {
+		return "接下来两周没有复习安排。学几课，这里就会长出你的复习量。"
+	}
+	avg := (total + len(counts) - 1) / len(counts)
+	switch {
+	case peakAt == 0:
+		return "今天有 " + itoa(peak) + " 个词到期，往后会慢慢变少。"
+	case peakAt == 1:
+		return "明天最忙，" + itoa(peak) + " 个词；这两周平均每天 " + itoa(avg) + " 个。"
+	default:
+		return itoa(peakAt) + " 天后最忙，" + itoa(peak) + " 个词；这两周平均每天 " + itoa(avg) + " 个。"
+	}
+}
+
+// drawLoad paints one column a day. Today is the only day that can still be
+// acted on, so it is the only one at full strength.
+func drawLoad(p *ui.Painter, r ui.Rect, counts []int, peak, peakAt int, tk design.Palette) {
+	if r.W <= 0 || r.H <= 0 || len(counts) == 0 || peak <= 0 {
 		return
 	}
-	const padTop, padBottom, padX = 10.0, 8.0, 6.0
+	const padTop, padBottom, padX = 14.0, 4.0, 2.0
 	w := r.W - padX*2
 	h := r.H - padTop - padBottom
-	if w <= 0 || h <= 0 {
-		return
-	}
+	n := len(counts)
+	// One slot a day, the column centred in it. The slots fill the card, so
+	// the date row under the chart lines up with the day it names, and the
+	// columns stay narrow enough to read as days rather than as blocks.
+	slot := w / float32(n)
+	bw := min(22, slot*0.52)
+	base := r.Y + r.H - padBottom
 
-	// Three quiet rules: enough to read height, not enough to look like a
-	// spreadsheet.
-	for i := 0; i <= 3; i++ {
-		y := r.Y + padTop + h*float32(i)/3
-		p.Line(r.X+padX, y, r.X+padX+w, y, 1, tk.Border)
-	}
+	// A floor and a single quiet rule at the peak: enough scale to read a
+	// column against, not enough to look like a spreadsheet.
+	p.Line(r.X+padX, base, r.X+padX+w, base, 1, tk.Border)
+	p.Line(r.X+padX, r.Y+padTop, r.X+padX+w, r.Y+padTop, 1, tk.Border)
 
-	pts := make([][2]float32, len(counts))
-	for i, n := range counts {
-		x := r.X + padX + w*float32(i)/float32(len(counts)-1)
-		y := r.Y + padTop + h*(1-float32(n)/float32(peak))
-		pts[i] = [2]float32{x, y}
-	}
-
-	curve := smoothLine(pts)
-	area := (&ui.Path{}).MoveTo(pts[0][0], r.Y+padTop+h)
-	for _, q := range sampledCurve(pts) {
-		area.LineTo(q[0], q[1])
-	}
-	area.LineTo(pts[len(pts)-1][0], r.Y+padTop+h).Close()
-	accent := tk.Ink
-	p.FillPathGradient(area, ui.LinearGradient{
-		Angle: 180,
-		Stops: []ui.GradientStop{
-			{Color: ui.RGBA(accent.R, accent.G, accent.B, 0.20), At: 0},
-			{Color: ui.RGBA(accent.R, accent.G, accent.B, 0.01), At: 1},
-		},
-	})
-	p.StrokePath(curve, 2.2, tk.Ink)
-
-	// The points are what a learner rests the pointer on; today's is warm,
-	// because it is the one day that can still be acted on.
-	for i, q := range pts {
-		dot := circlePath(q[0], q[1], 3.4)
-		col := tk.Surface
-		if i == 0 {
-			col = tk.Warm
+	for i, v := range counts {
+		x := r.X + padX + float32(i)*slot + (slot-bw)/2
+		if v == 0 {
+			// An empty day still keeps its place on the floor, so the row
+			// does not close over the gap, but it is only a breath of ink.
+			p.FillPath(roundRect(x, base-3, bw, 3, 1.5), withAlpha(tk.Ink, 0.08))
+			continue
 		}
-		p.FillPath(dot, col)
-		p.StrokePath(circlePath(q[0], q[1], 3.4), 1.6, tk.Ink)
+		bh := h * float32(v) / float32(peak)
+		if bh < 3 {
+			bh = 3
+		}
+		col := withAlpha(tk.Ink, 0.22)
+		switch {
+		case i == 0:
+			col = tk.Ink
+		case i == peakAt:
+			col = withAlpha(tk.Ink, 0.45)
+		}
+		p.FillPath(roundRect(x, base-bh, bw, bh, min(6, bw/2)), col)
 	}
 }
 
-// sampledCurve is the smooth line as points, for filling the area under it.
-func sampledCurve(pts [][2]float32) [][2]float32 {
-	if len(pts) < 2 {
-		return pts
+// roundRect is a rounded rectangle as a path, for the bars. The corners are
+// quadratic arcs, which at six points of radius is a corner.
+func roundRect(x, y, w, h, r float32) *ui.Path {
+	r = min(r, min(w/2, h/2))
+	path := &ui.Path{}
+	if r < 0.6 {
+		path.MoveTo(x, y)
+		path.LineTo(x+w, y)
+		path.LineTo(x+w, y+h)
+		path.LineTo(x, y+h)
+		path.Close()
+		return path
 	}
-	out := make([][2]float32, 0, len(pts)*12)
-	for i := 0; i < len(pts)-1; i++ {
-		p0 := pts[max(i-1, 0)]
-		p1, p2 := pts[i], pts[i+1]
-		p3 := pts[min(i+2, len(pts)-1)]
-		for step := 0; step < 12; step++ {
-			t := float32(step) / 12
-			t2, t3 := t*t, t*t*t
-			x := 0.5 * (2*p1[0] + (-p0[0]+p2[0])*t + (2*p0[0]-5*p1[0]+4*p2[0]-p3[0])*t2 + (-p0[0]+3*p1[0]-3*p2[0]+p3[0])*t3)
-			y := 0.5 * (2*p1[1] + (-p0[1]+p2[1])*t + (2*p0[1]-5*p1[1]+4*p2[1]-p3[1])*t2 + (-p0[1]+3*p1[1]-3*p2[1]+p3[1])*t3)
-			out = append(out, [2]float32{x, y})
-		}
-	}
-	out = append(out, pts[len(pts)-1])
-	return out
-}
-
-// smoothLine turns the sampled points into a path.
-func smoothLine(pts [][2]float32) *ui.Path {
-	sampled := sampledCurve(pts)
-	if len(sampled) == 0 {
-		return &ui.Path{}
-	}
-	path := (&ui.Path{}).MoveTo(sampled[0][0], sampled[0][1])
-	for _, q := range sampled[1:] {
-		path.LineTo(q[0], q[1])
-	}
+	k := r * 0.55
+	path.MoveTo(x+r, y)
+	path.LineTo(x+w-r, y)
+	path.QuadTo(x+w-k, y, x+w, y+r)
+	path.LineTo(x+w, y+h-r)
+	path.QuadTo(x+w, y+h-k, x+w-r, y+h)
+	path.LineTo(x+r, y+h)
+	path.QuadTo(x+k, y+h, x, y+h-r)
+	path.LineTo(x, y+r)
+	path.QuadTo(x, y+k, x+r, y)
+	path.Close()
 	return path
+}
+
+// withAlpha keeps a palette colour and sets how much of it to paint.
+func withAlpha(c ui.Color, a float32) ui.Color {
+	return ui.RGBA(c.R, c.G, c.B, a)
 }
 
 // circlePath is a dot for a chart point.

@@ -310,13 +310,23 @@ func (a *App) resultActions(c *ui.Context, tk design.Palette) {
 				a.startKindTest(nil)
 			}
 		case practice:
-			// Back to the queue it came from, not to the path: the
-			// learner interrupted a review sitting, not a lesson.
-			btn, clicked := primary(c, tk, "回到复习", true)
+			// Back to the page the sitting was started from, not to a page
+			// the learner never came from: a review begun on the shelf
+			// returns to the shelf, one begun on the review page returns
+			// there.
+			back := a.returnTo
+			if back != ScreenReview && back != ScreenWords {
+				back = ScreenReview
+			}
+			label := "回到复习"
+			if back == ScreenWords {
+				label = "回到学过的词"
+			}
+			btn, clicked := primary(c, tk, label, true)
 			btn.Grow(1)
 			if clicked {
 				a.result = nil
-				a.goTo(ScreenReview)
+				a.goTo(back)
 			}
 		case hasNext:
 			btn, clicked := primary(c, tk, "下一课 · "+next.Title, true)
