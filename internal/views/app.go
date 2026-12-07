@@ -329,10 +329,19 @@ type App struct {
 	onlineFilterOpen bool
 	onlineFilterAt   ui.Rect
 
-	// The management page inside the online panel: the books being studied
-	// and the ones kept offline, plus the day's plan.
-	onlineManage   bool
-	onlineManageAt ui.ScrollState
+	// The management page inside the online panel, and which of its two
+	// pages is showing: the books being studied, or the ones kept offline.
+	onlineManage    bool
+	onlineManageAt  ui.ScrollState
+	onlineManageTab int
+	manageTabAt     time.Time
+	manageTabFrom   float32
+
+	// Removing a kept book is a short, visible act: the row comes apart
+	// before the copy is let go, so a delete is something seen rather than
+	// something that just happened.
+	onlineRemoving string
+	onlineRemoveAt time.Time
 
 	// A page change inside the panel slides the page that arrives in from
 	// the side it came from: the management page and a word list from the
@@ -366,8 +375,13 @@ type App struct {
 	onlineNote   string
 	onlineNoteAt time.Time
 	onlineNoteOK bool
-	onlineSpin   uint64
-	onlineSpinAt time.Time
+	// onlineSpin counts taps on refresh. The icon's angle is the count in
+	// full turns, so every tap adds exactly one turn instead of restarting
+	// an animation from its own end.
+	onlineSpin uint64
+	// onlineRefreshing is set by a refresh tap, so the result can say the
+	// list was read again rather than quietly redraw it.
+	onlineRefreshing bool
 
 	// How much of the book being fetched has arrived, read by the row that
 	// asked for it. Atomics because the fetch fills them from its own

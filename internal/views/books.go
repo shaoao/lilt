@@ -60,7 +60,9 @@ func (a *App) booksPage(c *ui.Context, tk design.Palette) {
 				}
 			})
 
+			a.studyingHero(c, tk, cur)
 			a.recentSection(c, tk)
+			a.pinnedSection(c, tk)
 			a.shelf(c, tk, cur.ID)
 
 			ui.Column(c).Gap(3).PaddingTop(4).Children(func() {
@@ -82,72 +84,184 @@ func bookFolderHint() string { return "Application Support/Lilt/books" }
 
 // recentEntry is one book in the last-studied list.
 type recentEntry struct {
-	d       domain.Dict
-	last    int64
-	online  bool
-	current bool
+	d      domain.Dict
+	last   int64
+	online bool
 }
 
-// recentBooks is the few books worth continuing, newest first. The book being
-// walked is always one of them; the rest are whatever was studied last. A
-// pinned book leads, because a pin is the learner saying it is what matters.
+// recentBooks is the other books worth coming back to, newest first. The book
+// being walked has a card of its own and a pinned book has its own section, so
+// neither is repeated here.
 func (a *App) recentBooks(limit int) []recentEntry {
 	cur := a.Prog.Settings.Book
 	var out []recentEntry
 	for _, d := range domain.Dicts() {
+		if d.ID == cur || a.Prog.Settings.BookPinned(d.ID) {
+			continue
+		}
 		last := a.bookLastAt(d.ID)
-		done, _, known := a.Prog.DictProgress(d)
-		current := d.ID == cur
-		if !current && last == 0 && done == 0 && known == 0 {
+		done, _, _ := a.Prog.DictProgress(d)
+		if last == 0 && done == 0 {
 			continue
 		}
 		out = append(out, recentEntry{
-			d:       d,
-			last:    last,
-			online:  domain.BookOrigin(d.ID) == domain.OriginOnline,
-			current: current,
+			d:      d,
+			last:   last,
+			online: domain.BookOrigin(d.ID) == domain.OriginOnline,
 		})
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		pi, pj := a.Prog.Settings.BookPinned(out[i].d.ID), a.Prog.Settings.BookPinned(out[j].d.ID)
-		if pi != pj {
-			return pi
-		}
-		if out[i].current != out[j].current {
-			return out[i].current
-		}
-		return out[i].last > out[j].last
-	})
+	sort.SliceStable(out, func(i, j int) bool { return out[i].last > out[j].last })
 	if len(out) > limit {
 		out = out[:limit]
 	}
 	return out
 }
 
-// recentSection is the top of the shelf: the books a learner is already in
-// the middle of, stacked rather than spread across the page, with the one
-// being walked carrying the accent.
+// sectionHead names a part of the shelf and lights a small lamp beside it in
+// that part's own colour: green for the book being walked, blue for the
+// recently studied, amber for the kept ones and violet for the rest. A glance
+// down the page then sorts it before any word is read.
+func (a *App) sectionHead(c *ui.Context, tk design.Palette, label string, lamp ui.Color, trailing string) {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Children(func() {
+		ui.Box(c).Size(6, 6).Radius(3).Background(lamp)
+		text(c, label, design.SizeMicro, 600, tk.Faint).LetterSpacing(1.2)
+		ui.Box(c).Grow(1)
+		if trailing != "" {
+			text(c, trailing, design.SizeMicro, 400, tk.Faint).SingleLine().NoWrap()
+		}
+	})
+}
+
+func lampStudying(tk design.Palette) ui.Color { return tk.Success }
+func lampRecent(tk design.Palette) ui.Color   { fg, _ := levelTone(tk, 2, ""); return fg }
+func lampPinned(tk design.Palette) ui.Color   { fg, _ := levelTone(tk, 0, ""); return fg }
+func lampMine(tk design.Palette) ui.Color     { fg, _ := levelTone(tk, 4, ""); return fg }
+
+// studyingHero is the one book being walked, given a card of its own: a ring
+// for how far it got, the next lesson by name, and one way onward. It is the
+// tallest thing on the page because it is the only thing asking to be resumed.
+func (a *App) studyingHero(c *ui.Context, tk design.Palette, d domain.Dict) {
+	done, total, known := a.Prog.DictProgress(d)
+	if total == 0 {
+		total = d.Lessons
+	}
+	pct := float32(0)
+	if total > 0 {
+		pct = float32(done) / float32(total)
+	}
+	next, hasNext := domain.LessonByID(a.Prog.NextLessonIn(d.ID))
+
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		a.sectionHead(c, tk, "正在学", lampStudying(tk), "双击打开详情")
+		box := ui.ButtonBase(c).Key("hero" + d.ID).FillWidth().Padding(16).Gap(14).
+			Radius(design.RadiusCard).Column().Cursor(ui.CursorPointer)
+		box.Label(d.Title)
+		box.Background(accentTint(tk)).Border(1, tk.Accent)
+		if !tk.Dark {
+			box.Shadow(0, 10, 28, -12, ui.RGBA(0, 0, 0, 0.14))
+		}
+		pressPose(box)
+		design.RiseIn(c, box)
+		box.Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(16).Children(func() {
+				r := ring(c, tk, pct, 58, 4)
+				r.Children(func() {
+					ui.Box(c).Fill().Center().Children(func() {
+						text(c, initial(d.Title), 18, 700, tk.Text)
+					})
+				})
+
+				ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
+						text(c, d.Title, design.SizeHeadline, 700, tk.Text)
+						chip(c, tk, "正在学", lucide.Check(), tk.Success, tk.SuccessTint)
+					})
+					line := d.Sub
+					if hasNext {
+						line = "下一课 · " + next.Title
+					}
+					if line != "" {
+						text(c, line, design.SizeCaption, 400, tk.Muted).SingleLine().NoWrap()
+					}
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+						ui.Box(c).Grow(1).Basis(0).Children(func() {
+							bar(c, tk, pct, "hero"+d.ID)
+						})
+						text(c, itoa(done)+" / "+itoa(total)+" 课 · 已认识 "+
+							itoa(min(known, d.Words))+" 词", design.SizeMicro, 400, tk.Faint).
+							SingleLine().NoWrap()
+					})
+				})
+
+				if hasNext {
+					btn, clicked := primaryAt(c, tk, "继续", true, 44)
+					btn.PaddingX(20)
+					btn.Label("继续 " + d.Title)
+					if clicked {
+						a.startLesson(next.ID)
+					}
+				} else {
+					pill(c, tk, "这本书学完了", lucide.Check(), tk.Success, tk.SuccessTint)
+				}
+			})
+		})
+		if box.DoubleClicked() {
+			a.openDict(d.ID)
+		}
+	})
+}
+
+// recentSection is the books a learner is already in the middle of, minus the
+// one on the card above and minus the pinned ones.
 func (a *App) recentSection(c *ui.Context, tk design.Palette) {
 	entries := a.recentBooks(3)
 	if len(entries) == 0 {
 		return
 	}
+	n := a.Prog.Settings.DailyWordCount()
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			text(c, "最近在学", design.SizeMicro, 600, tk.Faint).LetterSpacing(1.2)
-			ui.Box(c).Grow(1)
-			n := a.Prog.Settings.DailyWordCount()
-			text(c, "每天 "+itoa(n)+" 词 · "+spanWords(dailyMinutes(n)),
-				design.SizeMicro, 400, tk.Faint)
-		})
+		a.sectionHead(c, tk, "最近在学", lampRecent(tk),
+			"每天 "+itoa(n)+" 词 · "+spanWords(dailyMinutes(n)))
 		for _, e := range entries {
 			a.recentRow(c, tk, e)
 		}
 	})
 }
 
+// pinnedSection is the books kept for quick return. They are not mixed into
+// the recent list: a pin is a decision, a recent visit is a fact.
+func (a *App) pinnedSection(c *ui.Context, tk design.Palette) {
+	books := a.pinnedBooks()
+	if len(books) == 0 {
+		return
+	}
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		a.sectionHead(c, tk, "常用", lampPinned(tk), itoa(len(books))+" 本")
+		for _, d := range books {
+			a.bookRow(c, tk, d, "pin")
+		}
+	})
+}
+
+// pinnedBooks is the pinned books, in the order they were pinned, with the
+// book on the card above left out of the repetition.
+func (a *App) pinnedBooks() []domain.Dict {
+	cur := a.Prog.Settings.Book
+	var out []domain.Dict
+	for _, id := range a.Prog.Settings.Pinned {
+		if id == cur {
+			continue
+		}
+		if d, ok := domain.DictByID(id); ok {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 // recentRow is one book to come back to: what it is, how far it got, and the
-// two things to do with it — look at it, or go on with it.
+// way onward. Double-clicking it opens the book's details, which keeps the
+// row free of the two little icons that used to sit at its end.
 func (a *App) recentRow(c *ui.Context, tk design.Palette, e recentEntry) {
 	done, total, known := a.Prog.DictProgress(e.d)
 	if total == 0 {
@@ -158,18 +272,16 @@ func (a *App) recentRow(c *ui.Context, tk design.Palette, e recentEntry) {
 		pct = float32(done) / float32(total)
 	}
 	next, hasNext := domain.LessonByID(a.Prog.NextLessonIn(e.d.ID))
-	pinned := a.Prog.Settings.BookPinned(e.d.ID)
 
-	row := ui.Row(c).FillWidth().Padding(12).Gap(12).Radius(design.RadiusCard).
-		AlignItems(ui.Center)
-	bg, border := tk.Surface, tk.Border
-	if e.current {
-		bg, border = accentTint(tk), tk.Accent
+	row := ui.ButtonBase(c).Key("orecent" + e.d.ID).FillWidth().Padding(12).Gap(12).
+		Radius(design.RadiusCard).Row().AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	row.Label(e.d.Title)
+	row.Background(tk.Surface).Border(1, tk.Border)
+	if row.Hovered() {
+		row.Background(tk.Raised)
 	}
-	row.Background(bg).Border(1, border)
-	if e.current && !tk.Dark {
-		row.Shadow(0, 6, 20, -8, ui.RGBA(0, 0, 0, 0.10))
-	}
+	smallTip(c, tk, row, "双击查看详情")
+	pressPose(row)
 
 	var toneFg, toneBg = tk.Muted, tk.Well
 	if e.online {
@@ -177,14 +289,8 @@ func (a *App) recentRow(c *ui.Context, tk design.Palette, e recentEntry) {
 	}
 
 	row.Children(func() {
-		// The spine carries the book's initial in the colour of its kind:
-		// the accent for the one being walked, blue for online books, and
-		// the quiet well for the rest.
 		tileBg, tileFg := tk.Well, tk.Muted
-		switch {
-		case e.current:
-			tileBg, tileFg = tk.Accent, tk.AccentText
-		case e.online:
+		if e.online {
 			tileBg, tileFg = toneBg, toneFg
 		}
 		ui.Box(c).Size(42, 42).Radius(12).Center().Shrink(0).Background(tileBg).
@@ -195,16 +301,10 @@ func (a *App) recentRow(c *ui.Context, tk design.Palette, e recentEntry) {
 		ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 				text(c, e.d.Title, design.SizeBody, 600, tk.Text).SingleLine().NoWrap()
-				if e.current {
-					chip(c, tk, "正在学", lucide.Check(), tk.Success, tk.SuccessTint)
-				}
 				if e.online {
 					chip(c, tk, "在线", lucide.Globe(), toneFg, toneBg)
 				} else {
 					chip(c, tk, "本地", nil, tk.Muted, tk.Well)
-				}
-				if pinned {
-					chip(c, tk, "置顶", lucide.Pin(), tk.Muted, tk.Well)
 				}
 			})
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
@@ -216,33 +316,19 @@ func (a *App) recentRow(c *ui.Context, tk design.Palette, e recentEntry) {
 			})
 		})
 
-		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
-			pinCol := tk.Muted
-			if pinned {
-				pinCol = tk.Accent
-			}
-			pin, clicked := iconButton(c, tk, pinIcon(pinned), 14, 28, pinCol)
-			pin.Label("置顶 " + e.d.Title)
+		if hasNext {
+			btn, clicked := miniButton(c, tk, "recentgo"+e.d.ID, "继续", true, 28)
+			btn.Label("继续 " + e.d.Title)
 			if clicked {
-				a.Prog.TogglePin(e.d.ID)
-				a.save()
+				a.startLesson(next.ID)
 			}
-			info, clicked := iconButton(c, tk, lucide.Info(), 15, 28, tk.Muted)
-			info.Label("查看 " + e.d.Title + " 的详细信息")
-			if clicked {
-				a.openDict(e.d.ID)
-			}
-			if hasNext {
-				btn, clicked := miniButton(c, tk, "recentgo"+e.d.ID, "继续", true, 28)
-				btn.Label("继续 " + e.d.Title)
-				if clicked {
-					a.startLesson(next.ID)
-				}
-			} else if done > 0 {
-				chip(c, tk, "学完", nil, tk.Success, tk.SuccessTint)
-			}
-		})
+		} else if done > 0 {
+			chip(c, tk, "学完", nil, tk.Success, tk.SuccessTint)
+		}
 	})
+	if row.DoubleClicked() {
+		a.openDict(e.d.ID)
+	}
 }
 
 // shelf lists the books in groups. Grouping is what makes thirteen of them
@@ -251,38 +337,47 @@ func (a *App) recentRow(c *ui.Context, tk design.Palette, e recentEntry) {
 // same book twice on one screen is the clutter this page exists to avoid.
 func (a *App) shelf(c *ui.Context, tk design.Palette, current string) {
 	groups := []string{"起步", "升学", "大学", "经典", "留学", "进阶", "兴趣", "我的"}
-	run := uint64(1)
-	for _, g := range groups {
-		var in []domain.Dict
-		for _, d := range domain.Dicts() {
-			if d.Group == g && d.ID != current {
-				in = append(in, d)
-			}
+	mine := 0
+	for _, d := range domain.Dicts() {
+		if d.ID != current {
+			mine++
 		}
-		if len(in) == 0 {
-			continue
-		}
-		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			text(c, g, design.SizeMicro, 600, tk.Faint).LetterSpacing(1.2)
-			for i, d := range in {
-				row := a.bookRow(c, tk, d)
-				stagger(row, run, i)
-				run++
-			}
-		})
 	}
+	run := uint64(1)
+	ui.Column(c).FillWidth().Gap(14).Children(func() {
+		a.sectionHead(c, tk, "我的", lampMine(tk), itoa(mine)+" 本")
+		for _, g := range groups {
+			var in []domain.Dict
+			for _, d := range domain.Dicts() {
+				if d.Group == g && d.ID != current {
+					in = append(in, d)
+				}
+			}
+			if len(in) == 0 {
+				continue
+			}
+			ui.Column(c).FillWidth().Gap(8).Children(func() {
+				text(c, g, design.SizeMicro, 600, tk.Faint).LetterSpacing(1.2)
+				for i, d := range in {
+					row := a.bookRow(c, tk, d, "book")
+					stagger(row, run, i)
+					run++
+				}
+			})
+		}
+	})
 }
 
 // bookRow is one book on the shelf: what it is, what it asks, and how far the
 // learner already is. A row rather than a tile: thirteen of these need to read
 // as a list, the way a shelf does, not as a grid of equal cards.
-func (a *App) bookRow(c *ui.Context, tk design.Palette, d domain.Dict) ui.Element {
+func (a *App) bookRow(c *ui.Context, tk design.Palette, d domain.Dict, key string) ui.Element {
 	done, total, known := a.Prog.DictProgress(d)
 	if total == 0 {
 		total = d.Lessons
 	}
 
-	row := ui.ButtonBase(c).Key("book" + d.ID).FillWidth().Padding(14).
+	row := ui.ButtonBase(c).Key(key + d.ID).FillWidth().Padding(14).
 		Radius(design.RadiusCard).Row().AlignItems(ui.Center).Gap(14).
 		Cursor(ui.CursorPointer)
 	row.Label(d.Title)
@@ -316,7 +411,7 @@ func (a *App) bookRow(c *ui.Context, tk design.Palette, d domain.Dict) ui.Elemen
 			})
 			text(c, d.Sub+" · "+itoa(d.Words)+" 词 · "+itoa(d.Lessons)+" 课 · "+
 				spanWords(minutesOf(d)), design.SizeCaption, 400, tk.Muted).SingleLine().NoWrap()
-			a.difficultyBar(c, tk, d, "row"+d.ID)
+			a.difficultyBar(c, tk, d, key+"bar"+d.ID)
 		})
 
 		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(10).Children(func() {

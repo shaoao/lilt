@@ -1429,10 +1429,9 @@ func TestEnterChecksThenWaitsForAFreshPress(t *testing.T) {
 	tt.KeyUp(ui.KeyEnter)
 }
 
-// TestOnlineManagePageShowsThePlan checks the management page draws its two
-// sections and the daily plan without a shelf that needs the network: the
-// books it manages come from the index, but the page must still open.
-func TestOnlineManagePageShowsThePlan(t *testing.T) {
+// TestOnlineManagePageHasTwoPages checks the management sheet opens on its
+// two switchable pages and no longer carries the daily-plan control.
+func TestOnlineManagePageHasTwoPages(t *testing.T) {
 	a, tt := newTestApp(t)
 	d := domain.Dicts()[0]
 	a.onlineReady = true
@@ -1448,20 +1447,22 @@ func TestOnlineManagePageShowsThePlan(t *testing.T) {
 	a.onlineOpen = true
 	a.onlineManage = true
 	tt.Frame()
-	for _, want := range []string{"管理", "正在学", "已下载", "每天学多少"} {
+	for _, want := range []string{"管理", "正在学", "已下载"} {
 		if !tt.HasText(want) {
 			t.Errorf("the management page is missing %q", want)
 		}
 	}
+	if tt.HasText("每天学多少") {
+		t.Error("the management page still shows the daily plan")
+	}
 }
 
-// TestPinnedBooksLeadTheShelf checks a pin is not decoration: it is what
-// puts a book at the top of the list.
-func TestPinnedBooksLeadTheShelf(t *testing.T) {
+// TestPinnedBooksHaveTheirOwnSection checks a pinned book leaves the recent
+// list rather than being mixed into it: a pin is a decision, a visit is a
+// fact, and the shelf keeps them apart.
+func TestPinnedBooksHaveTheirOwnSection(t *testing.T) {
 	a, tt := newTestApp(t)
 	pinned := "cet4"
-	// A pinned book needs to be one the learner has actually started for it
-	// to be in the recent list at all; the pin is what then puts it first.
 	if ls := domain.LessonsIn(pinned); len(ls) > 0 {
 		a.Prog.FinishLesson(ls[0].ID, 1, true, time.Now())
 	}
@@ -1469,19 +1470,54 @@ func TestPinnedBooksLeadTheShelf(t *testing.T) {
 	if !a.Prog.Settings.BookPinned(pinned) {
 		t.Fatal("the book was not pinned")
 	}
-	books := a.recentBooks(3)
-	if len(books) == 0 || books[0].d.ID != pinned {
-		t.Fatalf("the pinned book did not lead the recent list: %+v", books)
+	for _, e := range a.recentBooks(3) {
+		if e.d.ID == pinned {
+			t.Fatal("the pinned book is still in the recent list")
+		}
+	}
+	got := a.pinnedBooks()
+	if len(got) != 1 || got[0].ID != pinned {
+		t.Fatalf("the pinned section has %+v, want just %q", got, pinned)
 	}
 	a.screen = ScreenBooks
 	tt.Frame()
-	if !tt.HasText("置顶") {
-		t.Error("the shelf does not mark the pinned book")
+	if !tt.HasText("常用") {
+		t.Error("the shelf has no section for pinned books")
 	}
 	if a.Prog.TogglePin(pinned) {
 		t.Error("toggling a pinned book said it was pinned again")
 	}
 	if a.Prog.Settings.BookPinned(pinned) {
 		t.Error("unpinning kept the book pinned")
+	}
+}
+
+// TestDoubleClickOpensTheDetails checks a recent row has no little buttons
+// at its end: the way into a book's details is a double-click on the row.
+func TestDoubleClickOpensTheDetails(t *testing.T) {
+	a, tt := newTestApp(t)
+	d, ok := domain.DictByID("cet4")
+	if !ok {
+		t.Skip("no 四级 book in this build")
+	}
+	if ls := domain.LessonsIn(d.ID); len(ls) > 0 {
+		a.Prog.FinishLesson(ls[0].ID, 1, true, time.Now())
+	}
+	a.screen = ScreenBooks
+	tt.Frame()
+	r, found := tt.Find(d.Title)
+	if !found {
+		t.Fatal("the recent row is not on the page")
+	}
+	x, y := r.X+r.W/2, r.Y+r.H/2
+	tt.ClickAt(x, y)
+	tt.Frame()
+	if a.screen != ScreenBooks {
+		t.Skip("the title belongs to a row that opens on a single click")
+	}
+	tt.ClickAt(x, y)
+	tt.Frame()
+	if a.screen != ScreenDict {
+		t.Fatalf("double-clicking the recent row opened screen %d, want the details", a.screen)
 	}
 }

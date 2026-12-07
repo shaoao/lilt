@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.15"
+const Version = "0.1.16"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -47,6 +47,19 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 
 // Releases is the whole list, newest first.
 var Releases = []Release{
+	{
+		Version: "0.1.16",
+		Title:   "更清楚的书架",
+		Changes: []Change{
+			{"新功能", "词库页重新排了：正在学是一张单独的大卡，带进度环和下一课；然后是最近在学的三本，再是常用，最后是「我的」。每一段的标题前都有一盏不同颜色的小灯。"},
+			{"新功能", "最近在学的书去掉了两枚小图标：双击词书就能打开详情，行尾只留下继续。"},
+			{"优化", "在线词库的「管理」拆成「正在学」和「已下载」两页，切换有滑动过渡；每天学多少和每行的置顶都去掉了，页面更干净。"},
+			{"优化", "管理页删除一本书时，那一条会先碎开再消失，不是突然不见。"},
+			{"优化", "在线词库的管理按钮换成书库图标；「代码练习」分类排到最后一个。"},
+			{"修复", "刷新在线词库现在每点一次都转一圈，并且会显示「正在刷新书单…」，读完后提示更新了多少本。"},
+			{"修复", "置顶的书不再混进最近在学，而是有自己的「常用」一段。"},
+		},
+	},
 	{
 		Version: "0.1.15",
 		Title:   "正在学与管理",
