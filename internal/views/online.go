@@ -580,10 +580,6 @@ func (a *App) onlineShelfBody(c *ui.Context, tk design.Palette) {
 	ui.List(c, &a.onlineAt, len(books), func(i int) {
 		a.onlineRow(c, tk, books[i])
 	}).Grow(1).Basis(0).Padding(0, 12)
-	ui.Box(c).Shrink(0).Padding(8, 20, 14, 20).Background(tk.Surface).Children(func() {
-		text(c, "每本书右边是词表和下载；学习总是接着上次的进度，已下载的书在「管理」里。",
-			design.SizeMicro, 400, tk.Faint)
-	})
 }
 
 // onlineManageHead is the page's head on the management page: the way back

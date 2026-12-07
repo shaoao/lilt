@@ -827,6 +827,20 @@ func (a *App) topBar(c *ui.Context, tk design.Palette) {
 	})
 }
 
+// cornerCan reports whether the corner control is a way back rather than the
+// app switcher. It is a method of its own so this rule can be tested: the
+// online shelf is a page over 词库 and must keep its arrow even though its
+// own two steps are closed.
+func (a *App) cornerCan() bool {
+	if a.screen == ScreenListening {
+		return a.listenView > 0
+	}
+	if a.screen == ScreenOnline {
+		return len(a.hist) > 0 || a.onlinePreview != "" || a.onlineManage
+	}
+	return len(a.hist) > 0
+}
+
 // cornerButton is the one control at the top left, and it changes meaning
 // with the learner's place: a switcher when there is nowhere to go back to,
 // an arrow when a page is behind this one. The change is a morph rather
@@ -838,15 +852,7 @@ func (a *App) cornerButton(c *ui.Context, tk design.Palette) {
 	// 听力 its own stack is the only history the arrow walks — the shelf
 	// always shows the switcher, because leaving the app is a switch, not
 	// a step back.
-	can := len(a.hist) > 0
-	if a.screen == ScreenListening {
-		can = a.listenView > 0
-	}
-	// The online library has its own two steps — a book's words and the
-	// management page — so the arrow walks them before it leaves the page.
-	if a.screen == ScreenOnline {
-		can = a.onlinePreview != "" || a.onlineManage
-	}
+	can := a.cornerCan()
 	b := ui.ButtonBase(c).Key("corner").Size(32, 32).Radius(10).Center().
 		Cursor(ui.CursorPointer)
 	bg := ui.Transparent
@@ -1464,9 +1470,13 @@ func (a *App) DebugShow(name string) {
 	case "books":
 		a.screen = ScreenBooks
 	case "online":
+		// Entered from 词库, so the corner has somewhere to go back to —
+		// exactly the history the real button leaves behind.
+		a.hist = append(a.hist, ScreenBooks)
 		a.screen = ScreenOnline
 		a.onlineShownAt = time.Now()
 	case "online-manage":
+		a.hist = append(a.hist, ScreenBooks)
 		a.screen = ScreenOnline
 		a.onlineShownAt = time.Now()
 		a.onlineManage = true

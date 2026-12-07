@@ -1614,3 +1614,22 @@ func TestLastScreenOpensWhereItWasLeft(t *testing.T) {
 		t.Errorf("a stale unit opened screen %d, want the path", c.screen)
 	}
 }
+
+// TestOnlineShelfKeepsItsWayBack guards the arrow on the online library: it
+// is a page over 词库, so leaving it must be a step back even when neither
+// of its own two steps (a book's words, the management page) is open.
+func TestOnlineShelfKeepsItsWayBack(t *testing.T) {
+	a := &App{screen: ScreenOnline}
+	if a.cornerCan() {
+		t.Fatal("with no history the corner should be the switcher")
+	}
+	a.hist = []Screen{ScreenBooks}
+	if !a.cornerCan() {
+		t.Fatal("the online shelf opened from 词库 must keep a back arrow")
+	}
+	a.hist = nil
+	a.onlinePreview = "cet4"
+	if !a.cornerCan() {
+		t.Error("a book's word list must keep a back arrow")
+	}
+}
