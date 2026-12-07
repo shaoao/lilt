@@ -485,16 +485,15 @@ type App struct {
 	// of the subtitles is shown.
 	listenMode int
 	listenText int
-	// A subtitle mode change dissolves line by line: the old wording fades
-	// where it stands while the new one takes its place, so the list never
-	// blinks or reflows as a page.
+	// A subtitle mode change is one short dip: the block fades where it is,
+	// the new mode takes its place, and it fades back in.
 	listenTextShown int
 	listenTextAt    time.Time
-	listenTextFrom  int
-	// listenSwap* carry the soft entrance a new lesson makes when the
-	// learner steps to it with 上一课 / 下一课: pending is the request, and
-	// it becomes a timestamp once the new audio is in hand.
+	// listenSwap* carry the short slide a new lesson makes when the learner
+	// steps to it with 上一课 / 下一课: pending is the direction asked for,
+	// and it becomes a timestamp once the new wording is on screen.
 	listenSwapPending int
+	listenSwapDir     int
 	listenSwapAt      time.Time
 	// listenPlayerFrom is the page the player was opened from — a volume or
 	// the offline library — so 返回 always retraces that one step.

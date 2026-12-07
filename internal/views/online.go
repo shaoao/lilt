@@ -593,13 +593,6 @@ func (a *App) onlineManageHead(c *ui.Context, tk design.Palette) {
 	ui.Column(c).Shrink(0).Padding(20, 20, 8, 20).Children(func() {
 		row := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10)
 		row.Children(func() {
-			back, clicked := iconButton(c, tk, lucide.ChevronLeft(), 18, 32, tk.Text)
-			back.Label("返回在线词库")
-			if clicked {
-				a.onlineManage = false
-				a.onlineManageAt = ui.ScrollState{}
-				a.enterOnlinePage(-18)
-			}
 			ui.Box(c).Size(34, 34).Radius(11).Center().Background(tk.Well).Children(func() {
 				ui.Icon(c, lucide.Library()).FontSize(17).TextColor(tk.Text)
 			})

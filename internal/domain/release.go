@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.29"
+const Version = "0.1.30"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -48,6 +48,15 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.30",
+		Title:   "回到熟悉的过渡",
+		Changes: []Change{
+			{"优化", "字幕模式切换恢复为整块轻轻淡出再淡入，换字时不重排、不闪。"},
+			{"优化", "上一课 / 下一课恢复成从侧面滑入，但改为等音频和字幕都就位后才开始，不会在加载卡片和字幕交替时抖动。"},
+			{"优化", "管理页去掉了页内返回箭头，只保留左上角的总返回。"},
+		},
+	},
 	{
 		Version: "0.1.29",
 		Title:   "溶解与返回来处",
