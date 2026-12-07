@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
@@ -30,11 +29,10 @@ import (
 // rows should scroll like a list, not like a page that keeps measuring.
 const onlineRowHeight = 84
 
-// openOnlineShelf opens the panel and starts reading the list the first time
-// it is asked for.
+// openOnlineShelf opens the online library as a page, and starts reading the
+// list the first time it is asked for.
 func (a *App) openOnlineShelf(c *ui.Context) {
-	a.onlineOpen = true
-	a.onlineClosing = false
+	a.goTo(ScreenOnline)
 	a.onlineManage = false
 	a.onlineManageAt = ui.ScrollState{}
 	a.onlineManageTab = 0
@@ -225,8 +223,6 @@ func (a *App) openOnlineBook(id string) {
 		a.setNote("这本书还没有加载进来。", false)
 		return
 	}
-	a.onlineOpen = false
-	a.onlineClosing = false
 	a.onlineManage = false
 	a.onlinePageAt = time.Time{}
 	a.onlineQuery = ""
@@ -311,134 +307,62 @@ func previewFromDisk(id string) ([]online.Word, bool) {
 	return nil, false
 }
 
-// onlinePanel is the window over the books page. It is built like the whole
-// word list: a frost, then a sheet on a layer of its own, so the sheet keeps
-// its surface instead of being blurred by the frost under it.
-func (a *App) onlinePanel(c *ui.Context, tk design.Palette) {
-	if !a.onlineOpen && !a.onlineClosing {
-		return
+// onlinePage is the online library as a page of the window. It keeps the
+// shelf, the management page and a book's word list exactly as they were,
+// but arrives with the app's own page turn instead of floating over the
+// books page: browsing a catalogue of two hundred books is somewhere a
+// learner stays, not a sheet they dismiss.
+func (a *App) onlinePage(c *ui.Context, tk design.Palette) {
+	if !a.onlineReady && !a.onlineLoading && a.onlineErr == "" {
+		a.startOnlineIndex()
 	}
-	if a.onlineClosing {
-		// The sheet leaves along the path it arrived on: down, a little
-		// smaller, fading. The state is kept until that has played, so the
-		// exit frames still have a sheet to draw.
-		if time.Since(a.onlineCloseAt) >= design.SheetExit {
-			a.clearOnlinePanel()
-			return
-		}
-		c.After(time.Until(a.onlineCloseAt.Add(design.SheetExit)))
-	}
-	if a.onlineOpen && !a.onlineClosing {
-		if !a.onlineReady && !a.onlineLoading && a.onlineErr == "" {
-			// The panel can be opened by the harness as well as by its
-			// button; either way the first frame is what asks for the list.
-			a.startOnlineIndex()
-		}
-		a.pollOnline(c)
-	}
-	close := func() { a.beginOnlineClose() }
-	ui.Overlay(c, func() {
-		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
-		back.Material(glass.Blur{Radius: 18})
-		alpha := float32(1)
-		if a.onlineClosing {
-			alpha = 0
-		}
-		back.Opacity(back.AnimateTo("ofade", alpha, design.Cross))
-		if !a.onlineClosing {
-			back.OnClick(close)
-		}
+	a.pollOnline(c)
+	winW, winH := c.Size()
+	ui.Column(c).Grow(1).Basis(0).MinHeight(0).MaxWidth(980).AlignSelf(ui.Center).
+		FillWidth().PaddingX(28).PaddingTop(6).PaddingBottom(10).Children(func() {
+		a.onlineHead(c, tk)
+		a.onlineBody(c, tk)
+		a.onlineToast(c, tk)
 	})
+	// The tag sheet is anchored in window coordinates, so it is drawn on the
+	// window's overlay rather than inside the page's column.
 	ui.Overlay(c, func() {
-		sheet := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
-			PassThrough()
-		sheet.Children(func() {
-			ui.Box(c).Absolute().Left(0).Top(0).Right(0).Height(36).DragWindow()
-			winW, winH := c.Size()
-			panelW := min(max(winW-64, 680), 980)
-			panelH := min(max(winH-72, 500), 880)
-			panelX := (winW - panelW) / 2
-			panelY := (winH - panelH) / 2
-			// The window arrives the way every window arrives: the surface
-			// fades up from the page and the contents settle the last few
-			// points into place. The quantity is read from the clock, so
-			// the entrance plays on a window the app rebuilds every frame.
-			k := windowIn(a.onlineShownAt, a.onlineCloseAt, a.onlineClosing)
-			panel := ui.Column(c).Key("onlineshelf").Width(panelW).Height(panelH).
-				Radius(design.RadiusPanel).Modal()
-			panel.OnClick(func() {})
-			panel.ClipInset(0, 0, 0, 0, design.RadiusPanel)
-			if a.onlineClosing {
-				panel.PassThrough()
-			}
-			windowLook(c, tk, panel, k, func() {
-				a.onlineHead(c, tk, close)
-				a.onlineBody(c, tk)
-				a.onlineToast(c, tk)
-				a.onlineSheets(c, tk, panelX, panelY, panelW, panelH)
-			})
-		})
-		if sheet.OverlayShortcut(0, ui.KeyEscape) {
-			// Escape steps back through the panel first: a word list or the
-			// management page returns to the shelf, and only the shelf
-			// itself closes.
-			switch {
-			case a.onlineClosing:
-			case a.onlinePreview != "":
-				a.backFromPreview()
-			case a.onlineManage:
-				a.onlineManage = false
-				a.onlineManageAt = ui.ScrollState{}
-				a.enterOnlinePage(-18)
-			default:
-				close()
-			}
-		}
+		a.onlineSheets(c, tk, 0, 0, winW, winH)
 	})
-}
-
-// beginOnlineClose dismisses the panel and clearOnlinePanel finishes it once
-// the exit has played.
-func (a *App) beginOnlineClose() {
-	if a.onlineClosing {
-		return
+	if !c.FocusTakesText() && c.Shortcut(0, ui.KeyEscape) {
+		a.onlineBack()
 	}
-	a.onlineClosing = true
-	a.onlineCloseAt = time.Now()
 }
 
-func (a *App) clearOnlinePanel() {
-	a.onlineOpen = false
-	a.onlineClosing = false
-	a.onlinePageAt = time.Time{}
-	a.onlineRemoving = ""
-	a.manageTabAt = time.Time{}
-	a.onlineQuery = ""
-	a.onlineTag = ""
-	a.onlineFilterOpen = false
-	a.onlineManage = false
-	a.leavePreview()
-	a.onlineShownAt = time.Time{}
+// onlineBack steps out of the online library one layer at a time — a book's
+// words, then the management page, then the shelf — so the corner arrow
+// means the same thing here as it does inside 听力.
+func (a *App) onlineBack() {
+	switch {
+	case a.onlinePreview != "":
+		a.backFromPreview()
+	case a.onlineManage:
+		a.onlineManage = false
+		a.onlineManageAt = ui.ScrollState{}
+		a.enterOnlinePage(-18)
+	default:
+		a.back()
+	}
 }
 
-// onlineHead is the panel's title, its numbers, the search field, and the
+// onlineHead is the page's title, its numbers, the search field, and the
 // category and tag the list is narrowed to.
-func (a *App) onlineHead(c *ui.Context, tk design.Palette, close func()) {
+func (a *App) onlineHead(c *ui.Context, tk design.Palette) {
 	if a.onlineManage {
-		a.onlineManageHead(c, tk, close)
+		a.onlineManageHead(c, tk)
 		return
 	}
 	if a.onlinePreview != "" {
-		a.onlinePreviewHead(c, tk, close)
+		a.onlinePreviewHead(c, tk)
 		return
 	}
 	ui.Column(c).Shrink(0).Padding(20, 20, 8, 20).Gap(12).Children(func() {
-		titleRow := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12)
-		// The title row is a drag region: with the window's own bar hidden,
-		// a panel that covers the page must not take the window's handle
-		// away. The buttons inside it still take their clicks.
-		titleRow.DragWindow()
-		titleRow.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 			ui.Box(c).Size(34, 34).Radius(11).Center().Background(tk.Well).Children(func() {
 				ui.Icon(c, lucide.Globe()).FontSize(17).TextColor(tk.Text)
 			})
@@ -451,9 +375,6 @@ func (a *App) onlineHead(c *ui.Context, tk design.Palette, close func()) {
 				}
 				text(c, line, design.SizeCaption, 400, tk.Faint).SingleLine().NoWrap()
 			})
-			if _, clicked := iconButton(c, tk, lucide.X(), 16, 30, tk.Muted); clicked {
-				close()
-			}
 		})
 
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
@@ -665,9 +586,9 @@ func (a *App) onlineShelfBody(c *ui.Context, tk design.Palette) {
 	})
 }
 
-// onlineManageHead is the panel's head on the management page: the way back
-// to the shelf, the two counts, and the way out.
-func (a *App) onlineManageHead(c *ui.Context, tk design.Palette, close func()) {
+// onlineManageHead is the page's head on the management page: the way back
+// to the shelf and the two counts.
+func (a *App) onlineManageHead(c *ui.Context, tk design.Palette) {
 	studying, downloaded := 0, 0
 	if a.onlineReady {
 		studying = len(a.onlineStudyingBooks())
@@ -675,9 +596,10 @@ func (a *App) onlineManageHead(c *ui.Context, tk design.Palette, close func()) {
 	}
 	ui.Column(c).Shrink(0).Padding(20, 20, 8, 20).Children(func() {
 		row := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10)
-		row.DragWindow()
 		row.Children(func() {
-			if _, clicked := iconButton(c, tk, lucide.ChevronLeft(), 18, 32, tk.Text); clicked {
+			back, clicked := iconButton(c, tk, lucide.ChevronLeft(), 18, 32, tk.Text)
+			back.Label("返回在线词库")
+			if clicked {
 				a.onlineManage = false
 				a.onlineManageAt = ui.ScrollState{}
 				a.enterOnlinePage(-18)
@@ -693,9 +615,6 @@ func (a *App) onlineManageHead(c *ui.Context, tk design.Palette, close func()) {
 				}
 				text(c, line, design.SizeCaption, 400, tk.Faint).SingleLine().NoWrap()
 			})
-			if _, clicked := iconButton(c, tk, lucide.X(), 16, 30, tk.Muted); clicked {
-				close()
-			}
 		})
 	})
 }
@@ -1328,12 +1247,13 @@ func (a *App) onlineProgress(id string) (done, total int, loaded bool) {
 
 // onlinePreviewHead is the panel's head while a book's words are open: the
 // way back, the book, and the search field for its words.
-func (a *App) onlinePreviewHead(c *ui.Context, tk design.Palette, close func()) {
+func (a *App) onlinePreviewHead(c *ui.Context, tk design.Palette) {
 	ui.Column(c).Shrink(0).Padding(20, 20, 8, 20).Gap(12).Children(func() {
 		row := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10)
-		row.DragWindow()
 		row.Children(func() {
-			if _, clicked := iconButton(c, tk, lucide.ChevronLeft(), 18, 32, tk.Text); clicked {
+			back, clicked := iconButton(c, tk, lucide.ChevronLeft(), 18, 32, tk.Text)
+			back.Label("返回在线词库")
+			if clicked {
 				a.backFromPreview()
 			}
 			ui.Box(c).Size(34, 34).Radius(11).Center().Background(tk.Well).Children(func() {
@@ -1348,9 +1268,6 @@ func (a *App) onlinePreviewHead(c *ui.Context, tk design.Palette, close func()) 
 				}
 				text(c, line, design.SizeCaption, 400, tk.Faint)
 			})
-			if _, clicked := iconButton(c, tk, lucide.X(), 16, 30, tk.Muted); clicked {
-				close()
-			}
 		})
 		ui.SearchField(c, &a.onlinePreviewQ).Height(36).
 			Placeholder("在这本书里找词").Label("搜索这本书的词")

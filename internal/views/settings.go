@@ -27,6 +27,7 @@ func (a *App) settingsPage(c *ui.Context, tk design.Palette) {
 			a.setAccent(c, tk)
 			a.setVoice(c, tk)
 			a.setStudy(c, tk)
+			a.setListening(c, tk)
 			a.setBook(c, tk)
 			a.setData(c, tk)
 			a.setAbout(c, tk)
@@ -381,6 +382,25 @@ func (a *App) setStudy(c *ui.Context, tk design.Palette) {
 		})
 		if row.Clicked() {
 			a.goTo(ScreenLab)
+		}
+	})
+}
+
+// setListening holds the preferences of the 听力 app. They live here rather
+// than on the player so the page a learner is listening to stays only the
+// lesson: a preference is set once, not adjusted mid-sentence.
+func (a *App) setListening(c *ui.Context, tk design.Palette) {
+	group(c, tk, "听力", func() {
+		lookup := a.Prog.Settings.ListenLookup
+		a.switchRow(c, tk, &lookup, "字幕查词",
+			"打开后，字幕里的英文单词可以悬停查词；默认关闭，让字幕保持安静。")
+		if lookup != a.Prog.Settings.ListenLookup {
+			a.Prog.Settings.ListenLookup = lookup
+			if !lookup {
+				a.lookupOn = false
+				a.hoverKey, a.hoverSaid = "", ""
+			}
+			a.save()
 		}
 	})
 }

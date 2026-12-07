@@ -20,6 +20,7 @@ import (
 
 	"lilt/internal/design"
 	"lilt/internal/domain"
+	"lilt/internal/listening"
 	"lilt/internal/sfx"
 	"lilt/internal/speech"
 	"lilt/internal/views"
@@ -46,6 +47,18 @@ func main() {
 			log.Printf("lilt: no online cache: %v", err)
 		} else {
 			domain.SetOnlineBookDir(dir)
+		}
+	}
+	// 听力 keeps the lessons it has fetched here, beside the word books, so a
+	// lesson heard once is here offline next time.
+	if dir := listeningPath(); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			log.Printf("lilt: no listening cache: %v", err)
+		} else {
+			listening.SetCacheDir(dir)
+			// Keep the folder out of Spotlight and say what it is, so the
+			// learner's downloads read as data worth keeping.
+			listening.Protect()
 		}
 	}
 
@@ -147,6 +160,20 @@ func onlinePath() string {
 	}
 	if dir, err := os.UserConfigDir(); err == nil {
 		return filepath.Join(dir, "lilt", "online")
+	}
+	return ""
+}
+
+// listeningPath is the cache 听力 keeps fetched lessons in.
+func listeningPath() string {
+	if dir := os.Getenv("LILT_DATA"); dir != "" {
+		return filepath.Join(dir, "listening")
+	}
+	if dir, err := mygo.App.Path(mygo.PathUserData); err == nil && dir != "" {
+		return filepath.Join(dir, "listening")
+	}
+	if dir, err := os.UserConfigDir(); err == nil {
+		return filepath.Join(dir, "lilt", "listening")
 	}
 	return ""
 }
@@ -278,6 +305,41 @@ func debug(win *mygo.Window, app *views.App) {
 	}
 	if os.Getenv("LILT_ACCENTPOP") != "" {
 		app.DebugAccentPop()
+	}
+	if os.Getenv("LILT_APPSWITCH") != "" {
+		app.DebugAppSwitch()
+	}
+	if v := os.Getenv("LILT_LISTEN"); v != "" {
+		if a, b, ok := strings.Cut(v, ":"); ok {
+			book, _ := strconv.Atoi(a)
+			lesson, _ := strconv.Atoi(b)
+			if book > 0 {
+				app.DebugListen(book, lesson)
+			}
+		}
+	}
+	if os.Getenv("LILT_LISTENVIEW") == "offline" {
+		app.DebugListenOffline()
+	}
+	if os.Getenv("LILT_LISTENDEL") != "" {
+		app.DebugListenAskDelete()
+	}
+	if v := os.Getenv("LILT_LISTENMENU"); v != "" {
+		switch v {
+		case "mode":
+			app.DebugListenMenu(1)
+		case "speed":
+			app.DebugListenMenu(2)
+		case "text":
+			app.DebugListenMenu(3)
+		case "lessons":
+			app.DebugListenMenu(4)
+		}
+	}
+	if v := os.Getenv("LILT_LISTENTEXT"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			app.DebugListenText(n)
+		}
 	}
 	if os.Getenv("LILT_WRONG") != "" {
 		app.DebugAnswer(false)

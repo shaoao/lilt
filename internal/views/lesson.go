@@ -357,7 +357,11 @@ func (a *App) lesson(c *ui.Context, tk design.Palette) {
 // else. A lesson is not a place to browse from.
 func (a *App) lessonBar(c *ui.Context, tk design.Palette, s *domain.Session) {
 	tb := c.TitleBar()
-	ui.Row(c).Height(64).Shrink(0).Padding(0, 20, 0, max(tb.Left, 78)+4).
+	height := float32(64)
+	if tb.Height > 0 {
+		height = max(tb.Height, 52)
+	}
+	ui.Row(c).Height(height).Shrink(0).Padding(0, 20, 0, max(tb.Left, 78)+4).
 		AlignItems(ui.Center).Gap(14).DragWindow().Children(func() {
 		close, clicked := iconButton(c, tk, lucide.X(), 18, 36, tk.Muted)
 		// An icon has no text to read, so it names itself for a screen
@@ -406,6 +410,17 @@ func (a *App) question(c *ui.Context, tk design.Palette) {
 	ex, ok := s.Current()
 	if !ok {
 		return
+	}
+	// A spelling question that just arrived takes the keyboard, so a learner
+	// answering by hand never has to reach for the pointer between cards:
+	// type, press 回车 for the verdict, press Space to continue, and the next
+	// field is already waiting.
+	if ex.Kind == domain.KindTypeEN && s.Phase == domain.PhaseAnswer {
+		key := ex.ID + ":" + itoa(len(s.Answers))
+		if a.typeAsked != key {
+			a.typeAsked = key
+			a.typeFocus = true
+		}
 	}
 	// The question sits in the middle of the room it has, rather than at
 	// the top of it: the eye lands on it at once, and the space above is
@@ -519,8 +534,14 @@ func (a *App) hoverWord(c *ui.Context, tk design.Palette, token, key string, e u
 // hoverHit is hoverWord for an entry already resolved, which a phrase is:
 // its card belongs to three words at once and cannot be looked up from one.
 func (a *App) hoverHit(c *ui.Context, tk design.Palette, hit domain.Hit, key string, e ui.Element) ui.Element {
+	// Lookups belong to a lesson, to the whole word list, and to the
+	// listening player while its subtitles are readable. A blurred line is
+	// practice at hearing, not reading, so it is not a target.
 	if a.sess == nil && !a.dictAll {
-		return e
+		if a.screen != ScreenListening || !a.Prog.Settings.ListenLookup ||
+			a.listenText == listenTextBlur {
+			return e
+		}
 	}
 	now := time.Now()
 	if e.Hovered() {
@@ -569,7 +590,7 @@ func (a *App) lookupLayer(c *ui.Context, tk design.Palette) {
 		if !a.lookupOn || a.lookupHit.Word.EN == "" {
 			return
 		}
-		if a.sess == nil && !a.dictAll {
+		if a.sess == nil && !a.dictAll && a.screen != ScreenListening {
 			a.lookupOn = false
 			a.hoverKey, a.hoverSaid = "", ""
 			return
@@ -1559,10 +1580,12 @@ func (a *App) exitSheet(c *ui.Context, tk design.Palette) {
 					Radius(design.RadiusPanel).Background(tk.Surface).
 					Border(1, tk.Border).Modal()
 				card.Opacity(k).Translate(0, 12*(1-k))
+				// The shadow is fixed: Opacity(k) fades it with the card, so
+				// it arrives with the sheet rather than after it.
 				if tk.Dark {
-					card.Shadow(0, 30, 70, -22, ui.RGBA(0, 0, 0, 0.80*k))
+					card.Shadow(0, 30, 70, -22, ui.RGBA(0, 0, 0, 0.80))
 				} else {
-					card.Shadow(0, 26, 60, -24, ui.RGBA(0, 0, 0, 0.30*k))
+					card.Shadow(0, 26, 60, -24, ui.RGBA(0, 0, 0, 0.30))
 				}
 				card.OnClick(func() {})
 				if a.exitClosing {
@@ -1770,6 +1793,13 @@ func (a *App) verdict(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 
 	band := ui.Column(c).FillWidth().Padding(14, 16).Radius(16).Gap(8)
 	band.Background(band.AnimateColor("bg", tint, design.Cross))
+	// A tint alone is almost the page's own grey; a shallow shadow lifts the
+	// band off it so the verdict reads as an answer arriving, not as part of
+	// the question. On black a shadow would only muddy the page.
+	if !tk.Dark {
+		band.Shadow(0, 2, 6, -2, ui.RGBA(0, 0, 0, 0.06)).
+			Shadow(0, 10, 26, -10, ui.RGBA(0, 0, 0, 0.12))
+	}
 	design.Enter(c, band, "verdict", ui.Pose{Y: 18, Fade: 0.3}, design.Thrown)
 
 	band.Children(func() {

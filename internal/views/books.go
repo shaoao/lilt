@@ -79,7 +79,6 @@ func (a *App) booksPage(c *ui.Context, tk design.Palette) {
 			})
 		})
 	})
-	a.onlinePanel(c, tk)
 }
 
 // bookFolderHint names the folder a learner's own books go in, without
@@ -812,7 +811,8 @@ func (a *App) allWords(c *ui.Context, tk design.Palette, d domain.Dict) {
 			panel := ui.Column(c).Width(panelW).Height(panelH).
 				Radius(design.RadiusPanel).Modal()
 			panel.OnClick(func() {})
-			panel.ClipInset(0, 0, 0, 0, design.RadiusPanel)
+			// The scroll body clips its own rows, so the sheet is not
+			// clipped: a clip would also cut away the shadow that lifts it.
 			if a.allClosing {
 				panel.PassThrough()
 			}

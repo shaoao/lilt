@@ -621,10 +621,26 @@ func windowIn(shownAt, closeAt time.Time, closing bool) float32 {
 // it: the surface keeps the palette's own hairline border and its own alpha,
 // so a quiet border stays quiet in both appearances instead of turning into
 // a solid white or black outline while the window arrives.
+//
+// The shadow is fixed, not scaled by k. Scaling both the shadow and the
+// panel by the same entrance would fade the shadow twice, and it would seem
+// to arrive after the window it belongs to. Opacity(k) already fades the
+// shadow along with the surface, so the window and its shadow appear as one
+// object — which is the rule every popup in the app follows.
 func windowSurface(c *ui.Context, tk design.Palette, panel ui.Element, k float32) {
+	// Two shadows: a tight one that draws the edge of the sheet, and a wide
+	// one that lifts it off the page. The wide one is what makes a large
+	// sheet read as a window rather than as part of the page, so it stays
+	// strong even though the palette's small card needs only a hint.
+	ambient := float32(0.16)
+	key := float32(0.50)
+	if tk.Dark {
+		ambient, key = 0.30, 0.72
+	}
 	panel.Background(tk.Surface).
 		Border(1, tk.Border).
-		Shadow(0, 30, 80, -30, ui.RGBA(0, 0, 0, 0.45*k)).
+		Shadow(0, 8, 18, -4, ui.RGBA(0, 0, 0, ambient)).
+		Shadow(0, 40, 100, -24, ui.RGBA(0, 0, 0, key)).
 		Opacity(k).
 		Translate(0, 14*(1-k))
 	if k < 1 {
@@ -654,7 +670,14 @@ func windowLook(c *ui.Context, tk design.Palette, panel ui.Element, k float32, c
 func shell(c *ui.Context, tk design.Palette, barContent func(), body func()) {
 	ui.Column(c).Fill().Background(tk.Bg).Children(func() {
 		tb := c.TitleBar()
+		// The bar is as tall as the room the window gives its controls, so
+		// the first control's centre sits on the traffic lights' centre on
+		// every macOS whose buttons differ in size. A hidden title bar in
+		// full screen reports nothing, and the bar stays at its usual height.
 		height := float32(64)
+		if tb.Height > 0 {
+			height = max(tb.Height, 52)
+		}
 		left := max(tb.Left, 78) + 8
 		row := ui.Row(c).Height(height).Shrink(0).Padding(0, 20, 0, left).
 			AlignItems(ui.Center).Gap(12).DragWindow()

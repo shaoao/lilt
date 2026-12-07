@@ -202,7 +202,7 @@ python3 scripts/vocab/online_books.py --only cet4 gre
 python3 scripts/vocab/online_books.py --index    # 只重建索引
 ```
 
-词库页右上角的「查看在线词库」通过 `cdn.jsdmirror.com` 读取这个目录（`https://cdn.jsdmirror.com/gh/shaoao/lilt@main/books/online/index.json`），每次打开都重新取一遍，所以往文件夹里加了新书、更新了 `index.json` 并推送之后，下一次打开就能看到。在线打开的书会写进 `~/Library/Application Support/Lilt/online/`，和内置书走同一个加载器、同一份进度；「下载」则把同一个文件写进 `books/`，离线也能学。
+词库页右上角的「查看在线词库」会进入一个独立的在线词库页；它通过 `cdn.jsdmirror.com` 读取这个目录（`https://cdn.jsdmirror.com/gh/shaoao/lilt@main/books/online/index.json`），第一次打开时取一遍，之后可以在页内手动刷新，所以往文件夹里加了新书、更新了 `index.json` 并推送之后，刷新一下就能看到。在线打开的书会写进 `~/Library/Application Support/Lilt/online/`，和内置书走同一个加载器、同一份进度；「下载」则把同一个文件写进 `books/`，离线也能学。
 
 窗口里每本书的「…」可以查看词表、下载到本地或移除本地副本；学到一半换一本书，原来那本会保留「已学 23%」这样的进度，随时可以回来接着学。分类下面还能再按标签筛选（中国考试的大学英语、考研、PET，国际考试的 IELTS、TOEFL、GRE，青少年英语的人教版、外研版……）。
 

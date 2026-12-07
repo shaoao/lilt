@@ -1,14 +1,17 @@
 package views
 
 import (
+	"context"
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
 	"lilt/internal/design"
 	"lilt/internal/domain"
+	"lilt/internal/listening"
 	"lilt/internal/online"
 	"lilt/internal/sfx"
 	"lilt/internal/speech"
@@ -36,6 +39,12 @@ const (
 	// ScreenLab is the question-kind test bench: every shape in one place,
 	// so a new one can be looked at without hunting through lessons.
 	ScreenLab
+	// ScreenListening is the New Concept English shelf: a second app inside
+	// the same window, reached from the switcher at the top left.
+	ScreenListening
+	// ScreenOnline is the whole online library: a page of its own rather than
+	// a sheet over the shelf, because browsing it is a place a learner stays.
+	ScreenOnline
 )
 
 // Result is what a finished session came to.
@@ -215,9 +224,11 @@ type App struct {
 	landDX    float32
 	landDY    float32
 	landRun   uint64
-	// typeFocus makes the next spelling field take the keyboard, for the
-	// screenshot harness: a caret only shows in a focused field.
+	// typeFocus makes the next spelling field take the keyboard. A typing
+	// question sets it as it arrives; typeAsked is the question it was set
+	// for, so the field is focused once rather than reclaimed every frame.
 	typeFocus  bool
+	typeAsked  string
 	builtRects []ui.Rect
 	dragRects  []ui.Rect
 	dragActive bool
@@ -354,7 +365,6 @@ type App struct {
 	// kept, the query and category filtering it, and the book being read or
 	// downloaded. The fetch runs off the frame and comes back on a channel;
 	// nothing built from a frame is touched by another goroutine.
-	onlineOpen  bool
 	onlineQuery string
 	onlineCat   string
 	onlineTag   string
@@ -405,12 +415,6 @@ type App struct {
 	onlinePageAt   time.Time
 	onlinePageFrom float32
 
-	// Closing is a state of its own: the panel leaves along the path it
-	// arrived on, then the state is cleared. Closing instantly made the
-	// sheet vanish rather than dismiss.
-	onlineClosing bool
-	onlineCloseAt time.Time
-
 	// A book's word list, open over the shelf: which book, its words, and
 	// the query the list is narrowed to.
 	onlinePreview     string
@@ -444,6 +448,124 @@ type App struct {
 	// goroutine and the frame only reads them.
 	onlineProgDone  atomic.Int64
 	onlineProgTotal atomic.Int64
+
+	// The app switcher at the top left: the popover's open state, the rect
+	// of the control that opened it, and when it opened.
+	appPop     bool
+	appPopAt   ui.Rect
+	appShownAt time.Time
+
+	// 听力: the shelf's place in its own little stack (0 shelf, 1 book,
+	// 2 player), the book and lesson showing, and the player.
+	listenView   int
+	listenBook   int
+	listenLesson int
+	// listenDir is which way the last move inside the app went, so the page
+	// that arrives comes from the side the learner moved towards.
+	listenDir int
+
+	// player is the one audio stream. It is nil until a lesson has been
+	// fetched and decoded, and it is replaced (and closed) on every lesson
+	// change. Only the frame touches this value; the fetch hands its result
+	// over on a channel.
+	listenPlayer  *audio.Player
+	listenLoading bool
+	listenErr     string
+	// listenWaitText is true between the audio arriving and the subtitle
+	// answer arriving. A lesson opened paused has no playback frames to
+	// carry the second half of the fetch in, so the page must keep asking
+	// until the subtitle message lands.
+	listenWaitText bool
+	listenLines    []listening.Line
+	listenDuration time.Duration
+	listenPos      time.Duration
+	listenSpeed    float64
+	// listenMode is how playback behaves: default, click-to-read, follow,
+	// one sentence, one lesson or the whole book. listenText is which side
+	// of the subtitles is shown.
+	listenMode int
+	listenText int
+	// listenLocked is the sentence 点读 and 单句循环 are held on.
+	listenLocked int
+	// listenHoldUntil is when a follow-reading pause ends; the player is
+	// waiting for the learner to say the sentence back.
+	listenHoldUntil time.Time
+	// listenHoldLine is the line that just played, so a repeat starts there
+	// rather than at the next line.
+	listenHoldLine int
+	// listenFollowLine is the sentence follow-reading is walking. It is set
+	// by a click on a line and advanced when a pause ends.
+	listenFollowLine int
+	// The three menus over the player: which is open, where its button is,
+	// and when it opened.
+	listenMenu    int
+	listenMenuAt  ui.Rect
+	listenMenuAt0 time.Time
+	// listenScrollLine is the sentence the lyric list last scrolled to, so
+	// the list follows the playhead without fighting the learner's scroll
+	// on every frame.
+	listenScrollLine int
+	listenLyricRects []ui.Rect
+	listenLyricBox   ui.Rect
+	// listenHiY and listenHiH are the current sentence's box, measured last
+	// frame relative to the subtitle list. The spring reads them a frame
+	// behind, which is what lets the box travel between two rows instead of
+	// blinking from one to the next.
+	listenHiY float32
+	listenHiH float32
+	// listenGen tags a fetch: a result that is no longer wanted is closed
+	// rather than played.
+	listenGen       int
+	listenLoadCh    chan listenLoaded
+	listenEnded     atomic.Bool
+	listenProgDone  atomic.Int64
+	listenProgTotal atomic.Int64
+	// The whole-volume download: which volume is running (0 is none), which
+	// lesson it is on (+1, so zero means none), and how many files have been
+	// written. Atomics because the download runs off the frame.
+	listenDlBook   atomic.Int32
+	listenDlLesson atomic.Int32
+	listenDlDone   atomic.Int64
+	listenDlTotal  atomic.Int64
+	// listenDlGen makes an old download's finish not clear a newer one.
+	listenDlGen atomic.Int32
+	// listenDlCancel stops the request in flight. Only the frame touches it.
+	listenDlCancel      context.CancelFunc
+	listenShelfScroll   ui.ScrollState
+	listenBookScroll    ui.ScrollState
+	listenLyricScroll   ui.ScrollState
+	listenOfflineScroll ui.ScrollState
+	// listenOffTop and listenBookY are the layout the volume chips use to
+	// send the list to a card in one animated glide: where the viewport
+	// starts and where each volume's card sat on the last frame.
+	listenOffTop float32
+	listenBookY  [5]float32
+	// A volume shows twenty lessons at a time and the rest arrive on demand.
+	// expanded says which volumes asked for the rest; the two reveal fields
+	// stagger those rows in so the card grows instead of jumping.
+	listenExpanded   map[int]bool
+	listenRevealAt   time.Time
+	listenRevealFrom int
+	listenRevealBook int
+	// listenPickScroll keeps the lesson picker where it was left, so the
+	// lesson after the one playing is one wheel away.
+	listenPickScroll ui.ScrollState
+	// listenOfflineFrom is the page the offline library was opened from, so
+	// going back returns there rather than always to the shelf.
+	listenOfflineFrom int
+	// listenSpace is the disk picture of the library, recomputed when the
+	// page opens and while a download is running.
+	listenSpace      listenSpace
+	listenSpaceReady bool
+	listenSpaceDone  int64
+	listenDel        listenDelete
+	// listenArmKey is the delete button that has been pressed once and is
+	// waiting for the second press. Time is what lets it cool off.
+	listenArmKey string
+	listenArmAt  time.Time
+	// listenPrefetch remembers which lesson is already being fetched ahead,
+	// so replaying a lesson does not start the same download twice.
+	listenPrefetch atomic.Int64
 }
 
 // onlineIndexResult is the shelf list coming back from the network.
@@ -461,6 +583,19 @@ type onlineBookResult struct {
 	err    string
 }
 
+// listenLoaded is one lesson coming back from the fetch: a player paused at
+// the start, its lyrics, and which open asked for it.
+type listenLoaded struct {
+	gen    int
+	player *audio.Player
+	lines  []listening.Line
+	// textDone marks the subtitle answer, even when the lesson has no
+	// subtitles at all: it is how the page knows to stop waiting.
+	textDone bool
+	duration time.Duration
+	err      string
+}
+
 // matchHold is how long a finished matching board stays on screen before it
 // is judged.
 const matchHold = 680 * time.Millisecond
@@ -475,7 +610,28 @@ func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.S
 		appearance:   prog.Settings.Appearance,
 		onlineIdxCh:  make(chan onlineIndexResult, 1),
 		onlineBookCh: make(chan onlineBookResult, 1),
+		listenLoadCh: make(chan listenLoaded, 4),
+		listenSpeed:  1,
+		listenMode:   prog.Settings.ListenMode,
+		listenText:   prog.Settings.ListenText,
 	}
+	// A stored speed of zero is a setting from before speeds existed, not
+	// the fastest possible reading: only a real choice is restored.
+	if prog.Settings.ListenSpeed >= 0.5 {
+		a.listenSpeed = prog.Settings.ListenSpeed
+	}
+	if a.listenMode < 0 || a.listenMode >= len(listenModeLabels) {
+		a.listenMode = listenModeDefault
+	}
+	if a.listenText < 0 || a.listenText >= len(listenTextLabels) {
+		a.listenText = listenTextBoth
+	}
+	if !validSpeed(a.listenSpeed) {
+		a.listenSpeed = 1
+	}
+	a.listenLocked = -1
+	a.listenFollowLine = -1
+	a.listenScrollLine = -1
 	if prog.Settings.Voice == "" {
 		// `say` with no voice uses whatever the system is set to, which
 		// on a Chinese Mac is a Chinese voice reading English words. A
@@ -485,6 +641,7 @@ func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.S
 	}
 	sp.SetVoice(prog.Settings.Voice)
 	sp.SetRate(prog.Settings.Rate)
+	a.restoreLastScreen()
 	return a
 }
 
@@ -620,9 +777,16 @@ func (a *App) chrome(c *ui.Context, tk design.Palette) {
 				a.labPage(c, tk)
 			case ScreenSettings:
 				a.settingsPage(c, tk)
+			case ScreenListening:
+				a.listeningPage(c, tk)
+			case ScreenOnline:
+				a.onlinePage(c, tk)
 			}
 		})
 	})
+	// The switcher sits above the page, not in the bar: its popover must
+	// not be clipped by the bar's drag region.
+	a.appSwitcher(c, tk)
 }
 
 // topBar holds the way back, the three pages a learner moves between, and
@@ -632,16 +796,22 @@ func (a *App) chrome(c *ui.Context, tk design.Palette) {
 // work does not need to introduce itself, and a name in the corner is space
 // taken from the only row that is always on screen.
 func (a *App) topBar(c *ui.Context, tk design.Palette) {
-	a.backButton(c, tk)
+	a.cornerButton(c, tk)
 
 	ui.Spacer(c).Grow(1)
 
-	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
-		a.navItem(c, tk, "学习", ScreenHome, 0)
-		a.navItem(c, tk, "词库", ScreenBooks, 0)
-		a.navItem(c, tk, "复习", ScreenReview, a.Prog.DueCount(time.Now()))
-		a.navItem(c, tk, "统计", ScreenStats, 0)
-	})
+	if a.screen == ScreenListening {
+		// 听力 is a second app in the same window: its own name sits where
+		// the word-book tabs would be, and the switcher is the way back.
+		pill(c, tk, "听力 · 新概念英语", lucide.Headphones(), tk.Muted, tk.Well)
+	} else {
+		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
+			a.navItem(c, tk, "学习", ScreenHome, 0)
+			a.navItem(c, tk, "词库", ScreenBooks, 0)
+			a.navItem(c, tk, "复习", ScreenReview, a.Prog.DueCount(time.Now()))
+			a.navItem(c, tk, "统计", ScreenStats, 0)
+		})
+	}
 
 	ui.Spacer(c).Grow(1)
 
@@ -657,30 +827,194 @@ func (a *App) topBar(c *ui.Context, tk design.Palette) {
 	})
 }
 
-// backButton is the way out of a page: one step back through the pages the
-// learner actually walked, not to a fixed home. On the path there is nothing
-// behind it, and it says so by fading rather than by disappearing, so the
-// row does not shift under the pointer.
-func (a *App) backButton(c *ui.Context, tk design.Palette) {
+// cornerButton is the one control at the top left, and it changes meaning
+// with the learner's place: a switcher when there is nowhere to go back to,
+// an arrow when a page is behind this one. The change is a morph rather
+// than a swap — both icons are drawn, and the same animated value carries
+// the arrow in while the grid leaves — so the control never blinks.
+func (a *App) cornerButton(c *ui.Context, tk design.Palette) {
+	// The corner is one control that never changes identity: the switcher
+	// when there is nowhere to go back to, the arrow when there is. Inside
+	// 听力 its own stack is the only history the arrow walks — the shelf
+	// always shows the switcher, because leaving the app is a switch, not
+	// a step back.
 	can := len(a.hist) > 0
-	b := ui.ButtonBase(c).Key("back").Size(32, 32).Radius(10).Center().
+	if a.screen == ScreenListening {
+		can = a.listenView > 0
+	}
+	// The online library has its own two steps — a book's words and the
+	// management page — so the arrow walks them before it leaves the page.
+	if a.screen == ScreenOnline {
+		can = a.onlinePreview != "" || a.onlineManage
+	}
+	b := ui.ButtonBase(c).Key("corner").Size(32, 32).Radius(10).Center().
 		Cursor(ui.CursorPointer)
 	bg := ui.Transparent
-	if b.Hovered() && can {
+	if b.Hovered() {
 		bg = tk.Surface
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
-	b.Label("返回")
-	b.Disabled(!can)
-	smallTip(c, tk, b, "返回上一页")
+	b.Label(pickTernary("切换应用", "返回", can))
+	smallTip(c, tk, b, pickTernary("切换应用", "返回上一页", can))
 	pressPose(b)
+	// 0 is the switcher, 1 the arrow. The first frame reads the target as
+	// its value, so the control arrives already in the right shape.
+	morph := b.AnimateTo("morph", pickFloat(0, 1, can), design.Settle)
 	b.Children(func() {
-		col := pick(tk.Text, tk.Faint, can)
-		ui.Icon(c, lucide.ChevronLeft()).FontSize(18).TextColor(col)
+		ui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
+			Opacity(morph).Translate(-5*(1-morph), 0).Children(func() {
+			cv := 0.86 + 0.14*morph
+			ui.Icon(c, lucide.ChevronLeft()).FontSize(18).TextColor(tk.Text).Scale(cv, cv)
+		})
+		ui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
+			Opacity(1-morph).Translate(5*morph, 0).Children(func() {
+			gv := 1 - 0.14*morph
+			ui.Icon(c, iconApps).FontSize(16).TextColor(tk.Muted).Scale(gv, gv)
+		})
 	})
-	if b.Clicked() && can {
-		a.back()
+	if !b.Clicked() {
+		return
 	}
+	if can {
+		if a.screen == ScreenListening && a.listenView > 0 {
+			a.listenBack()
+			return
+		}
+		if a.screen == ScreenOnline {
+			a.onlineBack()
+			return
+		}
+		a.back()
+		return
+	}
+	a.appPop = !a.appPop
+	if a.appPop {
+		a.appPopAt = b.Bounds()
+		a.appShownAt = time.Now()
+	}
+}
+
+// appSwitcher is the little card the corner button opens: the other app in
+// this window, and the way back to the word path. It is anchored under the
+// control that opened it, so the card reads as coming out of that corner.
+func (a *App) appSwitcher(c *ui.Context, tk design.Palette) {
+	if !a.appPop {
+		return
+	}
+	winW, winH := c.Size()
+	const pw, ph = float32(244), float32(156)
+	x := min(max(a.appPopAt.X, 12), max(12, winW-pw-12))
+	y := a.appPopAt.Y + a.appPopAt.H + 8
+	if y+ph > winH-12 {
+		y = max(12, winH-ph-12)
+	}
+
+	ui.Overlay(c, func() {
+		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
+		back.OnClick(func() { a.appPop = false })
+	})
+	ui.Overlay(c, func() {
+		k := windowIn(a.appShownAt, time.Time{}, false)
+		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(pw).
+			Radius(design.RadiusPanel).Modal()
+		panel.OnClick(func() {})
+		panel.Transition(design.ExitTransition(design.CardPose))
+		windowSurface(c, tk, panel, k)
+		panel.Children(func() {
+			ui.Column(c).FillWidth().Padding(8).Gap(2).Children(func() {
+				text(c, "切换应用", design.SizeMicro, 600, tk.Faint).PaddingX(8).PaddingBottom(4)
+				a.appRow(c, tk, "learn", "学习", "Lilt 的单词与复习",
+					iconLearn, tk.AccentText, tk.Accent, a.screen != ScreenListening, func() {
+						a.appPop = false
+						if a.screen != ScreenListening {
+							return
+						}
+						// Switching back to Lilt returns to the page the
+						// learner left, not always to the very beginning.
+						if len(a.hist) > 0 {
+							a.back()
+						} else {
+							a.goHome()
+						}
+					})
+				a.appRow(c, tk, "listen", "听力", "新概念英语 · 全四册",
+					iconListen, tk.Warm, tk.WarmTint, a.screen == ScreenListening, func() {
+						a.appPop = false
+						if a.screen == ScreenListening {
+							if a.listenView != 0 {
+								// Going home inside 听力 leaves no page
+								// with controls, so the audio stops with it.
+								if a.listenView == 2 {
+									a.listenStopPlayer()
+								}
+								a.listenMenu = listenMenuNone
+								a.listenView = 0
+								a.listenDir = -1
+							}
+							return
+						}
+						a.goTo(ScreenListening)
+					})
+			})
+		})
+	})
+}
+
+// appRow is one app in the switcher: an icon on its own tinted tile, the
+// name, and a line saying what it is. The one showing carries a check.
+func (a *App) appRow(c *ui.Context, tk design.Palette, key, title, note string,
+	icon *ui.SVG, fg, bg ui.Color, active bool, choose func()) {
+	row := ui.ButtonBase(c).Key("app:" + key).FillWidth().Height(52).PaddingX(8).
+		Radius(9).Row().AlignItems(ui.Center).Gap(10).Cursor(ui.CursorPointer)
+	rowBG := ui.Transparent
+	if row.Hovered() {
+		rowBG = tk.Well
+	}
+	row.Background(row.AnimateColor("bg", rowBG, design.Cross))
+	pressPose(row)
+	row.Children(func() {
+		ui.Box(c).Size(34, 34).Radius(9).Center().Background(bg).Shrink(0).
+			Children(func() {
+				ui.Icon(c, icon).FontSize(17).TextColor(fg)
+			})
+		ui.Column(c).Grow(1).Basis(0).Gap(1).AlignItems(ui.Start).Children(func() {
+			text(c, title, design.SizeBody, 600, tk.Text)
+			text(c, note, design.SizeMicro, 400, tk.Faint)
+		})
+		if active {
+			ui.Box(c).Size(20, 20).Radius(10).Center().Background(tk.Accent).Shrink(0).
+				Children(func() {
+					ui.Icon(c, lucide.Check()).FontSize(12).TextColor(tk.AccentText)
+				})
+		}
+	})
+	if row.Clicked() {
+		choose()
+	}
+}
+
+// pickTernary chooses between two strings.
+func pickTernary(off, on string, second bool) string {
+	if second {
+		return on
+	}
+	return off
+}
+
+// pickFloat chooses between two numbers.
+func pickFloat(off, on float32, second bool) float32 {
+	if second {
+		return on
+	}
+	return off
+}
+
+// pickIcon chooses between two icons.
+func pickIcon(off, on *ui.SVG, second bool) *ui.SVG {
+	if second {
+		return on
+	}
+	return off
 }
 
 // avatarButton is the way into the profile: the learner's own monogram, in
@@ -776,7 +1110,7 @@ func (a *App) navActive(s Screen) bool {
 	case ScreenHome:
 		return a.screen == ScreenUnit
 	case ScreenBooks:
-		return a.screen == ScreenDict
+		return a.screen == ScreenDict || a.screen == ScreenOnline
 	case ScreenStats:
 		return a.screen == ScreenWords
 	}
@@ -806,6 +1140,7 @@ func (a *App) tabTo(s Screen) {
 	if a.screen == s {
 		return
 	}
+	a.leaveListening(s)
 	a.screen = s
 	a.hist = nil
 	a.navDir = 0
@@ -818,6 +1153,7 @@ func (a *App) goTo(s Screen) {
 	if a.screen == s {
 		return
 	}
+	a.leaveListening(s)
 	a.lookupOn = false
 	a.resetDeck()
 	a.hist = append(a.hist, a.screen)
@@ -827,6 +1163,10 @@ func (a *App) goTo(s Screen) {
 	a.screen = s
 	a.navDir = 1
 	a.releasePage()
+	if s == ScreenListening {
+		a.listenView = 0
+		a.listenDir = 1
+	}
 }
 
 // back returns to the page before this one.
@@ -834,6 +1174,7 @@ func (a *App) back() {
 	if len(a.hist) == 0 {
 		return
 	}
+	a.leaveListening(a.hist[len(a.hist)-1])
 	a.lookupOn = false
 	a.resetDeck()
 	a.screen = a.hist[len(a.hist)-1]
@@ -846,6 +1187,7 @@ func (a *App) back() {
 // it. Finishing a lesson or switching a book is not a page turn to come back
 // from, so it clears the trail rather than adding to it.
 func (a *App) goHome() {
+	a.leaveListening(ScreenHome)
 	a.screen = ScreenHome
 	a.hist = nil
 	a.navDir = 0
@@ -853,10 +1195,110 @@ func (a *App) goHome() {
 	a.releasePage()
 }
 
+// screenName is a page's name in the record. A page with no name is the
+// home page, which is also what an older record means.
+func screenName(s Screen) string {
+	switch s {
+	case ScreenReview:
+		return "review"
+	case ScreenStats:
+		return "stats"
+	case ScreenProfile:
+		return "profile"
+	case ScreenSettings:
+		return "settings"
+	case ScreenUnit:
+		return "unit"
+	case ScreenBooks:
+		return "books"
+	case ScreenDict:
+		return "dict"
+	case ScreenWords:
+		return "words"
+	case ScreenLab:
+		return "lab"
+	case ScreenListening:
+		return "listening"
+	case ScreenOnline:
+		return "online"
+	}
+	return "home"
+}
+
+// restoreLastScreen opens the app on the page it was left on. A page that
+// needs context (a unit, a book) only opens when that context is still
+// there; otherwise the learner lands on the path, which is always valid.
+func (a *App) restoreLastScreen() {
+	st := a.Prog.Settings
+	switch st.LastScreen {
+	case "review":
+		a.screen = ScreenReview
+	case "stats":
+		a.screen = ScreenStats
+	case "profile":
+		a.screen = ScreenProfile
+	case "settings":
+		a.screen = ScreenSettings
+	case "books":
+		a.screen = ScreenBooks
+	case "words":
+		a.screen = ScreenWords
+	case "lab":
+		a.screen = ScreenLab
+	case "unit":
+		if _, ok := domain.UnitByIndex(st.LastUnit); ok {
+			a.screen, a.unitOpen = ScreenUnit, st.LastUnit
+		}
+	case "dict":
+		if _, ok := domain.DictByID(st.LastDict); ok {
+			a.screen, a.dictOpen = ScreenDict, st.LastDict
+		}
+	case "listening":
+		a.screen = ScreenListening
+		// A player page is remembered as the volume it belongs to: opening
+		// audio on launch would be sound arriving at a learner who has not
+		// asked for it.
+		a.listenView = st.LastListen
+		if a.listenView == 2 {
+			a.listenView = 1
+		}
+		if a.listenView < 0 || a.listenView > 3 {
+			a.listenView = 0
+		}
+		if a.listenView == 1 {
+			if b, ok := listening.BookByNumber(a.Prog.Settings.ListenBook); ok {
+				a.listenBook = b.Number
+			} else {
+				a.listenView = 0
+			}
+		}
+	case "online":
+		a.screen = ScreenOnline
+		a.onlineShownAt = time.Now()
+		a.startOnlineIndex()
+	}
+}
+
 // save writes the learner's history.
 func (a *App) save() {
 	if a.Prog == nil || a.SavePath == "" {
 		return
+	}
+	// The page is part of what is remembered: opening the app where it was
+	// left is the difference between a tool and a window that forgets.
+	a.Prog.Settings.LastScreen = screenName(a.screen)
+	a.Prog.Settings.LastUnit, a.Prog.Settings.LastDict, a.Prog.Settings.LastListen = 0, "", 0
+	switch a.screen {
+	case ScreenUnit:
+		a.Prog.Settings.LastUnit = a.unitOpen
+	case ScreenDict:
+		a.Prog.Settings.LastDict = a.dictOpen
+	case ScreenListening:
+		v := a.listenView
+		if v == 2 {
+			v = 1
+		}
+		a.Prog.Settings.LastListen = v
 	}
 	// Time spent in an open lesson is banked at every write, so a crash or
 	// a quit costs no minutes.
@@ -950,6 +1392,64 @@ func (a *App) openDebugDict() {
 	a.openDict(book)
 }
 
+// DebugAppSwitch opens the app switcher, for the screenshot harness: the
+// popover otherwise needs a click on the corner control.
+func (a *App) DebugAppSwitch() {
+	a.appPop = true
+	a.appShownAt = time.Now()
+	a.appPopAt = ui.Rect{X: 84, Y: 58, W: 32, H: 32}
+}
+
+// DebugListen opens a real lesson, for the screenshot harness and for a
+// check that the fetch, decode and subtitle path all work.
+func (a *App) DebugListen(book, idx int) {
+	a.screen = ScreenListening
+	a.listenOpen(book, idx)
+}
+
+// DebugListenOffline opens the offline library for a capture.
+func (a *App) DebugListenOffline() {
+	a.screen = ScreenListening
+	a.listenView = 3
+	a.listenSpaceReady = false
+}
+
+// DebugListenAskDelete arms a delete control for a capture: the red, shaking
+// second-press state that replaced the confirmation sheet.
+func (a *App) DebugListenAskDelete() {
+	a.DebugListenOffline()
+	a.listenRefreshSpace()
+	lesson := -1
+	if bs := a.listenSpace.Books[1]; bs != nil && bs.Count > 0 {
+		for i, have := range bs.Have {
+			if have {
+				lesson = i
+				break
+			}
+		}
+	}
+	if lesson >= 0 {
+		a.listenArmKey = "lesson:1:" + itoa(lesson)
+	} else {
+		a.listenArmKey = "book:1"
+	}
+	a.listenArmAt = time.Now()
+}
+
+// DebugListenMenu opens one of the player's menus for a screenshot.
+func (a *App) DebugListenMenu(menu int) {
+	a.listenMenu = menu
+	a.listenMenuAt = ui.Rect{X: 430, Y: 340, W: 96, H: 30}
+	a.listenMenuAt0 = time.Now()
+}
+
+// DebugListenText chooses how the subtitles show, for a screenshot.
+func (a *App) DebugListenText(mode int) {
+	if mode >= 0 && mode < len(listenTextLabels) {
+		a.listenText = mode
+	}
+}
+
 // DebugShow jumps to a page by name, for the screenshot harness.
 func (a *App) DebugShow(name string) {
 	switch name {
@@ -964,11 +1464,11 @@ func (a *App) DebugShow(name string) {
 	case "books":
 		a.screen = ScreenBooks
 	case "online":
-		a.screen = ScreenBooks
-		a.onlineOpen = true
+		a.screen = ScreenOnline
+		a.onlineShownAt = time.Now()
 	case "online-manage":
-		a.screen = ScreenBooks
-		a.onlineOpen = true
+		a.screen = ScreenOnline
+		a.onlineShownAt = time.Now()
 		a.onlineManage = true
 	case "dict":
 		a.openDebugDict()
@@ -990,6 +1490,16 @@ func (a *App) DebugShow(name string) {
 		}
 	case "settings":
 		a.screen = ScreenSettings
+	case "listen":
+		a.screen = ScreenListening
+		a.listenView = 0
+	case "listen-book":
+		a.screen = ScreenListening
+		a.listenView = 1
+		a.listenBook = 1
+	case "listen-play":
+		a.screen = ScreenListening
+		a.debugListenPlay()
 	case "releases":
 		a.screen = ScreenSettings
 		a.relOpen = true

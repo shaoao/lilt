@@ -60,6 +60,27 @@ type Settings struct {
 	// Pinned is the books kept at the top of the shelf and the online list,
 	// newest first. A pin is a shortcut, not a schedule.
 	Pinned []string `json:"pinned,omitempty"`
+	// ListenBook and ListenLesson are where 听力 was left: the volume, 1 to
+	// 4, and the lesson's place in it. Zero means nothing has been opened.
+	ListenBook   int `json:"listen_book,omitempty"`
+	ListenLesson int `json:"listen_lesson,omitempty"`
+	// ListenMode, ListenText and ListenSpeed are the listening preferences:
+	// which playing mode, which side of the subtitles, and how fast. Zero is
+	// a real choice for the first two, so the defaults are named in the view.
+	ListenMode  int     `json:"listen_mode,omitempty"`
+	ListenText  int     `json:"listen_text,omitempty"`
+	ListenSpeed float64 `json:"listen_speed,omitempty"`
+	// ListenLookup turns the listening page's word lookup on. It is off by
+	// default: a learner listening is listening, and a card following the
+	// pointer is a reading tool they should ask for.
+	ListenLookup bool `json:"listen_lookup,omitempty"`
+	// LastScreen is the page the app was left on, so it opens there again.
+	// The three numbers beside it are the context a page of its own needs:
+	// which unit, which book, and how deep into 听力 the learner was.
+	LastScreen string `json:"last_screen,omitempty"`
+	LastUnit   int    `json:"last_unit,omitempty"`
+	LastDict   string `json:"last_dict,omitempty"`
+	LastListen int    `json:"last_listen,omitempty"`
 }
 
 // DeckAutoOn reports whether the review deck turns itself.

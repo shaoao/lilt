@@ -17,15 +17,14 @@ import (
 // than on a web page, because the app is what a learner has open.
 
 const (
-	// releasesShown is how far back the panel reaches. A changelog is a
-	// record of recent work, not an archive: six versions is enough to
-	// catch up on, and short enough to read.
-	releasesShown = 6
 	// releasePanelWidth is the sheet's width.
 	releasePanelWidth = 700.0
 	// releasePanelHeight is the sheet's height. A changelog with three
 	// sections per version needs the room.
 	releasePanelHeight = 740.0
+	// Every release is kept and listed. A version added at the top must
+	// never remove the ones before it: the record is a history, not only
+	// the news. The panel scrolls, so length costs nothing.
 )
 
 // releasesPanel draws the update sheet over the settings page.
@@ -74,7 +73,9 @@ func (a *App) releasesPanel(c *ui.Context, tk design.Palette) {
 			if a.relClosing {
 				panel.PassThrough()
 			}
-			panel.ClipInset(0, 0, 0, 0, design.RadiusPanel)
+			// No ClipInset here: clipping the sheet to its rounded corners
+			// would clip its shadow too, and the sheet would seem to sit
+			// flat on the page. Its scroll body clips itself.
 			k := windowIn(a.relShownAt, a.relCloseAt, a.relClosing)
 			windowLook(c, tk, panel, k, func() {
 				a.releasesHead(c, tk, close)
@@ -93,7 +94,7 @@ func (a *App) releasesHead(c *ui.Context, tk design.Palette, close func()) {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
 				text(c, "更新记录", design.SizeHeadline, 700, tk.Text)
-				text(c, "最近 "+itoa(min(releasesShown, len(domain.Releases)))+" 个版本 · 当前 "+
+				text(c, "全部 "+itoa(len(domain.Releases))+" 个版本 · 当前 "+
 					domain.Version, design.SizeCaption, 400, tk.Faint)
 			})
 			if _, clicked := iconButton(c, tk, lucide.X(), 16, 30, tk.Muted); clicked {
@@ -144,10 +145,7 @@ func (a *App) releasesList(c *ui.Context, tk design.Palette) {
 		entries []domain.Change
 	}
 	var views []view
-	for i, r := range domain.Releases {
-		if i >= releasesShown {
-			break
-		}
+	for _, r := range domain.Releases {
 		var entries []domain.Change
 		for _, ch := range r.Entries() {
 			if kind != "" && ch.Kind != kind {
