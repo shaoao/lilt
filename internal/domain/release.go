@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.27"
+const Version = "0.1.28"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -48,6 +48,19 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.28",
+		Title:   "播放页的过渡",
+		Changes: []Change{
+			{"优化", "暗色下「正在学 / 已下载」的选中段有了更亮的一层底和细边，不再和未选中的那段混在一起。"},
+			{"优化", "在线词库也改为同时向四个镜像要文件，谁先到用谁，下载和打开词表都明显更快；块也加大到 128 KB。"},
+			{"修复", "字幕滚动的圆角改由可视区域自己裁切，滚动到任何位置，四个角都保持圆角。"},
+			{"优化", "播放 / 暂停是一枚按钮的两种形态：三角形缩小退场，两条竖线接进来，不是生硬替换图标。"},
+			{"优化", "点前进 / 后退后，进度条用弹簧滑到新位置，不再瞬移。"},
+			{"优化", "上一课 / 下一课切换时，新课从它来的方向轻轻滑入并淡入，播放控件原地不动。"},
+			{"优化", "在双语、英文、中文之间切换时，字幕先淡出再淡入，内容在原位换掉，页面不跳。"},
+		},
+	},
 	{
 		Version: "0.1.27",
 		Title:   "在线词库的返回",

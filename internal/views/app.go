@@ -485,6 +485,17 @@ type App struct {
 	// of the subtitles is shown.
 	listenMode int
 	listenText int
+	// A subtitle mode change dips through zero rather than cutting: the old
+	// wording fades where it is, the new one takes its place and fades in.
+	// The two fields remember what is on screen and when the dip started.
+	listenTextShown int
+	listenTextAt    time.Time
+	// listenSwap* carry the short slide a new lesson makes when the learner
+	// steps to it with 上一课 / 下一课: pending is the direction asked for,
+	// and it becomes a timestamp once the new audio is in hand.
+	listenSwapPending int
+	listenSwapDir     int
+	listenSwapAt      time.Time
 	// listenLocked is the sentence 点读 and 单句循环 are held on.
 	listenLocked int
 	// listenHoldUntil is when a follow-reading pause ends; the player is

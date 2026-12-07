@@ -81,6 +81,8 @@ var client = &http.Client{
 		ResponseHeaderTimeout: 20 * time.Second,
 		IdleConnTimeout:       60 * time.Second,
 		MaxIdleConns:          8,
+		MaxIdleConnsPerHost:   4,
+		ForceAttemptHTTP2:     true,
 	},
 }
 
@@ -247,45 +249,84 @@ func Remove(dir, id string) error {
 	return err
 }
 
-// fetchShelf asks each edge in turn for one file. A miss on one is not a
-// missing book: the other edges share the same repository and usually have
-// it. Two tries per edge covers the cold-cache 403 without making a real
-// failure slow to report.
+// fetchShelf asks every edge at once for one file and takes the first that
+// answers. The edges share one repository, so racing them turns a slow edge
+// into no more than a slow edge: the fastest one wins and the rest are
+// dropped. The search is still bounded, so a network that is simply down
+// fails in the time a person would give a page.
 func fetchShelf(path string, on func(done, total int64)) ([]byte, error) {
-	var last error
-	// Four mirrors, two tries each, and a one-minute wait on a hanging
-	// server is five minutes of a learner watching a spinner with no way
-	// out. The whole search is bounded instead: the time a person would
-	// give a page to load, not the time a machine would.
 	deadline := time.Now().Add(25 * time.Second)
-	for _, base := range mirrors {
-		for attempt := 0; attempt < 2; attempt++ {
-			if time.Now().After(deadline) {
-				if last == nil {
-					last = errors.New("连接超时")
-				}
-				return nil, last
-			}
-			if attempt > 0 {
-				time.Sleep(400 * time.Millisecond)
-			}
-			body, err := get(base+"/"+path, on)
-			if err == nil {
-				return body, nil
-			}
-			last = err
-		}
+	resp, cancel, err := openShelf(path, deadline)
+	if err != nil {
+		return nil, err
 	}
+	defer cancel()
+	return readBody(resp, on)
+}
+
+// openShelf starts one request per edge and returns the first 200. The
+// response keeps its body unread, so the caller streams it and reports real
+// progress; the losing requests are cancelled the moment a winner exists.
+func openShelf(path string, deadline time.Time) (*http.Response, func(), error) {
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	type result struct {
+		resp   *http.Response
+		cancel context.CancelFunc
+		err    error
+	}
+	done := make(chan result, len(mirrors))
+	for _, base := range mirrors {
+		base := base
+		go func() {
+			rctx, rcancel := context.WithCancel(ctx)
+			resp, err := request(rctx, base+"/"+path)
+			if err != nil {
+				rcancel()
+				done <- result{err: err}
+				return
+			}
+			done <- result{resp: resp, cancel: rcancel}
+		}()
+	}
+	var last error
+	for range mirrors {
+		r := <-done
+		if r.err == nil {
+			// The winner keeps its request alive; every other request is
+			// already closed or cancelled when its result came back, and
+			// this cancel covers the ones still in flight.
+			winner := r.resp
+			// The losers have already been asked to give up, but requests
+			// that were on the wire still report back. Take their results
+			// and hang up on them, so no socket is left holding a body
+			// nobody will read.
+			go func() {
+				for i := 0; i < len(mirrors)-1; i++ {
+					loser := <-done
+					if loser.err == nil {
+						loser.resp.Body.Close()
+					}
+					if loser.cancel != nil {
+						loser.cancel()
+					}
+				}
+			}()
+			return winner, func() {
+				r.cancel()
+				cancel()
+			}, nil
+		}
+		last = r.err
+	}
+	cancel()
 	if last == nil {
 		last = errors.New("连接不上词库")
 	}
-	return nil, last
+	return nil, func() {}, last
 }
 
-// get fetches a URL once and returns its body.
-func get(url string, on func(done, total int64)) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
+// request makes one GET and hands back a 200 response with its body open.
+func request(ctx context.Context, url string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -299,11 +340,11 @@ func get(url string, on func(done, total int64)) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
 		return nil, fmt.Errorf("%s：%s", url, resp.Status)
 	}
-	return readBody(resp, on)
+	return resp, nil
 }
 
 // readBody reads a response in chunks, reporting the count after each one.
@@ -317,7 +358,7 @@ func readBody(resp *http.Response, on func(done, total int64)) ([]byte, error) {
 	if total > 0 {
 		buf.Grow(int(total))
 	}
-	chunk := make([]byte, 32<<10)
+	chunk := make([]byte, 128<<10)
 	var done int64
 	for {
 		n, err := resp.Body.Read(chunk)

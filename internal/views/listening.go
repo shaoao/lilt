@@ -608,31 +608,56 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 		}
 	}
 
+	// A lesson stepped into from 上一课 / 下一课 arrives from the side it came
+	// from: a short slide, eased out over a third of a second. The controls
+	// stay put, so only the lesson moves.
+	swapK, swapX := float32(1), float32(0)
+	if !a.listenSwapAt.IsZero() {
+		age := time.Since(a.listenSwapAt)
+		t := float32(age) / float32(320*time.Millisecond)
+		if t >= 1 {
+			a.listenSwapAt = time.Time{}
+		} else {
+			e := 1 - (1-t)*(1-t)*(1-t)
+			swapK = e
+			swapX = float32(a.listenSwapDir) * 26 * (1 - e)
+			c.AnimationFrame()
+		}
+	}
+
 	ui.Column(c).Grow(1).Basis(0).MinHeight(0).MaxWidth(760).AlignSelf(ui.Center).
 		FillWidth().PaddingX(28).PaddingTop(8).PaddingBottom(14).Gap(10).Children(func() {
 
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-			ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
-				text(c, "第 "+itoa(b.Number)+" 册 · "+b.Title, design.SizeMicro, 600, tk.Faint)
-				text(c, l.DisplayNumber()+"  "+l.Title, design.SizeHeadline, 700, tk.Text).
-					MaxLines(1).Ellipsis("…")
+		head := ui.Column(c).FillWidth().Gap(0)
+		head.Opacity(swapK).Translate(swapX, 0)
+		head.Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+				ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
+					text(c, "第 "+itoa(b.Number)+" 册 · "+b.Title, design.SizeMicro, 600, tk.Faint)
+					text(c, l.DisplayNumber()+"  "+l.Title, design.SizeHeadline, 700, tk.Text).
+						MaxLines(1).Ellipsis("…")
+				})
+				if listening.Has(l.MP3) {
+					chip(c, tk, "已离线", lucide.BadgeCheck(), tk.Success, tk.SuccessTint)
+				}
+				a.listenLessonPickButton(c, tk, b)
+				a.listenOfflineEntry(c, tk, 2)
 			})
-			if listening.Has(l.MP3) {
-				chip(c, tk, "已离线", lucide.BadgeCheck(), tk.Success, tk.SuccessTint)
-			}
-			a.listenLessonPickButton(c, tk, b)
-			a.listenOfflineEntry(c, tk, 2)
 		})
 
 		a.listenTransport(c, tk, ink)
 
-		if a.listenLoading {
-			a.listenLoadingCard(c, tk, ink)
-		} else if a.listenErr != "" {
-			a.listenErrorCard(c, tk)
-		} else {
-			a.listenLyrics(c, tk, ink)
-		}
+		body := ui.Column(c).Grow(1).Basis(0).MinHeight(0)
+		body.Opacity(swapK).Translate(swapX, 0)
+		body.Children(func() {
+			if a.listenLoading {
+				a.listenLoadingCard(c, tk, ink)
+			} else if a.listenErr != "" {
+				a.listenErrorCard(c, tk)
+			} else {
+				a.listenLyrics(c, tk, ink)
+			}
+		})
 	})
 }
 
@@ -696,7 +721,16 @@ func (a *App) listenTransport(c *ui.Context, tk design.Palette, ink listenInk) {
 			track := ui.Box(c).FillWidth().Height(18).Center().Cursor(ui.CursorPointer)
 			track.Children(func() {
 				ui.Box(c).FillWidth().Height(4).Radius(2).Background(tk.Well).Children(func() {
-					fill := ui.Box(c).Height(4).Radius(2).WidthPercent(frac * 100).Background(ink.bright)
+					// The line is a spring, not a ruler: a ten-second step or
+					// a sentence click moves the head there over a moment,
+					// so the ear and the eye arrive together.
+					target := frac * 100
+					fill := ui.Box(c).Height(4).Radius(2)
+					shown := fill.AnimateTo("w", target, design.Settle)
+					fill.WidthPercent(shown).Background(ink.bright)
+					if shown < target-0.05 || shown > target+0.05 {
+						c.AnimationFrame()
+					}
 					fill.Children(func() {
 						ui.Box(c).Absolute().Right(-5).Top(-5).Size(14, 14).Radius(7).
 							Background(ink.bright).Border(2, tk.Surface).PassThrough()
@@ -1058,10 +1092,24 @@ func (a *App) listenPlayButton(c *ui.Context, tk design.Palette, ink listenInk) 
 			// it would be the one low-contrast spot on the page.
 			iconCol = ui.RGB(28, 20, 18)
 		}
+		target := float32(0)
 		if playing {
-			ui.Icon(c, lucide.Pause()).FontSize(22).TextColor(iconCol)
-		} else {
+			target = 1
+		}
+		// One value carries the pair: the triangle shrinks away as the two
+		// bars grow in, so starting and stopping reads as one control
+		// changing rather than two icons being swapped.
+		m := b.AnimateTo("toggle", target, design.Settle)
+		ui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
+			Opacity(1-m).Scale(0.7+0.3*(1-m), 0.7+0.3*(1-m)).Children(func() {
 			ui.Icon(c, lucide.Play()).FontSize(22).TextColor(iconCol)
+		})
+		ui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
+			Opacity(m).Scale(0.7+0.3*m, 0.7+0.3*m).Children(func() {
+			ui.Icon(c, lucide.Pause()).FontSize(22).TextColor(iconCol)
+		})
+		if m < 0.998 || target > m {
+			c.AnimationFrame()
 		}
 	})
 	if b.Clicked() {
@@ -1148,12 +1196,18 @@ func (a *App) listenLyrics(c *ui.Context, tk design.Palette, ink listenInk) {
 		return
 	}
 	current := a.listenDisplayLine()
+	// The block itself carries the rounding and the fill, not the content
+	// inside it: a scrolling list cut square by its viewport lost its top
+	// corners the moment the first row slid under them.
 	scroll := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
+		Radius(design.RadiusCard).ClipInset(0, 0, 0, 0, design.RadiusCard).
+		Background(tk.Well).
 		TrackScroll(&a.listenLyricScroll)
 	var rows []ui.Rect
+	mode, fade := a.listenTextFade(c)
 	scroll.Children(func() {
-		inner := ui.Column(c).FillWidth().Padding(10, 8).Radius(design.RadiusCard).
-			Background(tk.Well).Gap(2)
+		inner := ui.Column(c).FillWidth().Padding(10, 8).Radius(design.RadiusCard).Gap(2)
+		inner.Opacity(fade).Translate(0, 5*(1-fade))
 		baseY := inner.Bounds().Y
 		inner.Children(func() {
 			// The reading mark is one box, painted before the rows and
@@ -1181,7 +1235,7 @@ func (a *App) listenLyrics(c *ui.Context, tk design.Palette, ink listenInk) {
 					ui.Box(c).Width(46).Shrink(0).PaddingTop(2).Children(func() {
 						text(c, clockOf(line.At), 10, 500, pick(ink.text(tk), tk.Faint, on))
 					})
-					a.listenLineBody(c, tk, ink, line, on, i)
+					a.listenLineBody(c, tk, ink, line, on, i, mode)
 					// The mark reads the line rather than the first word,
 					// so it sits at the middle of the row, not its top.
 					ui.Row(c).Width(16).Shrink(0).AlignSelf(ui.Center).Children(func() {
@@ -1226,11 +1280,43 @@ func (a *App) listenLyrics(c *ui.Context, tk design.Palette, ink listenInk) {
 	}
 }
 
+// listenTextFade is the subtitle mode change as a dip: the old wording fades
+// where it is, the new mode takes its place at the bottom, and it fades back
+// in. The rows keep their height, so the page never jumps between 双语 and
+// 英文 — the words simply change.
+func (a *App) listenTextFade(c *ui.Context) (int, float32) {
+	mode := a.listenText
+	if a.listenTextShown == mode {
+		if a.listenTextAt.IsZero() {
+			return mode, 1
+		}
+		age := time.Since(a.listenTextAt)
+		k := float32(age-110*time.Millisecond) / float32(180*time.Millisecond)
+		if k >= 1 {
+			a.listenTextAt = time.Time{}
+			return mode, 1
+		}
+		c.AnimationFrame()
+		return mode, max(0, k)
+	}
+	if a.listenTextAt.IsZero() {
+		a.listenTextAt = time.Now()
+	}
+	age := time.Since(a.listenTextAt)
+	if age < 110*time.Millisecond {
+		c.AnimationFrame()
+		return a.listenTextShown, 1 - float32(age)/float32(110*time.Millisecond)
+	}
+	a.listenTextShown = mode
+	c.AnimationFrame()
+	return mode, 0
+}
+
 // listenLineBody is a sentence in the subtitle mode the learner chose:
 // both languages, one of them, or blurred for listening practice. Every
 // English word is a place to look a word up, and switching to the blurred
 // reading fades and softens the line rather than snapping to it.
-func (a *App) listenLineBody(c *ui.Context, tk design.Palette, ink listenInk, line listening.Line, on bool, idx int) {
+func (a *App) listenLineBody(c *ui.Context, tk design.Palette, ink listenInk, line listening.Line, on bool, idx, mode int) {
 	col := tk.Text
 	weight := 400
 	if on {
@@ -1242,7 +1328,7 @@ func (a *App) listenLineBody(c *ui.Context, tk design.Palette, ink listenInk, li
 	}
 	sub := pick(ink.text(tk), tk.Faint, on)
 
-	blurred := a.listenText == listenTextBlur
+	blurred := mode == listenTextBlur
 	blur := pickFloat(0, 4, blurred)
 	dim := pickFloat(1, 0.55, blurred)
 	key := "lyricw:" + itoa(idx)
@@ -1266,7 +1352,7 @@ func (a *App) listenLineBody(c *ui.Context, tk design.Palette, ink listenInk, li
 	}
 
 	ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
-		switch a.listenText {
+		switch mode {
 		case listenTextBlur:
 			if en != "" {
 				soften(enBody(), "en")
@@ -1391,6 +1477,14 @@ func (a *App) listenOpen(book, idx int) {
 		return
 	}
 	l := b.Lessons[idx]
+	swap := 0
+	if a.listenView == 2 && a.listenLesson != idx {
+		swap = 1
+		if idx < a.listenLesson {
+			swap = -1
+		}
+	}
+	a.listenSwapPending = swap
 	a.listenStopPlayer()
 	a.listenGen++
 	gen := a.listenGen
@@ -1500,6 +1594,13 @@ func (a *App) applyListenLoad(r listenLoaded) {
 		// The next lesson is fetched while this one plays, so pressing next
 		// finds its audio already here instead of waiting on the network.
 		a.listenPrefetchNext()
+		// A lesson stepped into from 上一课 / 下一课 slides its new wording
+		// in from the side it came from once the audio is here.
+		if a.listenSwapPending != 0 {
+			a.listenSwapDir = a.listenSwapPending
+			a.listenSwapPending = 0
+			a.listenSwapAt = time.Now()
+		}
 	}
 	// Subtitles can arrive a moment after the audio; the lesson opens at
 	// once and the lines fill in when they are here.
@@ -1507,6 +1608,8 @@ func (a *App) applyListenLoad(r listenLoaded) {
 		a.listenLines = r.lines
 		a.listenWaitText = false
 		a.listenScrollLine = -1
+		a.listenTextShown = a.listenText
+		a.listenTextAt = time.Time{}
 		pos := a.listenPos
 		if a.listenPlayer != nil {
 			pos = a.listenPlayer.Position()
