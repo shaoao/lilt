@@ -489,12 +489,12 @@ type App struct {
 	// the new mode takes its place, and it fades back in.
 	listenTextShown int
 	listenTextAt    time.Time
-	// listenSwap* carry the short slide a new lesson makes when the learner
-	// steps to it with 上一课 / 下一课: pending is the direction asked for,
-	// and it becomes a timestamp once the new wording is on screen.
-	listenSwapPending int
-	listenSwapDir     int
-	listenSwapAt      time.Time
+	// listenSwapAt is the short fade a new lesson makes when the learner
+	// steps to it with 上一课 / 下一课: the old lesson dims away, the new one
+	// comes up in its place. In says the new lesson has not landed yet, so
+	// the header can leave the download card out of the way.
+	listenSwapAt time.Time
+	listenSwapIn bool
 	// listenPlayerFrom is the page the player was opened from — a volume or
 	// the offline library — so 返回 always retraces that one step.
 	listenPlayerFrom int

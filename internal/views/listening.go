@@ -608,21 +608,25 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 		}
 	}
 
-	// A lesson stepped into from 上一课 / 下一课 slides in from the side it
-	// came from. It starts only once the new lesson's wording is in hand, so
-	// nothing moves while the loading card is still on screen — that was
-	// what made the earlier slide feel jerky.
-	swapK, swapX := float32(1), float32(0)
+	// A lesson stepped into from 上一课 / 下一课 fades: the lesson on screen
+	// dims away, and the new one comes up in its place. The fade starts on
+	// the press, while the old lesson is still drawn, so the eye never sees
+	// a blank page.
+	swapK := float32(1)
 	if !a.listenSwapAt.IsZero() {
 		age := time.Since(a.listenSwapAt)
-		t := float32(age) / float32(320*time.Millisecond)
-		if t >= 1 {
-			a.listenSwapAt = time.Time{}
-		} else {
-			e := 1 - (1-t)*(1-t)*(1-t)
-			swapK = e
-			swapX = float32(a.listenSwapDir) * 24 * (1 - e)
+		if age < 90*time.Millisecond {
+			swapK = 1 - 0.94*float32(age)/float32(90*time.Millisecond)
 			c.AnimationFrame()
+		} else {
+			t := float32(age-90*time.Millisecond) / float32(230*time.Millisecond)
+			if t >= 1 {
+				a.listenSwapAt = time.Time{}
+			} else {
+				e := 1 - (1-t)*(1-t)*(1-t)
+				swapK = 0.06 + 0.94*e
+				c.AnimationFrame()
+			}
 		}
 	}
 
@@ -630,7 +634,7 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 		FillWidth().PaddingX(28).PaddingTop(8).PaddingBottom(14).Gap(10).Children(func() {
 
 		head := ui.Column(c).FillWidth().Gap(0)
-		head.Opacity(swapK).Translate(swapX, 0)
+		head.Opacity(swapK)
 		head.Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 				ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
@@ -649,10 +653,19 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 		a.listenTransport(c, tk, ink)
 
 		body := ui.Column(c).Grow(1).Basis(0).MinHeight(0)
-		body.Opacity(swapK).Translate(swapX, 0)
+		body.Opacity(swapK)
 		body.Children(func() {
 			if a.listenLoading {
-				a.listenLoadingCard(c, tk, ink)
+				// While a lesson is being swapped, the lesson on screen
+				// stays drawn under the fade; the download card would only
+				// flash between two lessons.
+				if a.listenSwapIn {
+					if len(a.listenLines) > 0 {
+						a.listenLyrics(c, tk, ink)
+					}
+				} else {
+					a.listenLoadingCard(c, tk, ink)
+				}
 			} else if a.listenErr != "" {
 				a.listenErrorCard(c, tk)
 			} else {
@@ -1481,18 +1494,30 @@ func (a *App) listenOpen(book, idx int) {
 		return
 	}
 	l := b.Lessons[idx]
-	swap := 0
-	if a.listenView == 2 && a.listenLesson != idx {
-		swap = 1
-		if idx < a.listenLesson {
-			swap = -1
-		}
+	swap := a.listenView == 2 && a.listenLesson != idx
+	if swap {
+		// The fade starts on the press, while the lesson being left is
+		// still on screen; the new one comes up in its place.
+		a.listenSwapAt = time.Now()
+		a.listenSwapIn = true
+	} else {
+		a.listenSwapAt = time.Time{}
+		a.listenSwapIn = false
 	}
-	a.listenSwapPending = swap
 	// 返回 goes back to the page this player was opened from, and stays
 	// that page even after stepping through several lessons.
 	if a.listenView != 2 {
 		a.listenPlayerFrom = a.listenView
+	}
+	// While the fade runs, the page keeps drawing the lesson being left.
+	// Its lines and playhead are restored after the stop so the block does
+	// not empty out under the fade.
+	var keepLines []listening.Line
+	var keepPos time.Duration
+	var keepScroll, keepLocked, keepFollow int
+	if swap && len(a.listenLines) > 0 {
+		keepLines, keepPos, keepScroll = a.listenLines, a.listenPos, a.listenScrollLine
+		keepLocked, keepFollow = a.listenLocked, a.listenFollowLine
 	}
 	a.listenStopPlayer()
 	a.listenGen++
@@ -1514,6 +1539,13 @@ func (a *App) listenOpen(book, idx int) {
 	a.save()
 	a.listenProgDone.Store(0)
 	a.listenProgTotal.Store(max(0, l.Bytes))
+	if len(keepLines) > 0 {
+		a.listenLines = keepLines
+		a.listenPos = keepPos
+		a.listenScrollLine = keepScroll
+		a.listenLocked, a.listenFollowLine = keepLocked, keepFollow
+		a.listenWaitText = false
+	}
 
 	go func() {
 		path, err := listening.Ensure(l.MP3, func(done, total int64) {
@@ -1584,15 +1616,21 @@ func (a *App) applyListenLoad(r listenLoaded) {
 	if r.err != "" {
 		a.listenErr = r.err
 		a.listenWaitText = false
+		a.listenSwapIn = false
+		a.listenSwapAt = time.Time{}
 		return
 	}
 	if r.player != nil {
 		a.listenPlayer = r.player
 		a.listenDuration = r.duration
-		a.listenPos = 0
-		a.listenLocked = -1
-		a.listenFollowLine = 0
-		a.listenScrollLine = -1
+		// While a fade is running, the lesson being left keeps its playhead
+		// and scroll: only when the new wording lands does the page move on.
+		if !a.listenSwapIn {
+			a.listenPos = 0
+			a.listenLocked = -1
+			a.listenFollowLine = 0
+			a.listenScrollLine = -1
+		}
 		r.player.SetPreservesPitch(true)
 		r.player.SetSpeed(a.listenSpeed)
 		r.player.Seek(0)
@@ -1624,10 +1662,13 @@ func (a *App) applyListenLoad(r listenLoaded) {
 	// The slide waits until the lesson on screen is whole — audio in hand and
 	// final wording drawn — so the animation never runs while the loading
 	// card is still being replaced.
-	if a.listenSwapPending != 0 && a.listenPlayer != nil && !a.listenWaitText {
-		a.listenSwapDir = a.listenSwapPending
-		a.listenSwapPending = 0
-		a.listenSwapAt = time.Now()
+	if a.listenSwapIn && a.listenPlayer != nil && !a.listenWaitText && !a.listenLoading {
+		// If fetching took longer than the fade-out, come up from the
+		// bottom of the dip now instead of arriving already lit.
+		if time.Since(a.listenSwapAt) > 90*time.Millisecond {
+			a.listenSwapAt = time.Now().Add(-90 * time.Millisecond)
+		}
+		a.listenSwapIn = false
 	}
 }
 
