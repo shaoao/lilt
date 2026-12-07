@@ -721,17 +721,14 @@ func (a *App) manageTabs(c *ui.Context, tk design.Palette, studying, downloaded 
 				b.Label(label)
 				if sel {
 					// On the well, the chosen segment has to be lighter than
-					// the track in both themes. A raised surface on black is
-					// only a slightly different black, so it is lifted a step
-					// more and given a hairline to read as a segment.
+					// the track in both themes. No border: the lift alone
+					// makes the selection read.
 					bg := tk.Surface
 					if tk.Dark {
 						bg = lighten(tk.Well, 0.10)
 					}
 					b.Background(b.AnimateColor("bg", bg, design.Cross))
-					if tk.Dark {
-						b.Border(1, withAlpha(tk.Ink, 0.07))
-					} else {
+					if !tk.Dark {
 						b.Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.10))
 					}
 				} else {

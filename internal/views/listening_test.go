@@ -66,3 +66,39 @@ func TestStaleSubtitleIsDropped(t *testing.T) {
 		t.Errorf("a subtitle from the previous lesson was drawn: %+v", a.listenLines)
 	}
 }
+
+// TestListenBackReturnsToThePageTheLessonCameFrom: a lesson opened from the
+// offline library goes back there, not to the volume page — and stepping
+// through several lessons does not change where 返回 lands.
+func TestListenBackReturnsToThePageTheLessonCameFrom(t *testing.T) {
+	a := &App{screen: ScreenListening, listenView: 3, listenBook: 1, listenLesson: 3}
+	// Opening a lesson from the offline library records the library.
+	a.listenPlayerFrom = 3
+	a.listenView = 2
+	// Next lesson: the origin must stay the library.
+	a.listenLesson = 4
+	a.listenBack()
+	if a.listenView != 3 {
+		t.Fatalf("back from a lesson opened offline landed on view %d, want the library", a.listenView)
+	}
+	if a.listenDir != -1 {
+		t.Errorf("back should move backwards, got dir %d", a.listenDir)
+	}
+
+	// Opening a lesson from a volume still goes back to that volume.
+	b := &App{screen: ScreenListening, listenView: 1, listenBook: 2}
+	b.listenPlayerFrom = 1
+	b.listenView = 2
+	b.listenBack()
+	if b.listenView != 1 {
+		t.Errorf("back from a lesson opened in a volume landed on view %d, want the volume", b.listenView)
+	}
+
+	// A player with no recorded origin still lands on the volume rather
+	// than nowhere.
+	c := &App{screen: ScreenListening, listenView: 2}
+	c.listenBack()
+	if c.listenView != 1 {
+		t.Errorf("back with no origin landed on view %d, want the volume", c.listenView)
+	}
+}

@@ -608,19 +608,21 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 		}
 	}
 
-	// A lesson stepped into from 上一课 / 下一课 arrives from the side it came
-	// from: a short slide, eased out over a third of a second. The controls
-	// stay put, so only the lesson moves.
-	swapK, swapX := float32(1), float32(0)
+	// A lesson stepped into from 上一课 / 下一课 eases in: it rises a little,
+	// grows by a hair and fades up, over a slow ease-out. The controls stay
+	// exactly where they are, so the page feels settled while the lesson
+	// changes.
+	swapK, swapY, swapS := float32(1), float32(0), float32(1)
 	if !a.listenSwapAt.IsZero() {
 		age := time.Since(a.listenSwapAt)
-		t := float32(age) / float32(320*time.Millisecond)
+		t := float32(age) / float32(420*time.Millisecond)
 		if t >= 1 {
 			a.listenSwapAt = time.Time{}
 		} else {
 			e := 1 - (1-t)*(1-t)*(1-t)
 			swapK = e
-			swapX = float32(a.listenSwapDir) * 26 * (1 - e)
+			swapY = 9 * (1 - e)
+			swapS = 0.994 + 0.006*e
 			c.AnimationFrame()
 		}
 	}
@@ -629,7 +631,7 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 		FillWidth().PaddingX(28).PaddingTop(8).PaddingBottom(14).Gap(10).Children(func() {
 
 		head := ui.Column(c).FillWidth().Gap(0)
-		head.Opacity(swapK).Translate(swapX, 0)
+		head.Opacity(swapK).Translate(0, swapY).Scale(swapS, swapS)
 		head.Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 				ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
@@ -648,7 +650,7 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 		a.listenTransport(c, tk, ink)
 
 		body := ui.Column(c).Grow(1).Basis(0).MinHeight(0)
-		body.Opacity(swapK).Translate(swapX, 0)
+		body.Opacity(swapK).Translate(0, swapY).Scale(swapS, swapS)
 		body.Children(func() {
 			if a.listenLoading {
 				a.listenLoadingCard(c, tk, ink)
@@ -1204,10 +1206,9 @@ func (a *App) listenLyrics(c *ui.Context, tk design.Palette, ink listenInk) {
 		Background(tk.Well).
 		TrackScroll(&a.listenLyricScroll)
 	var rows []ui.Rect
-	mode, fade := a.listenTextFade(c)
+	mode, fade, from := a.listenTextFade(c)
 	scroll.Children(func() {
 		inner := ui.Column(c).FillWidth().Padding(10, 8).Radius(design.RadiusCard).Gap(2)
-		inner.Opacity(fade).Translate(0, 5*(1-fade))
 		baseY := inner.Bounds().Y
 		inner.Children(func() {
 			// The reading mark is one box, painted before the rows and
@@ -1235,7 +1236,24 @@ func (a *App) listenLyrics(c *ui.Context, tk design.Palette, ink listenInk) {
 					ui.Box(c).Width(46).Shrink(0).PaddingTop(2).Children(func() {
 						text(c, clockOf(line.At), 10, 500, pick(ink.text(tk), tk.Faint, on))
 					})
-					a.listenLineBody(c, tk, ink, line, on, i, mode)
+					if fade >= 1 || from < 0 {
+						a.listenLineBody(c, tk, ink, line, on, i, mode)
+					} else {
+						// The wording being replaced stays where it is and
+						// fades under the new mode, which rises a few points
+						// as it arrives. Both live in the same sentence, so
+						// nothing on the page moves.
+						old := ui.Column(c).Absolute().Left(68).Right(38).Top(9).
+							PassThrough().Opacity(1-fade).Translate(0, -3*(1-fade))
+						old.Children(func() {
+							a.listenLineBody(c, tk, ink, line, on, i, from)
+						})
+						fresh := ui.Column(c).Grow(1).Basis(0).
+							Opacity(fade).Translate(0, 3*(1-fade))
+						fresh.Children(func() {
+							a.listenLineBody(c, tk, ink, line, on, i, mode)
+						})
+					}
 					// The mark reads the line rather than the first word,
 					// so it sits at the middle of the row, not its top.
 					ui.Row(c).Width(16).Shrink(0).AlignSelf(ui.Center).Children(func() {
@@ -1280,36 +1298,36 @@ func (a *App) listenLyrics(c *ui.Context, tk design.Palette, ink listenInk) {
 	}
 }
 
-// listenTextFade is the subtitle mode change as a dip: the old wording fades
-// where it is, the new mode takes its place at the bottom, and it fades back
-// in. The rows keep their height, so the page never jumps between 双语 and
-// 英文 — the words simply change.
-func (a *App) listenTextFade(c *ui.Context) (int, float32) {
+// listenTextFade is the subtitle mode change as a dissolve, line by line:
+// the old wording fades where it stands while the new mode rises through it,
+// over a slow ease-out. Nothing blanks and nothing reflows, so switching
+// between 双语 and 英文 reads as the words changing rather than the page
+// reloading.
+func (a *App) listenTextFade(c *ui.Context) (int, float32, int) {
 	mode := a.listenText
 	if a.listenTextShown == mode {
 		if a.listenTextAt.IsZero() {
-			return mode, 1
+			return mode, 1, -1
 		}
 		age := time.Since(a.listenTextAt)
-		k := float32(age-110*time.Millisecond) / float32(180*time.Millisecond)
-		if k >= 1 {
+		t := float32(age) / float32(260*time.Millisecond)
+		if t >= 1 {
 			a.listenTextAt = time.Time{}
-			return mode, 1
+			return mode, 1, -1
 		}
 		c.AnimationFrame()
-		return mode, max(0, k)
+		e := 1 - (1-t)*(1-t)*(1-t)
+		return mode, e, a.listenTextFrom
 	}
-	if a.listenTextAt.IsZero() {
-		a.listenTextAt = time.Now()
-	}
-	age := time.Since(a.listenTextAt)
-	if age < 110*time.Millisecond {
-		c.AnimationFrame()
-		return a.listenTextShown, 1 - float32(age)/float32(110*time.Millisecond)
-	}
+	a.listenTextFrom = a.listenTextShown
 	a.listenTextShown = mode
+	a.listenTextAt = time.Now()
+	// The new mode may set its rows at a different height; let the list
+	// spring back to the sentence being heard once it settles, so the page
+	// keeps its place while the words change.
+	a.listenScrollLine = -1
 	c.AnimationFrame()
-	return mode, 0
+	return mode, 0, a.listenTextFrom
 }
 
 // listenLineBody is a sentence in the subtitle mode the learner chose:
@@ -1417,7 +1435,11 @@ func (a *App) listenBack() {
 	switch a.listenView {
 	case 2:
 		a.listenStopPlayer()
-		a.listenView = 1
+		back := a.listenPlayerFrom
+		if back != 1 && back != 3 {
+			back = 1
+		}
+		a.listenView = back
 	case 1:
 		a.listenView = 0
 	case 3:
@@ -1478,13 +1500,15 @@ func (a *App) listenOpen(book, idx int) {
 	}
 	l := b.Lessons[idx]
 	swap := 0
-	if a.listenView == 2 && a.listenLesson != idx {
+	if a.listenView == 2 {
 		swap = 1
-		if idx < a.listenLesson {
-			swap = -1
-		}
 	}
 	a.listenSwapPending = swap
+	// 返回 goes back to the page this player was opened from, and stays
+	// that page even after stepping through several lessons.
+	if a.listenView != 2 {
+		a.listenPlayerFrom = a.listenView
+	}
 	a.listenStopPlayer()
 	a.listenGen++
 	gen := a.listenGen
@@ -1594,10 +1618,9 @@ func (a *App) applyListenLoad(r listenLoaded) {
 		// The next lesson is fetched while this one plays, so pressing next
 		// finds its audio already here instead of waiting on the network.
 		a.listenPrefetchNext()
-		// A lesson stepped into from 上一课 / 下一课 slides its new wording
-		// in from the side it came from once the audio is here.
+		// A lesson stepped into from 上一课 / 下一课 eases in once its audio
+		// is here: a calm lift and fade, never a sideways slide.
 		if a.listenSwapPending != 0 {
-			a.listenSwapDir = a.listenSwapPending
 			a.listenSwapPending = 0
 			a.listenSwapAt = time.Now()
 		}
@@ -1609,6 +1632,7 @@ func (a *App) applyListenLoad(r listenLoaded) {
 		a.listenWaitText = false
 		a.listenScrollLine = -1
 		a.listenTextShown = a.listenText
+		a.listenTextFrom = -1
 		a.listenTextAt = time.Time{}
 		pos := a.listenPos
 		if a.listenPlayer != nil {
