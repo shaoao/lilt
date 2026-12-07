@@ -1217,6 +1217,7 @@ func (a *App) restoreLastScreen() {
 	if a.Prog.Settings.LastScreen == "listening" {
 		a.screen = ScreenListening
 		a.listenView = 0
+		a.listenBook = 0
 	}
 }
 
