@@ -616,26 +616,32 @@ func windowIn(shownAt, closeAt time.Time, closing bool) float32 {
 
 // windowSurface paints a window's surface for the part of its entrance it
 // has reached, and asks for the next frame while it is still arriving.
+//
+// The entrance fades and lifts the window as a whole, never a layer inside
+// it: the surface keeps the palette's own hairline border and its own alpha,
+// so a quiet border stays quiet in both appearances instead of turning into
+// a solid white or black outline while the window arrives.
 func windowSurface(c *ui.Context, tk design.Palette, panel ui.Element, k float32) {
-	panel.Background(withAlpha(tk.Surface, k)).
-		Border(1, withAlpha(tk.Border, k)).
-		Shadow(0, 30, 80, -30, ui.RGBA(0, 0, 0, 0.45*k))
+	panel.Background(tk.Surface).
+		Border(1, tk.Border).
+		Shadow(0, 30, 80, -30, ui.RGBA(0, 0, 0, 0.45*k)).
+		Opacity(k).
+		Translate(0, 14*(1-k))
 	if k < 1 {
 		c.Invalidate()
 	}
 }
 
 // windowLook paints a window's surface and builds the column its contents go
-// in, inside the panel. Every window in the app arrives this way — the
-// surface fading up from the page while the contents settle the last few
-// points into place — so a sheet, a card and a popover read as the same kind
-// of thing arriving. The contents are built with panel.Children, or they
-// would be laid out beside the panel rather than in it.
+// in, inside the panel. Every window in the app arrives this way — the whole
+// window fading up from the page and settling the last few points into place
+// — so a sheet, a card and a popover read as the same kind of thing arriving.
+// The contents are built with panel.Children, or they would be laid out
+// beside the panel rather than in it.
 func windowLook(c *ui.Context, tk design.Palette, panel ui.Element, k float32, contents func()) {
 	windowSurface(c, tk, panel, k)
 	panel.Children(func() {
-		inner := ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0).
-			Translate(0, 14*(1-k)).Opacity(k)
+		inner := ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0)
 		inner.Children(contents)
 	})
 }

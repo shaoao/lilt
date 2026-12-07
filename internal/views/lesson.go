@@ -1555,13 +1555,10 @@ func (a *App) exitSheet(c *ui.Context, tk design.Palette) {
 				// the window's handle: a paused lesson is still a window.
 				ui.Box(c).Absolute().Left(0).Top(0).Right(0).Height(64).DragWindow()
 				k := windowIn(a.exitShownAt, a.exitCloseAt, a.exitClosing)
-				face, edge := tk.Surface, tk.Border
-				if k < 1 {
-					face, edge = withAlpha(tk.Surface, k), withAlpha(tk.Border, k)
-				}
 				card := ui.Column(c).Width(348).Padding(28, 26).Gap(18).
-					Radius(design.RadiusPanel).Background(face).
-					Border(1, edge).Modal()
+					Radius(design.RadiusPanel).Background(tk.Surface).
+					Border(1, tk.Border).Modal()
+				card.Opacity(k).Translate(0, 12*(1-k))
 				if tk.Dark {
 					card.Shadow(0, 30, 70, -22, ui.RGBA(0, 0, 0, 0.80*k))
 				} else {

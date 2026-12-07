@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.17"
+const Version = "0.1.18"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -47,6 +47,15 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 
 // Releases is the whole list, newest first.
 var Releases = []Release{
+	{
+		Version: "0.1.18",
+		Title:   "边框与圆角",
+		Changes: []Change{
+			{"修复", "在线词库、更新日志、全部单词和退出确认的弹层去掉了发亮的白边（浅色下是黑边），边框回到和卡片一致的细线。"},
+			{"修复", "弹层左下角的圆角不再被底栏的方形背景切掉，浅色与深色都完整。"},
+			{"优化", "窗口入场改为整块淡入上浮，内容不再单独成层，动画过程中边框也不会变亮。"},
+		},
+	},
 	{
 		Version: "0.1.17",
 		Title:   "补好这一版的缝",

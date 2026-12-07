@@ -128,7 +128,7 @@ func (a *App) accentPicker(c *ui.Context, tk design.Palette) {
 		panel.Transition(design.ExitTransition(design.CardPose))
 		windowSurface(c, tk, panel, k)
 		panel.Children(func() {
-			inner := ui.Column(c).FillWidth().Translate(0, 14*(1-k)).Opacity(k)
+			inner := ui.Column(c).FillWidth()
 			inner.Padding(14).Gap(10)
 			inner.Children(func() {
 				text(c, "选择一个颜色", design.SizeMicro, 600, tk.Faint)
