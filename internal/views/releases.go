@@ -76,8 +76,7 @@ func (a *App) releasesPanel(c *ui.Context, tk design.Palette) {
 			}
 			panel.ClipInset(0, 0, 0, 0, design.RadiusPanel)
 			k := windowIn(a.relShownAt, a.relCloseAt, a.relClosing)
-			inner := windowLook(c, tk, panel, k)
-			inner.Children(func() {
+			windowLook(c, tk, panel, k, func() {
 				a.releasesHead(c, tk, close)
 				a.releasesList(c, tk)
 			})

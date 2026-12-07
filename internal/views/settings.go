@@ -126,33 +126,36 @@ func (a *App) accentPicker(c *ui.Context, tk design.Palette) {
 			Radius(16).Modal()
 		panel.OnClick(func() {})
 		panel.Transition(design.ExitTransition(design.CardPose))
-		inner := windowLook(c, tk, panel, k)
-		inner.Padding(14).Gap(10)
-		inner.Children(func() {
-			text(c, "选择一个颜色", design.SizeMicro, 600, tk.Faint)
-			groups := []struct {
-				name string
-				from int
-			}{
-				{"明亮", 0}, {"柔和", 6}, {"深色", 12},
-			}
-			for _, g := range groups {
-				text(c, g.name, design.SizeMicro, 500, tk.Faint)
-				ui.Row(c).FillWidth().Gap(8).Children(func() {
-					for i := g.from; i < g.from+6; i++ {
-						a.paletteSwatch(c, tk, design.PaletteChoices[i])
-					}
-				})
-			}
-			if recent := a.Prog.Settings.AccentRecent; len(recent) > 0 {
-				ui.Box(c).FillWidth().Height(1).Background(tk.Border)
-				text(c, "最近用过", design.SizeMicro, 500, tk.Faint)
-				ui.Row(c).FillWidth().Gap(8).Children(func() {
-					for _, hex := range recent {
-						a.paletteSwatch(c, tk, hex)
-					}
-				})
-			}
+		windowSurface(c, tk, panel, k)
+		panel.Children(func() {
+			inner := ui.Column(c).FillWidth().Translate(0, 14*(1-k)).Opacity(k)
+			inner.Padding(14).Gap(10)
+			inner.Children(func() {
+				text(c, "选择一个颜色", design.SizeMicro, 600, tk.Faint)
+				groups := []struct {
+					name string
+					from int
+				}{
+					{"明亮", 0}, {"柔和", 6}, {"深色", 12},
+				}
+				for _, g := range groups {
+					text(c, g.name, design.SizeMicro, 500, tk.Faint)
+					ui.Row(c).FillWidth().Gap(8).Children(func() {
+						for i := g.from; i < g.from+6; i++ {
+							a.paletteSwatch(c, tk, design.PaletteChoices[i])
+						}
+					})
+				}
+				if recent := a.Prog.Settings.AccentRecent; len(recent) > 0 {
+					ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+					text(c, "最近用过", design.SizeMicro, 500, tk.Faint)
+					ui.Row(c).FillWidth().Gap(8).Children(func() {
+						for _, hex := range recent {
+							a.paletteSwatch(c, tk, hex)
+						}
+					})
+				}
+			})
 		})
 	})
 }

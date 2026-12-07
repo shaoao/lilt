@@ -371,8 +371,7 @@ func (a *App) onlinePanel(c *ui.Context, tk design.Palette) {
 			if a.onlineClosing {
 				panel.PassThrough()
 			}
-			inner := windowLook(c, tk, panel, k)
-			inner.Children(func() {
+			windowLook(c, tk, panel, k, func() {
 				a.onlineHead(c, tk, close)
 				a.onlineBody(c, tk)
 				a.onlineToast(c, tk)

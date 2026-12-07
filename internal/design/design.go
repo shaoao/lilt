@@ -10,7 +10,6 @@ package design
 
 import (
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -376,37 +375,31 @@ var (
 
 // Enter moves an element in from a pose the first time it is built.
 //
-// MyGo shows a new element at its first pose, so coming in from off a few
-// points takes two builds: pose it away, ask for the next frame, and pose
-// it home in that one. This is the helper that hides that from every page.
-// Enter brings an element in from a pose. It is driven from the clock rather
-// than from the element's own state: a view that is rebuilt every frame keeps
-// no state of its own, and an entrance kept there never gets a second frame to
-// move in — the element simply shows at the pose it was meant to start from.
-// A key remembers when its element last appeared, so a panel that closes and
-// opens again comes in every time, and one that stays put costs nothing.
+// An entrance belongs to the element it is drawn on, not to the app: the
+// moment it started is kept in the element's own state, so it lasts as long
+// as the element does and is forgotten when the element leaves. A clock kept
+// in a map keyed by a shared name would be reset whenever the window went
+// quiet and a later event drew a frame, and every page would fade in again
+// on a scroll.
 func Enter(c *ui.Context, e ui.Element, key string, from ui.Pose, a ui.Animation) {
 	if still {
 		return
 	}
-	now := time.Now()
-	k, fresh := progress(key, now, duration(a))
-	if debugEnter {
-		println("enter", key, int(k*1000))
+	started := ui.Local(e, "enter·"+key, func() time.Time { return time.Now() })
+	if started == nil {
+		// An element with no node keeps no state, so it is simply shown at
+		// rest rather than blinking through an entrance it cannot finish.
+		return
 	}
-	if k >= 1 {
-		// Home: an element that stays put costs nothing, which is what a page
-		// of cards needs on every frame after the page has arrived. The one
-		// frame that finishes the entrance puts it back at rest.
-		if fresh {
-			e.Opacity(1)
-			e.Translate(0, 0)
-			e.Scale(1, 1)
-		}
+	t := float32(time.Since(*started)) / float32(duration(a))
+	if t >= 1 {
+		// Home: an element that stays put costs nothing, which is what a
+		// page of cards needs on every frame after the page has arrived.
 		return
 	}
 	c.Invalidate()
-	ease := 1 - (1-k)*(1-k)*(1-k)
+	t = max(0, t)
+	ease := 1 - (1-t)*(1-t)*(1-t)
 
 	scale := from.Scale
 	if scale == 0 {
@@ -452,39 +445,6 @@ func duration(a ui.Animation) time.Duration {
 	}
 	return 340 * time.Millisecond
 }
-
-// progress says how far along an entrance is, and remembers that the key
-// appeared at this moment. An element missing for longer than a breath starts
-// again; one drawn on every frame keeps its place.
-func progress(key string, now time.Time, d time.Duration) (float32, bool) {
-	const breath = 120 * time.Millisecond
-	v, ok := intros.Load(key)
-	rec, _ := v.(*intro)
-	if !ok || rec == nil || now.Sub(rec.last) > breath {
-		rec = &intro{at: now}
-		intros.Store(key, rec)
-	}
-	rec.last = now
-	t := float32(now.Sub(rec.at)) / float32(max(time.Millisecond, d))
-	if t >= 1 {
-		fresh := !rec.done
-		rec.done = true
-		return 1, fresh
-	}
-	return max(0, t), false
-}
-
-type intro struct {
-	at, last time.Time
-	done     bool
-}
-
-var intros sync.Map
-
-var debugEnter = false
-
-// DebugEntrances prints how far along each entrance is, for a test.
-func DebugEntrances(v bool) { debugEnter = v }
 
 // still suppresses every entrance, for a still capture. A screenshot only
 // sees the frames the window happened to draw, so an entrance caught halfway

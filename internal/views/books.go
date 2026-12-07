@@ -817,8 +817,7 @@ func (a *App) allWords(c *ui.Context, tk design.Palette, d domain.Dict) {
 				panel.PassThrough()
 			}
 			k := windowIn(a.allShownAt, a.allCloseAt, a.allClosing)
-			inner := windowLook(c, tk, panel, k)
-			inner.Children(func() {
+			windowLook(c, tk, panel, k, func() {
 				a.allWordsHead(c, tk, d, close)
 				a.allWordsBody(c, tk, d)
 			})

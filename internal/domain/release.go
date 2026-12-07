@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.16"
+const Version = "0.1.17"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -47,6 +47,15 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 
 // Releases is the whole list, newest first.
 var Releases = []Release{
+	{
+		Version: "0.1.17",
+		Title:   "补好这一版的缝",
+		Changes: []Change{
+			{"修复", "页面不再闪动：入场改回按元素记忆，滚动、悬停或窗口空闲后重绘都不会让整页重新淡入。"},
+			{"修复", "复习页的「记忆曲线」回来了，未来两周的复习量重新画成一条曲线。"},
+			{"修复", "在线词库、更新日志、词表、强调色这些弹层的内容回到面板里，不再跑到面板外面留下一片空白。"},
+		},
+	},
 	{
 		Version: "0.1.16",
 		Title:   "更清楚的书架",
