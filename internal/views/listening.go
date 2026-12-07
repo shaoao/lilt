@@ -1559,7 +1559,9 @@ func (a *App) listenOpen(book, idx int) {
 		return
 	}
 	l := b.Lessons[idx]
-	swap := a.listenView == 2 && a.listenLesson != idx
+	// A lesson already on disk fades across; one that still has to come down
+	// shows its download card instead, so the learner can see it arriving.
+	swap := a.listenView == 2 && a.listenLesson != idx && listening.Has(l.MP3)
 	if swap {
 		// The fade starts on the press, while the lesson being left is
 		// still on screen. The new lesson is revealed at the bottom of the

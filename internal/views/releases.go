@@ -186,14 +186,12 @@ func (a *App) releasesList(c *ui.Context, tk design.Palette) {
 	})
 }
 
-// releaseCard is one version: its number, its title, and its work grouped by
-// what kind it was.
+// releaseCard is one version's work, grouped by what kind it was.
 func (a *App) releaseCard(c *ui.Context, tk design.Palette, r domain.Release, entries []domain.Change) {
 	box := ui.Column(c).FillWidth().Padding(14).Gap(10).Radius(14).Background(tk.Well)
 	box.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			chip(c, tk, r.Version, nil, tk.AccentText, tk.Accent)
-			text(c, r.Title, design.SizeBody, 600, tk.Text)
 		})
 		for _, kind := range domain.ReleaseKinds {
 			var lines []string
@@ -226,7 +224,7 @@ func (a *App) releaseCard(c *ui.Context, tk design.Palette, r domain.Release, en
 func changeColors(tk design.Palette, kind string) (ui.Color, ui.Color) {
 	switch kind {
 	case "新功能":
-		return tk.Accent, tk.Well
+		return tk.Accent, withAlpha(tk.Accent, 0.16)
 	case "修复":
 		return tk.Warm, tk.WarmTint
 	default:
