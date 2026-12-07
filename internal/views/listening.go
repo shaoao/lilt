@@ -576,11 +576,57 @@ func (a *App) listenBookStartLabel(b listening.Book) string {
 	return "继续第 " + b.Lessons[n].DisplayNumber() + " 课"
 }
 
+// easeInOut is the ease both ends of the lesson fade use: slow to leave,// quick through the middle, slow to arrive. No corner changes speed.
+func easeInOut(t float32) float32 {
+	if t < 0 {
+		t = 0
+	}
+	if t > 1 {
+		t = 1
+	}
+	return t * t * (3 - 2*t)
+}
+
+// listenSwapTick releases the new lesson at the bottom of the fade. The page
+// keeps drawing the lesson being left until then; when the new wording is in
+// hand and the dip has been held long enough, it swaps and starts the fade
+// back up.
+func (a *App) listenSwapTick(c *ui.Context) {
+	if a.listenSwapHold.IsZero() {
+		return
+	}
+	if time.Now().Before(a.listenSwapHold) {
+		c.AnimationFrame()
+		return
+	}
+	// The new wording may still be on its way: stay at the bottom of the dip
+	// rather than showing a half-empty lesson.
+	if !a.listenHoldPending {
+		c.AnimationFrame()
+		return
+	}
+	a.listenLines = a.listenHoldLines
+	a.listenHoldLines = nil
+	a.listenHoldPending = false
+	a.listenPos = 0
+	a.listenLocked, a.listenFollowLine = a.listenHoldLocked, a.listenHoldFollow
+	a.listenScrollLine = -1
+	a.listenLyricScroll.Y = 0
+	a.listenTextShown = a.listenText
+	a.listenTextAt = time.Time{}
+	// Start the fade back up from the bottom, wherever the clock has got to.
+	a.listenSwapAt = time.Now().Add(-170 * time.Millisecond)
+	a.listenSwapIn = false
+	a.listenSwapHold = time.Time{}
+	c.AnimationFrame()
+}
+
 // listenPlayerPage is the player: a compact line saying what is playing, the
 // transport, and every sentence of the lesson, each one a place to start
 // from. The sentences get the room: they are the lesson, and the header is
 // only there to tell a learner which lesson it is.
 func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
+	a.listenSwapTick(c)
 	b, ok := listening.BookByNumber(a.listenBook)
 	if !ok {
 		a.listenView = 0
@@ -592,6 +638,14 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 	}
 	l := b.Lessons[a.listenLesson]
 	ink := listenColors(tk, b.Number)
+	// While the fade is out, the header is still the lesson being left.
+	hb, hl := b, l
+	if !a.listenSwapHold.IsZero() {
+		if ob, ok := listening.BookByNumber(a.listenSwapFromBook); ok &&
+			a.listenSwapFromLesson >= 0 && a.listenSwapFromLesson < len(ob.Lessons) {
+			hb, hl = ob, ob.Lessons[a.listenSwapFromLesson]
+		}
+	}
 
 	// The player listens to the keyboard: space is play and pause, the
 	// arrows move the ten seconds the buttons move. A menu that is open owns
@@ -608,23 +662,30 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 		}
 	}
 
-	// A lesson stepped into from 上一课 / 下一课 fades: the lesson on screen
-	// dims away, and the new one comes up in its place. The fade starts on
-	// the press, while the old lesson is still drawn, so the eye never sees
-	// a blank page.
+	// A lesson stepped into from 上一课 / 下一课 fades with an ease at both
+	// ends: out to a third of the light, a breath at the bottom, then back
+	// up. The lesson being left is what dims; the new one is released at the
+	// bottom by listenSwapTick, so no frame ever shows it bright and then
+	// darker.
 	swapK := float32(1)
 	if !a.listenSwapAt.IsZero() {
 		age := time.Since(a.listenSwapAt)
-		if age < 90*time.Millisecond {
-			swapK = 1 - 0.94*float32(age)/float32(90*time.Millisecond)
+		const out = 170 * time.Millisecond
+		const in = 300 * time.Millisecond
+		switch {
+		case age < out:
+			swapK = 1 - 0.68*easeInOut(float32(age)/float32(out))
 			c.AnimationFrame()
-		} else {
-			t := float32(age-90*time.Millisecond) / float32(230*time.Millisecond)
+		case !a.listenSwapHold.IsZero():
+			// Waiting for the new wording: stay at the bottom of the dip.
+			swapK = 0.32
+			c.AnimationFrame()
+		default:
+			t := float32(age-out) / float32(in)
 			if t >= 1 {
 				a.listenSwapAt = time.Time{}
 			} else {
-				e := 1 - (1-t)*(1-t)*(1-t)
-				swapK = 0.06 + 0.94*e
+				swapK = 0.32 + 0.68*easeInOut(t)
 				c.AnimationFrame()
 			}
 		}
@@ -638,14 +699,18 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 		head.Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 				ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
-					text(c, "第 "+itoa(b.Number)+" 册 · "+b.Title, design.SizeMicro, 600, tk.Faint)
-					text(c, l.DisplayNumber()+"  "+l.Title, design.SizeHeadline, 700, tk.Text).
+					text(c, "第 "+itoa(hb.Number)+" 册 · "+hb.Title, design.SizeMicro, 600, tk.Faint)
+					text(c, hl.DisplayNumber()+"  "+hl.Title, design.SizeHeadline, 700, tk.Text).
 						MaxLines(1).Ellipsis("…")
 				})
-				if listening.Has(l.MP3) {
+				if listening.Has(hl.MP3) {
 					chip(c, tk, "已离线", lucide.BadgeCheck(), tk.Success, tk.SuccessTint)
 				}
-				a.listenLessonPickButton(c, tk, b)
+				pickIdx := a.listenLesson
+				if !a.listenSwapHold.IsZero() {
+					pickIdx = a.listenSwapFromLesson
+				}
+				a.listenLessonPickButton(c, tk, hb, pickIdx)
 				a.listenOfflineEntry(c, tk, 2)
 			})
 		})
@@ -678,7 +743,7 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 // listenLessonPickButton is the way to another lesson without leaving the
 // player. It says where this lesson sits in the volume, and opens the whole
 // list, so the next lesson is one click rather than a trip back to the shelf.
-func (a *App) listenLessonPickButton(c *ui.Context, tk design.Palette, b listening.Book) {
+func (a *App) listenLessonPickButton(c *ui.Context, tk design.Palette, b listening.Book, idx int) {
 	open := a.listenMenu == listenMenuLessons
 	btn := tap(c).Key("lmenu:lessons").Height(30).PaddingX(10).Radius(9).
 		Row().AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer)
@@ -694,7 +759,7 @@ func (a *App) listenLessonPickButton(c *ui.Context, tk design.Palette, b listeni
 	pressPose(btn)
 	btn.Children(func() {
 		ui.Icon(c, lucide.ListMusic()).FontSize(12).TextColor(tk.Muted)
-		text(c, itoa(a.listenLesson+1)+" / "+itoa(len(b.Lessons)), design.SizeMicro, 600, tk.Text)
+		text(c, itoa(idx+1)+" / "+itoa(len(b.Lessons)), design.SizeMicro, 600, tk.Text)
 		ui.Icon(c, lucide.ChevronDown()).FontSize(10).TextColor(tk.Faint)
 	})
 	if !btn.Clicked() {
@@ -1497,12 +1562,21 @@ func (a *App) listenOpen(book, idx int) {
 	swap := a.listenView == 2 && a.listenLesson != idx
 	if swap {
 		// The fade starts on the press, while the lesson being left is
-		// still on screen; the new one comes up in its place.
+		// still on screen. The new lesson is revealed at the bottom of the
+		// dip, not on the press, so nothing new ever appears at full
+		// brightness and then dims — that was the flash.
 		a.listenSwapAt = time.Now()
 		a.listenSwapIn = true
+		a.listenSwapHold = a.listenSwapAt.Add(170 * time.Millisecond)
+		a.listenSwapFromBook, a.listenSwapFromLesson = a.listenBook, a.listenLesson
+		a.listenHoldPending = false
+		a.listenHoldLines = nil
 	} else {
 		a.listenSwapAt = time.Time{}
 		a.listenSwapIn = false
+		a.listenSwapHold = time.Time{}
+		a.listenHoldPending = false
+		a.listenHoldLines = nil
 	}
 	// 返回 goes back to the page this player was opened from, and stays
 	// that page even after stepping through several lessons.
@@ -1618,6 +1692,8 @@ func (a *App) applyListenLoad(r listenLoaded) {
 		a.listenWaitText = false
 		a.listenSwapIn = false
 		a.listenSwapAt = time.Time{}
+		a.listenSwapHold = time.Time{}
+		a.listenHoldPending = false
 		return
 	}
 	if r.player != nil {
@@ -1645,30 +1721,26 @@ func (a *App) applyListenLoad(r listenLoaded) {
 	// Subtitles can arrive a moment after the audio; the lesson opens at
 	// once and the lines fill in when they are here.
 	if r.textDone {
-		a.listenLines = r.lines
 		a.listenWaitText = false
-		a.listenScrollLine = -1
-		a.listenTextShown = a.listenText
-		a.listenTextAt = time.Time{}
-		pos := a.listenPos
+		pos := time.Duration(0)
 		if a.listenPlayer != nil {
 			pos = a.listenPlayer.Position()
-			a.listenPos = pos
 		}
 		line := listenLineAt(r.lines, pos)
-		a.listenLocked = line
-		a.listenFollowLine = line
-	}
-	// The slide waits until the lesson on screen is whole — audio in hand and
-	// final wording drawn — so the animation never runs while the loading
-	// card is still being replaced.
-	if a.listenSwapIn && a.listenPlayer != nil && !a.listenWaitText && !a.listenLoading {
-		// If fetching took longer than the fade-out, come up from the
-		// bottom of the dip now instead of arriving already lit.
-		if time.Since(a.listenSwapAt) > 90*time.Millisecond {
-			a.listenSwapAt = time.Now().Add(-90 * time.Millisecond)
+		if !a.listenSwapHold.IsZero() {
+			// Keep the lesson being left on screen; the new wording waits
+			// at the bottom of the dip for its turn.
+			a.listenHoldPending = true
+			a.listenHoldLines = r.lines
+			a.listenHoldLocked, a.listenHoldFollow = line, line
+		} else {
+			a.listenLines = r.lines
+			a.listenScrollLine = -1
+			a.listenPos = pos
+			a.listenLocked, a.listenFollowLine = line, line
+			a.listenTextShown = a.listenText
+			a.listenTextAt = time.Time{}
 		}
-		a.listenSwapIn = false
 	}
 }
 

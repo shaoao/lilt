@@ -493,8 +493,18 @@ type App struct {
 	// steps to it with 上一课 / 下一课: the old lesson dims away, the new one
 	// comes up in its place. In says the new lesson has not landed yet, so
 	// the header can leave the download card out of the way.
-	listenSwapAt time.Time
-	listenSwapIn bool
+	listenSwapAt   time.Time
+	listenSwapIn   bool
+	listenSwapHold time.Time
+	// While the fade runs, the lesson being left is still what the page
+	// draws. These hold its header and the wording that replaces it, so the
+	// change happens at the bottom of the fade rather than on the press.
+	listenSwapFromBook   int
+	listenSwapFromLesson int
+	listenHoldPending    bool
+	listenHoldLines      []listening.Line
+	listenHoldLocked     int
+	listenHoldFollow     int
 	// listenPlayerFrom is the page the player was opened from — a volume or
 	// the offline library — so 返回 always retraces that one step.
 	listenPlayerFrom int
