@@ -173,12 +173,22 @@ func quiet(c *ui.Context, tk design.Palette, label string) (ui.Element, bool) {
 	return b, b.Clicked()
 }
 
+// hoverFill is the ground a quiet control takes under the pointer. In dark
+// it is the raised surface; in light that surface is the page's own white
+// and would say nothing, so the fill is a wash of ink instead.
+func hoverFill(tk design.Palette) ui.Color {
+	if tk.Dark {
+		return tk.Raised
+	}
+	return withAlpha(tk.Ink, 0.06)
+}
+
 // iconButton is a round, quiet target for one action.
 func iconButton(c *ui.Context, tk design.Palette, icon *ui.SVG, size, box float32, col ui.Color) (ui.Element, bool) {
 	b := ui.ButtonBase(c).Size(box, box).Radius(box / 2).Center().Cursor(ui.CursorPointer)
 	bg := ui.Transparent
 	if b.Hovered() || b.Pressed() {
-		bg = tk.Raised
+		bg = hoverFill(tk)
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
 	pressPose(b)

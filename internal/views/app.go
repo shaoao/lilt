@@ -538,9 +538,12 @@ type App struct {
 	listenHiH float32
 	// listenGen tags a fetch: a result that is no longer wanted is closed
 	// rather than played.
-	listenGen       int
-	listenLoadCh    chan listenLoaded
-	listenEnded     atomic.Bool
+	listenGen    int
+	listenLoadCh chan listenLoaded
+	listenEnded  atomic.Bool
+	// listenAuto starts the lesson being opened without a press. 本书循环
+	// uses it to keep a volume running past the end of each course.
+	listenAuto      bool
 	listenProgDone  atomic.Int64
 	listenProgTotal atomic.Int64
 	// The whole-volume download: which volume is running (0 is none), which
@@ -558,12 +561,7 @@ type App struct {
 	listenBookScroll    ui.ScrollState
 	listenLyricScroll   ui.ScrollState
 	listenOfflineScroll ui.ScrollState
-	// listenOffTop and listenBookY are the layout the volume chips use to
-	// send the list to a card in one animated glide: where the viewport
-	// starts and where each volume's card sat on the last frame.
-	listenOffTop float32
-	listenBookY  [5]float32
-	// A volume shows twenty lessons at a time and the rest arrive on demand.
+	// A volume shows twelve lessons at a time and the rest arrive on demand.
 	// expanded says which volumes asked for the rest; the two reveal fields
 	// stagger those rows in so the card grows instead of jumping.
 	listenExpanded   map[int]bool
@@ -1078,9 +1076,9 @@ func (a *App) gearButton(c *ui.Context, tk design.Palette) {
 		Cursor(ui.CursorPointer)
 	b.Background(ui.Transparent)
 	if active {
-		b.Background(b.AnimateColor("bg", tk.Raised, design.Cross))
+		b.Background(b.AnimateColor("bg", hoverFill(tk), design.Cross))
 	} else if b.Hovered() {
-		b.Background(b.AnimateColor("bg", tk.Surface, design.Cross))
+		b.Background(b.AnimateColor("bg", hoverFill(tk), design.Cross))
 	}
 	b.Label("设置")
 	smallTip(c, tk, b, "设置")

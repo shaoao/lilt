@@ -618,6 +618,11 @@ func (a *App) listenSwapTick(c *ui.Context) {
 	a.listenSwapAt = time.Now().Add(-170 * time.Millisecond)
 	a.listenSwapIn = false
 	a.listenSwapHold = time.Time{}
+	// The run-on lesson starts as it comes into view, never under the fade.
+	if a.listenAuto && a.listenPlayer != nil {
+		a.listenAuto = false
+		a.listenPlayer.Play()
+	}
 	c.AnimationFrame()
 }
 
@@ -1535,6 +1540,7 @@ func (a *App) listenStopPlayer() {
 	}
 	a.listenLoading = false
 	a.listenErr = ""
+	a.listenAuto = false
 	a.listenWaitText = false
 	a.listenLines = nil
 	a.listenDuration = 0
@@ -1559,6 +1565,9 @@ func (a *App) listenOpen(book, idx int) {
 		return
 	}
 	l := b.Lessons[idx]
+	// An open waits for a press unless 本书循环 asks for the run-on start
+	// below, so stepping into a lesson never surprises the learner.
+	a.listenAuto = false
 	// A lesson already on disk fades across; one that still has to come down
 	// shows its download card instead, so the learner can see it arriving.
 	swap := a.listenView == 2 && a.listenLesson != idx && listening.Has(l.MP3)
@@ -1666,6 +1675,14 @@ func (a *App) listenOpen(book, idx int) {
 	}()
 }
 
+// listenOpenAuto opens a lesson and starts it as soon as its audio is here.
+// 本书循环 is meant to be left running, so the end of one course is not a
+// place to wait for a press.
+func (a *App) listenOpenAuto(book, idx int) {
+	a.listenOpen(book, idx)
+	a.listenAuto = true
+}
+
 // deliverListen hands one fetched lesson over without ever blocking the
 // fetch: a result nobody is waiting for is closed instead.
 func (a *App) deliverListen(r listenLoaded) {
@@ -1691,6 +1708,7 @@ func (a *App) applyListenLoad(r listenLoaded) {
 	a.listenLoading = false
 	if r.err != "" {
 		a.listenErr = r.err
+		a.listenAuto = false
 		a.listenWaitText = false
 		a.listenSwapIn = false
 		a.listenSwapAt = time.Time{}
@@ -1716,6 +1734,12 @@ func (a *App) applyListenLoad(r listenLoaded) {
 		// Opening a lesson arrives paused. A lesson is something a learner
 		// sits down to, not a sound that starts at them.
 		a.listenWaitText = !r.textDone
+		// 本书循环 starts the run-on lesson once its fade has been released;
+		// a plain open stays paused.
+		if a.listenAuto && !a.listenSwapIn {
+			a.listenAuto = false
+			r.player.Play()
+		}
 		// The next lesson is fetched while this one plays, so pressing next
 		// finds its audio already here instead of waiting on the network.
 		a.listenPrefetchNext()
@@ -1878,9 +1902,11 @@ func (a *App) listenPoll(c *ui.Context) {
 			a.listenPos = 0
 			p.Play()
 		case listenModeBook:
-			// 本书循环: the next lesson, wrapping at the last one.
+			// 本书循环: the next lesson, wrapping at the last one, and
+			// started without a press — the point of the mode is to keep
+			// playing on its own.
 			if b, ok := listening.BookByNumber(a.listenBook); ok && len(b.Lessons) > 0 {
-				a.listenOpen(a.listenBook, (a.listenLesson+1)%len(b.Lessons))
+				a.listenOpenAuto(a.listenBook, (a.listenLesson+1)%len(b.Lessons))
 			}
 		}
 		return
@@ -2073,24 +2099,6 @@ func listenOpenDir() {
 	_ = exec.Command("open", dir).Start()
 }
 
-// listenJumpBook glides the library to one volume's card. The cards record
-// where they sat on the last frame, so the destination is known without
-// measuring the page again.
-func (a *App) listenJumpBook(n int) {
-	if n < 1 || n >= len(a.listenBookY) || a.listenOffTop <= 0 {
-		return
-	}
-	y := a.listenBookY[n]
-	if y <= 0 {
-		return
-	}
-	target := a.listenOfflineScroll.Y + (y - a.listenOffTop) - 12
-	if target < 0 {
-		target = 0
-	}
-	a.listenOfflineScroll.ScrollTo(0, target, design.Settle)
-}
-
 // listenOfflineEntry is the small drawer button: on the shelf and in the
 // player's header, it opens the same library.
 func (a *App) listenOfflineEntry(c *ui.Context, tk design.Palette, from int) {
@@ -2158,7 +2166,6 @@ func (a *App) listenOfflinePage(c *ui.Context, tk design.Palette) {
 	}
 
 	scroll := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.listenOfflineScroll)
-	a.listenOffTop = scroll.LayoutBounds().Y
 	scroll.Children(func() {
 		ui.Column(c).FillWidth().MaxWidth(780).PaddingX(28).PaddingTop(14).PaddingBottom(64).
 			Gap(18).AlignSelf(ui.Center).Children(func() {
@@ -2169,31 +2176,6 @@ func (a *App) listenOfflinePage(c *ui.Context, tk design.Palette) {
 					text(c, "下载过的音频与中英字幕，都在这一台 Mac 上。", design.SizeCallout, 400, tk.Muted)
 				})
 				ui.Spacer(c).Grow(1)
-				if totalLessons > 0 {
-					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-						text(c, "跳到", 10, 400, tk.Faint)
-						for _, b := range listening.Books() {
-							n := b.Number
-							ink := listenColors(tk, n)
-							jb := tap(c).Key("jump:"+itoa(n)).Size(26, 26).Radius(8).
-								Center().Cursor(ui.CursorPointer)
-							bg := ui.Transparent
-							if jb.Hovered() || jb.Pressed() {
-								bg = ink.tint
-							}
-							jb.Background(jb.AnimateColor("bg", bg, design.Cross))
-							jb.Label("第 " + itoa(n) + " 册")
-							smallTip(c, tk, jb, "跳到第 "+itoa(n)+" 册")
-							jb.Children(func() {
-								text(c, itoa(n), 11, 700, ink.text(tk))
-							})
-							if jb.Clicked() {
-								a.listenJumpBook(n)
-							}
-						}
-					})
-					ui.Box(c).Width(10).Shrink(0)
-				}
 				openBtn, clicked := tagButton(c, tk, "nce-open-dir", "打开目录", lucide.FolderOpen())
 				smallTip(c, tk, openBtn, "在访达中打开离线课程的文件夹")
 				if clicked {
@@ -2283,9 +2265,6 @@ func (a *App) listenOfflineBook(c *ui.Context, tk design.Palette, b listening.Bo
 		k = 1 - a.listenDelProgress()
 	}
 	box := card(c, tk).FillWidth().Padding(16).Gap(12)
-	if b.Number >= 1 && b.Number < len(a.listenBookY) {
-		a.listenBookY[b.Number] = box.LayoutBounds().Y
-	}
 	box.Opacity(k).Translate(0, 10*(1-k)).Scale(1-0.015*(1-k), 1-0.015*(1-k))
 	box.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(14).Children(func() {
@@ -2329,7 +2308,7 @@ func (a *App) listenOfflineBook(c *ui.Context, tk design.Palette, b listening.Bo
 					downloaded = append(downloaded, i)
 				}
 			}
-			const perPage = 20
+			const perPage = 12
 			shown := len(downloaded)
 			if !a.listenExpanded[b.Number] && shown > perPage {
 				shown = perPage
@@ -2361,7 +2340,7 @@ func (a *App) listenOfflineBook(c *ui.Context, tk design.Palette, b listening.Bo
 						t = a.listenDelProgress()
 					}
 					e := t * t
-					// The twenty-first lesson onwards arrives as a short
+					// The thirteenth lesson onwards arrives as a short
 					// cascade: each row starts at nothing and grows into the
 					// list, so the card gains height instead of snapping.
 					grow := float32(1)
