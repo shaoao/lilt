@@ -292,6 +292,9 @@ func debug(win *mygo.Window, app *views.App) {
 	if typed := os.Getenv("LILT_TYPE_TYPED"); typed != "" {
 		app.DebugTypeTyped(typed)
 	}
+	if os.Getenv("LILT_TYPE_LIST") != "" {
+		app.DebugTypeList()
+	}
 	if os.Getenv("LILT_TYPE_WEAK") != "" {
 		app.DebugTypeWeak()
 	}

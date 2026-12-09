@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"lilt/internal/design"
 	"lilt/internal/domain"
 	"lilt/internal/online"
 	"lilt/internal/speech"
@@ -1709,5 +1710,128 @@ func TestLeavingTypingForLearning(t *testing.T) {
 	a.leaveToLearning()
 	if a.screen != ScreenHome || a.typeCtx {
 		t.Fatalf("leaving from settings landed on %v (ctx %v), want home", a.screen, a.typeCtx)
+	}
+}
+
+// TestTypingAnswersAreComparedAsWritten pins the sentence mode's match. What
+// a keyboard substitutes — curly quotes, doubled spaces, a missing final stop
+// — is not a mistake; a different word still is.
+func TestTypingAnswersAreComparedAsWritten(t *testing.T) {
+	cases := []struct {
+		got, want string
+		ok        bool
+	}{
+		{"Don’t worry about it.", "Don't worry about it.", true},
+		{"hello  world", "Hello world", true},
+		{"Hello world", "Hello world.", true},
+		{"Hello world.", "Hello world", true},
+		{"Hello world…", "Hello world...", true},
+		{"Hello word", "Hello world.", false},
+		{"", "Hello.", false},
+	}
+	for _, c := range cases {
+		if got := typingAnswerMatches(c.got, c.want); got != c.ok {
+			t.Errorf("typingAnswerMatches(%q, %q) = %v, want %v",
+				c.got, c.want, got, c.ok)
+		}
+	}
+}
+
+// TestTypingSentenceFinishesWithoutTheFinalStop runs a sentence round and
+// types the answer with its last stop left off: the round must still move on,
+// which is the case that used to stall on the length check.
+func TestTypingSentenceFinishesWithoutTheFinalStop(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.DebugTypeMode(1, 0)
+	a.DebugShow("typing-round")
+	tt.Frame()
+	if a.typingMode != 1 || len(a.typingQueue) == 0 {
+		t.Fatal("a sentence round did not open")
+	}
+	answer := a.typingQueue[0].Answer
+	typed := strings.TrimRight(answer, ".!?")
+	if typed == answer {
+		// The first prompt has no final stop to leave off; the matcher itself
+		// is covered by TestTypingAnswersAreComparedAsWritten.
+		return
+	}
+	tt.Type(typed)
+	tt.Frame()
+	if a.typingAdvanceAt.IsZero() {
+		t.Fatalf("typing %q left the round waiting for %q", typed, answer)
+	}
+}
+
+// TestTypingDictationOnlyAsksForWords checks that dictation never turns into
+// a sentence exercise, even for a word that has a usable example.
+func TestTypingDictationOnlyAsksForWords(t *testing.T) {
+	a := &App{typingMode: 2}
+	var word domain.Word
+	for _, l := range domain.LessonsIn(domain.BookIntro) {
+		for _, id := range l.Words {
+			w := domain.MustWord(id)
+			if w.EN != "" && domain.ExampleFits(w) {
+				word = w
+				break
+			}
+		}
+		if word.EN != "" {
+			break
+		}
+	}
+	if word.EN == "" {
+		t.Skip("the opening book has no word with an example")
+	}
+	item, ok := a.typingItemFor(word)
+	if !ok || item.Answer != word.EN {
+		t.Fatalf("dictation asked for %q, want the word %q", item.Answer, word.EN)
+	}
+	a.typingMode = 1
+	if item, ok := a.typingItemFor(word); !ok || item.Answer != word.Example {
+		t.Fatalf("sentence mode asked for %q, want the example %q", item.Answer, word.Example)
+	}
+}
+
+// TestTypingWordListHoldsTheKeyboard opens the round's word list and checks
+// three things the sheet promises: it appears, keys behind it do not reach
+// the word, and a click on the page brings the round back with the keyboard
+// in hand.
+func TestTypingWordListHoldsTheKeyboard(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.DebugShow("typing-round")
+	tt.Frame()
+	if err := tt.Click("本组词"); err != nil {
+		t.Fatalf("the round has no word-list button: %v", err)
+	}
+	tt.Frame()
+	if !a.typingListOpen {
+		t.Fatal("the word list did not open")
+	}
+	if !tt.HasText("点击空白处或右上角按钮关闭") {
+		t.Fatal("the word list drew nothing")
+	}
+	before := a.typingTyped
+	tt.Type("zzz")
+	tt.Frame()
+	if a.typingTyped != before {
+		t.Fatalf("keys reached the word behind the sheet: %q -> %q", before, a.typingTyped)
+	}
+	// The scrim is the whole window; the sheet sits in the middle, so this
+	// point is on the page and not on the sheet. The retreat may already have
+	// played out inside the click's own settling, so only its end is asserted.
+	tt.ClickAt(20, 400)
+	if a.typingListOpen {
+		t.Fatal("a click on the page did not close the sheet")
+	}
+	time.Sleep(design.SheetExit + 20*time.Millisecond)
+	tt.Frame()
+	tt.Frame()
+	if a.typingListOpen || a.typingListClosing {
+		t.Fatal("the sheet did not finish leaving")
+	}
+	tt.Type("a")
+	tt.Frame()
+	if a.typingTyped != "a" {
+		t.Fatalf("the keyboard did not come back after the sheet: %q", a.typingTyped)
 	}
 }

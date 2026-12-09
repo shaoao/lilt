@@ -130,7 +130,25 @@ type App struct {
 	typingFocus     bool
 	typingStarted   time.Time
 	typingAdvanceAt time.Time
-	typingRunKeys   map[string]domain.TypingKey
+	// typingDir is which way the last prompt change went: 1 forward, -1 back.
+	// The word and the two neighbour cells slide in from that side.
+	typingDir     int
+	typingRunKeys map[string]domain.TypingKey
+	// typingListOpen is the round's word list: a sheet of every word in this
+	// sitting, with its own entrance and retreat. The retreat keeps the sheet
+	// on screen for its own duration, so the close is a motion, not a cut.
+	typingListOpen    bool
+	typingListClosing bool
+	typingListAt      time.Time
+	typingListCloseAt time.Time
+	// typingListFrames counts the frames the retreat has been drawn for. A
+	// frame that takes longer than the retreat itself must not skip it.
+	typingListFrames int
+	typingListScroll ui.ScrollState
+	// typingHint is the one line the footer borrows for a moment after a
+	// submission that did not match, so a wrong Enter says something back.
+	typingHint   string
+	typingHintAt time.Time
 	// typingRunWords is the same record by word, so the words that were
 	// missed can be offered again; typingRunWrong keeps this round's misses
 	// in the order they happened, for the result page.
