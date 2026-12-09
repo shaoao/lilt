@@ -149,6 +149,12 @@ type App struct {
 	exitCloseAt     time.Time
 	relQuery        string
 	relFilter       int
+	// The changelog is long and mostly history: it is built a batch at a
+	// time, and another batch arrives as the list nears its end. relKey is
+	// the query and filter the batch count belongs to.
+	relScroll ui.ScrollState
+	relShown  int
+	relKey    string
 
 	// navDir is which way the last page turn went: 1 forward, -1 back, 0
 	// for a tab or a return home. The page entrance reads it, so the

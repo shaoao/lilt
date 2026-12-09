@@ -2,6 +2,7 @@ package views
 
 import (
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -17,11 +18,11 @@ import (
 // turning the feature off returns the subtitles to plain type with nothing
 // left behind.
 
-// The eight colours, in the order of the levels. They mirror 词光's scale —
-// green for the first books, then teal, blue, violet, orange, red, magenta,
-// and grey for what no book holds — so a learner who knows one reads the
-// other. The light set is deep enough to read as a dot; the dark set is the
-// same hues lifted for a black page.
+// The eight colours, in the order of the levels. Green marks the first books,
+// then teal, blue, violet, orange, red, magenta, and grey for what no book
+// holds, so the ladder reads from easy to hard without a legend. The light
+// set is deep enough to read as a dot; the dark set is the same hues lifted
+// for a black page.
 var (
 	levelLight = [8]ui.Color{
 		ui.RGB(22, 163, 74),
@@ -56,7 +57,7 @@ func levelColor(tk design.Palette, level int) ui.Color {
 }
 
 // levelTint is the background a word wears: the level's colour at the weight
-// SubTap uses for its highlights, a wash that leaves the text itself alone.
+
 func levelTint(tk design.Palette, level int) ui.Color {
 	return withAlpha(levelColor(tk, level), pickFloat(0.15, 0.22, tk.Dark))
 }
@@ -140,7 +141,10 @@ func (a *App) listenLevelLine(c *ui.Context, tk design.Palette, line string, siz
 				text(c, plain, size, weight, col)
 				continue
 			}
-			w := ui.Box(c).Padding(1, 1).Radius(4)
+			// A word sits on its colour with room above and below it, so a
+			// sentence that wraps to a second line keeps the two rows of
+			// blocks apart instead of letting them touch.
+			w := ui.Box(c).Padding(2.5, 4).MarginBottom(2).Radius(5)
 			bg := ui.Transparent
 			if on && a.listenLevelOn(seg.Level) {
 				bg = levelTint(tk, seg.Level)
@@ -158,11 +162,15 @@ func (a *App) listenLevelLine(c *ui.Context, tk design.Palette, line string, siz
 }
 
 // listenWordCard is one word of the sentence as the panel shows it: the
-// headword and the whole of its meaning, which is allowed to take as many
-// lines as it needs.
+// headword, the whole of its meaning, and what the learning record already
+// knows about it, so the lesson and the word book tell one story.
 type listenWordCard struct {
 	Word string
 	Def  string
+	// Stage is how well the word is held, once it has been studied at all.
+	// Learned says whether to show it: a word never met is simply new here.
+	Stage   int
+	Learned bool
 }
 
 type listenWordGroup struct {
@@ -198,6 +206,12 @@ func (a *App) listenSentenceWords() []listenWordGroup {
 			if entry := domain.MustWord(seg.Word); entry.EN != "" {
 				card.Word = entry.EN
 				card.Def = strings.TrimSpace(entry.POS + " " + entry.ZH)
+				// The word book already knows this word, if the learner has
+				// met it: say how well it is held rather than starting over.
+				if known := a.Prog.Card(entry.EN); known.State != domain.StateNew {
+					card.Learned = true
+					card.Stage = known.Stage(time.Now())
+				}
 			}
 		}
 		if card.Def == "" {
@@ -354,14 +368,25 @@ func (a *App) listenWordsList(c *ui.Context, tk design.Palette, groups []listenW
 	})
 }
 
-// listenWordTile is one word: its headword, and the whole of its meaning
-// under it. The definition wraps to as many lines as it needs and the card
-// grows with it, because a meaning cut off halfway is worse than a tall card.
+// listenWordTile is one word: its headword with a way to hear it, how well it
+// is already held, and the whole of its meaning under it. The definition
+// wraps to as many lines as it needs and the card grows with it, because a
+// meaning cut off halfway is worse than a tall card.
 func (a *App) listenWordTile(c *ui.Context, tk design.Palette, w listenWordCard) {
-	box := ui.Column(c).FillWidth().Padding(10, 11).Radius(10).Gap(2).
+	box := ui.Column(c).FillWidth().Padding(10, 11).Radius(10).Gap(3).
 		Background(tk.Well)
 	box.Children(func() {
-		text(c, w.Word, design.SizeCallout, 650, tk.Text).FillWidth()
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(5).Children(func() {
+			text(c, w.Word, design.SizeCallout, 650, tk.Text)
+			if _, clicked := speakerButton(c, tk, 20); clicked {
+				a.say(w.Word)
+			}
+			ui.Spacer(c).Grow(1)
+			if w.Learned {
+				chip(c, tk, domain.StageNames[w.Stage], nil,
+					design.StageColor(tk.Dark, w.Stage), design.StageTint(tk.Dark, w.Stage))
+			}
+		})
 		if w.Def != "" {
 			text(c, w.Def, design.SizeCaption, 400, tk.Muted).FillWidth()
 		}

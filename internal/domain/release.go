@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.37"
+const Version = "0.1.38"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -48,6 +48,16 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.38",
+		Changes: []Change{
+			{"新功能", "听力生词卡片的单词后面可以直接点喇叭朗读；学过的词会显示当前掌握阶段，和学习记录连在一起。"},
+			{"优化", "字幕单词的背景色块上下留出呼吸空间，两行字幕不再挤在一起；播放页去掉离线按钮，只留生词开关。"},
+			{"优化", "模糊字幕下，鼠标停在某一句上会平滑显出这一句的内容，移开后重新模糊。"},
+			{"优化", "宽屏和全屏时，播放内容与生词面板作为一个整体居中，不再隔得很远。"},
+			{"优化", "更新记录按批加载，先显示最近的版本，向下滑动再继续加载更早内容。"},
+		},
+	},
 	{
 		Version: "0.1.37",
 		Changes: []Change{

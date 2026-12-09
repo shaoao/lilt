@@ -701,77 +701,83 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 		}
 	}
 
-	stage := ui.Row(c).Grow(1).Basis(0).MinHeight(0).FillWidth()
+	// The lesson and its word panel are one reading area: on a wide window
+	// the pair is centred together instead of the lesson floating in the
+	// middle and the panel stranded at the far edge.
+	stage := ui.Row(c).Grow(1).Basis(0).MinHeight(0).FillWidth().Justify(ui.Center)
 	stage.Children(func() {
-		// A wrapper owns the horizontal centring: inside a row, AlignSelf
-		// would centre the lesson vertically instead.
-		ui.Column(c).Grow(1).Basis(0).MinHeight(0).FillWidth().
-			AlignSelf(ui.Stretch).AlignItems(ui.Center).Children(func() {
-			ui.Column(c).Grow(1).Basis(0).MinHeight(0).MaxWidth(760).
-				FillWidth().PaddingX(28).PaddingTop(8).PaddingBottom(14).Gap(10).Children(func() {
+		work := ui.Row(c).Grow(1).Basis(0).MinHeight(0).MaxWidth(1200).
+			AlignSelf(ui.Stretch)
+		work.Children(func() {
+			// A wrapper owns the horizontal centring: inside a row, AlignSelf
+			// would centre the lesson vertically instead.
+			ui.Column(c).Grow(1).Basis(0).MinHeight(0).FillWidth().
+				AlignSelf(ui.Stretch).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).Basis(0).MinHeight(0).MaxWidth(760).
+					FillWidth().PaddingX(28).PaddingTop(8).PaddingBottom(14).Gap(10).Children(func() {
 
-				head := ui.Column(c).FillWidth().Gap(0)
-				head.Opacity(swapK)
-				head.Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-						ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
-							text(c, "第 "+itoa(hb.Number)+" 册 · "+hb.Title, design.SizeMicro, 600, tk.Faint)
-							text(c, hl.DisplayNumber()+"  "+hl.Title, design.SizeHeadline, 700, tk.Text).
-								MaxLines(1).Ellipsis("…")
+					head := ui.Column(c).FillWidth().Gap(0)
+					head.Opacity(swapK)
+					head.Children(func() {
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+							ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
+								text(c, "第 "+itoa(hb.Number)+" 册 · "+hb.Title, design.SizeMicro, 600, tk.Faint)
+								text(c, hl.DisplayNumber()+"  "+hl.Title, design.SizeHeadline, 700, tk.Text).
+									MaxLines(1).Ellipsis("…")
+							})
+							if listening.Has(hl.MP3) {
+								chip(c, tk, "已离线", lucide.BadgeCheck(), tk.Success, tk.SuccessTint)
+							}
+							pickIdx := a.listenLesson
+							if !a.listenSwapHold.IsZero() {
+								pickIdx = a.listenSwapFromLesson
+							}
+							a.listenLessonPickButton(c, tk, hb, pickIdx)
+							if a.Prog.Settings.ListenLevels {
+								wordsBtn, clicked := iconButton(c, tk, lucide.Bookmark(), 14, 30,
+									pick(tk.Muted, tk.Text, a.listenWordsOpen))
+								wordsBtn.Label("生词面板")
+								tip := "生词面板"
+								if a.listenWordsOpen {
+									tip = "隐藏生词面板"
+								}
+								smallTip(c, tk, wordsBtn, tip)
+								if clicked {
+									a.listenWordsOpen = !a.listenWordsOpen
+								}
+							}
 						})
-						if listening.Has(hl.MP3) {
-							chip(c, tk, "已离线", lucide.BadgeCheck(), tk.Success, tk.SuccessTint)
-						}
-						pickIdx := a.listenLesson
-						if !a.listenSwapHold.IsZero() {
-							pickIdx = a.listenSwapFromLesson
-						}
-						a.listenLessonPickButton(c, tk, hb, pickIdx)
-						if a.Prog.Settings.ListenLevels {
-							wordsBtn, clicked := iconButton(c, tk, lucide.Bookmark(), 14, 30,
-								pick(tk.Muted, tk.Text, a.listenWordsOpen))
-							wordsBtn.Label("生词面板")
-							tip := "生词面板"
-							if a.listenWordsOpen {
-								tip = "隐藏生词面板"
+					})
+
+					a.listenTransport(c, tk, ink)
+
+					body := ui.Column(c).Grow(1).Basis(0).MinHeight(0)
+					body.Opacity(swapK)
+					body.Children(func() {
+						if a.listenLoading {
+							// While a lesson is being swapped, the lesson on screen
+							// stays drawn under the fade; the download card would only
+							// flash between two lessons.
+							if a.listenSwapIn {
+								if len(a.listenLines) > 0 {
+									a.listenLyrics(c, tk, ink)
+								}
+							} else {
+								a.listenLoadingCard(c, tk, ink)
 							}
-							smallTip(c, tk, wordsBtn, tip)
-							if clicked {
-								a.listenWordsOpen = !a.listenWordsOpen
-							}
+						} else if a.listenErr != "" {
+							a.listenErrorCard(c, tk)
+						} else {
+							a.listenLyrics(c, tk, ink)
 						}
-						a.listenOfflineEntry(c, tk, 2)
 					})
 				})
-
-				a.listenTransport(c, tk, ink)
-
-				body := ui.Column(c).Grow(1).Basis(0).MinHeight(0)
-				body.Opacity(swapK)
-				body.Children(func() {
-					if a.listenLoading {
-						// While a lesson is being swapped, the lesson on screen
-						// stays drawn under the fade; the download card would only
-						// flash between two lessons.
-						if a.listenSwapIn {
-							if len(a.listenLines) > 0 {
-								a.listenLyrics(c, tk, ink)
-							}
-						} else {
-							a.listenLoadingCard(c, tk, ink)
-						}
-					} else if a.listenErr != "" {
-						a.listenErrorCard(c, tk)
-					} else {
-						a.listenLyrics(c, tk, ink)
-					}
-				})
 			})
+			// The collected words sit beside the lesson rather than over it: a
+			// learner can read a line and scan its words without the panel
+			// covering either.
+			a.listenWordsPanel(c, tk)
 		})
-		// The collected words sit beside the lesson rather than over it: a
-		// learner can read a line and scan its words without the panel
-		// covering either.
-		a.listenWordsPanel(c, tk)
 	})
 }
 
@@ -1351,14 +1357,15 @@ func (a *App) listenLyrics(c *ui.Context, tk design.Palette, ink listenInk) {
 				row := tap(c).Key("lyric:"+itoa(i)).FillWidth().
 					Padding(9, 12).Radius(8).Row().AlignItems(ui.Start).Gap(10).
 					Cursor(ui.CursorPointer)
-				if row.Hovered() && !on {
+				hovered := row.Hovered()
+				if hovered && !on {
 					row.Background(row.AnimateColor("bg", hoverWash(tk), design.Cross))
 				}
 				row.Children(func() {
 					ui.Box(c).Width(46).Shrink(0).PaddingTop(2).Children(func() {
 						text(c, clockOf(line.At), 10, 500, pick(ink.text(tk), tk.Faint, on))
 					})
-					a.listenLineBody(c, tk, ink, line, on, i, mode)
+					a.listenLineBody(c, tk, ink, line, on, hovered, i, mode)
 					// The mark reads the line rather than the first word,
 					// so it keeps a column at the middle of the row, not its
 					// top. The icon itself is drawn by the moving fill above.
@@ -1434,8 +1441,11 @@ func (a *App) listenTextFade(c *ui.Context) (int, float32) {
 // listenLineBody is a sentence in the subtitle mode the learner chose:
 // both languages, one of them, or blurred for listening practice. Every
 // English word is a place to look a word up, and switching to the blurred
-// reading fades and softens the line rather than snapping to it.
-func (a *App) listenLineBody(c *ui.Context, tk design.Palette, ink listenInk, line listening.Line, on bool, idx, mode int) {
+// reading fades and softens the line rather than snapping to it. A blurred
+// line the pointer rests on comes back into focus for as long as it rests
+// there, and softens again when the pointer moves on: the blur is a curtain
+// to peek behind, not a wall.
+func (a *App) listenLineBody(c *ui.Context, tk design.Palette, ink listenInk, line listening.Line, on, hover bool, idx, mode int) {
 	col := tk.Text
 	weight := 400
 	if on {
@@ -1448,8 +1458,13 @@ func (a *App) listenLineBody(c *ui.Context, tk design.Palette, ink listenInk, li
 	sub := pick(ink.text(tk), tk.Faint, on)
 
 	blurred := mode == listenTextBlur
-	blur := pickFloat(0, 4, blurred)
-	dim := pickFloat(1, 0.55, blurred)
+	// The resting state is the curtain; the hovered state is the line
+	// itself. One spring per property carries the line between them, so a
+	// pointer that arrives and leaves mid-motion is answered rather than
+	// restarted.
+	peek := blurred && hover
+	blur := pickFloat(4, 0, peek)
+	dim := pickFloat(0.55, 1, peek)
 	key := "lyricw:" + itoa(idx)
 	lookup := a.Prog.Settings.ListenLookup
 
@@ -1852,16 +1867,6 @@ func (a *App) applyListenLoad(r listenLoaded) {
 		}
 		r.player.SetPreservesPitch(true)
 		r.player.SetSpeed(a.listenSpeed)
-		// A lesson reopened after a trip to another page starts where it was
-		// left, so the subtitles and the audio agree from the first frame.
-		seek := time.Duration(0)
-		if a.listenResumeApply > 0 {
-			seek = a.listenResumeApply
-			a.listenPos = seek
-			a.listenLocked, a.listenFollowLine = -1, -1
-		}
-		a.listenResumeApply = 0
-		r.player.Seek(seek)
 		r.player.OnEnd(func() { a.listenEnded.Store(true) })
 		// Opening a lesson arrives paused. A lesson is something a learner
 		// sits down to, not a sound that starts at them.
@@ -1900,6 +1905,19 @@ func (a *App) applyListenLoad(r listenLoaded) {
 			a.listenTextAt = time.Time{}
 			a.listenWordsReset()
 		}
+	}
+	// A lesson reopened after a trip to another page starts where it was
+	// left. The seek comes after the subtitle branch has chosen its line, so
+	// a player that still reports the old position cannot pull the lesson
+	// back to the top.
+	if a.listenResumeApply > 0 && a.listenPlayer != nil {
+		pos := a.listenResumeApply
+		a.listenResumeApply = 0
+		a.listenPlayer.Seek(pos)
+		a.listenPos = pos
+		line := listenLineAt(a.listenLines, pos)
+		a.listenLocked, a.listenFollowLine = -1, line
+		a.listenScrollLine = -1
 	}
 }
 

@@ -22,9 +22,10 @@ const (
 	// releasePanelHeight is the sheet's height. A changelog with three
 	// sections per version needs the room.
 	releasePanelHeight = 740.0
-	// Every release is kept and listed. A version added at the top must
-	// never remove the ones before it: the record is a history, not only
-	// the news. The panel scrolls, so length costs nothing.
+	// releaseBatch is how many versions are built at a time. The list is a
+	// history, so it can be long; only what has been scrolled to is worth
+	// laying out.
+	releaseBatch = 12
 )
 
 // releasesPanel draws the update sheet over the settings page.
@@ -37,6 +38,7 @@ func (a *App) releasesPanel(c *ui.Context, tk design.Palette) {
 			a.relClosing = false
 			a.relQuery = ""
 			a.relFilter = 0
+			a.relShown, a.relKey = 0, ""
 			return
 		}
 		c.After(time.Until(a.relCloseAt.Add(design.SheetExit)))
@@ -49,6 +51,7 @@ func (a *App) releasesPanel(c *ui.Context, tk design.Palette) {
 		}
 		a.relOpen = false
 		a.relClosing, a.relCloseAt = true, time.Now()
+		a.relScroll.Y = 0
 		c.Invalidate()
 	}
 
@@ -94,7 +97,7 @@ func (a *App) releasesHead(c *ui.Context, tk design.Palette, close func()) {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
 				text(c, "更新记录", design.SizeHeadline, 700, tk.Text)
-				text(c, "全部 "+itoa(len(domain.Releases))+" 个版本 · 当前 "+
+				text(c, "每个阶段对使用有影响的改动 · 当前 "+
 					domain.Version, design.SizeCaption, 400, tk.Faint)
 			})
 			if _, clicked := iconButton(c, tk, lucide.X(), 16, 30, tk.Muted); clicked {
@@ -173,16 +176,35 @@ func (a *App) releasesList(c *ui.Context, tk design.Palette) {
 		return
 	}
 
-	ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).Children(func() {
+	// A new query or filter starts its own list, from the top. The rest of
+	// the history is built only as the list is read down towards it.
+	key := a.relQuery + "\x00" + itoa(a.relFilter)
+	if a.relKey != key {
+		a.relKey = key
+		a.relShown = releaseBatch
+		a.relScroll.Y = 0
+	}
+	shown := min(len(views), max(a.relShown, releaseBatch))
+
+	scroll := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.relScroll)
+	scroll.Children(func() {
 		ui.Column(c).FillWidth().Padding(0, 20, 8, 20).Gap(10).Children(func() {
-			for _, v := range views {
+			for _, v := range views[:shown] {
 				a.releaseCard(c, tk, v.release, v.entries)
 			}
 		})
 	})
+	if shown < len(views) && a.relScroll.MaxY > 0 &&
+		a.relScroll.Y >= a.relScroll.MaxY-480 {
+		a.relShown = shown + releaseBatch
+		c.Invalidate()
+	}
 	ui.Box(c).Shrink(0).Padding(0, 20, 14, 20).Children(func() {
-		text(c, "按新功能、优化、修复筛选，或直接搜一个词 · Esc 关闭",
-			design.SizeMicro, 400, tk.Faint)
+		hint := "按新功能、优化、修复筛选，或直接搜一个词 · Esc 关闭"
+		if shown < len(views) {
+			hint = "继续下滑，加载更早的更新 · 共 " + itoa(len(domain.Releases)) + " 个版本"
+		}
+		text(c, hint, design.SizeMicro, 400, tk.Faint)
 	})
 }
 

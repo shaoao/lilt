@@ -5,14 +5,31 @@ import (
 	"sync"
 )
 
-// The word levels a listening line can be coloured by.
+// The word levels a listening line is coloured by.
 //
-// The shelf already knows which book a word is taught from; a listener who
-// asks to see that is asking one question of each word in a sentence: which
-// book would I meet this in? The answer is the earliest book of the ladder
-// below that holds it. "Earliest" is the whole algorithm — a word in both a
-// junior and a GRE list is a junior word, because that is when a learner is
-// expected to have it.
+// The question is one question per word: which book would I meet this in?
+// The answer is the earliest book of the ladder below that holds it, and the
+// whole of the algorithm is these four steps:
+//
+//  1. Build the ladder index once, lazily: every headword of every graded
+//     book, lower-cased, mapped to that book's rung. Because the books are
+//     read in the order a learner meets them, the first book to claim a word
+//     keeps it — a word in both a junior and a GRE list is a junior word.
+//  2. Cut the line into tokens: letters and apostrophes are one word,
+//     everything else is the quiet run between words. A token of fewer than
+//     two letters is not classified at all: colouring every article turns the
+//     aid into confetti.
+//  3. Look the token up as written. If it is not there, fold it back the way
+//     the shelf's own lemmatizer does — "encodings" to "encoding", irregular
+//     forms, contractions — and try again, including one second layer for a
+//     form built on a form ("surprisingly" -> "surprising" -> "surprise").
+//     When two restorations are both real words (a short verb and the same
+//     verb with its last consonant doubled), the earlier rung wins.
+//  4. What is still unresolved is 超纲: a real word no graded book holds.
+//
+// The work is shaped for a frame that repaints while a lesson plays: the
+// index is built once per run, and a lesson's lines are cut once when the
+// lesson changes, never per frame. See Classify and Segments.
 const (
 	LevelJunior = iota
 	LevelSenior
