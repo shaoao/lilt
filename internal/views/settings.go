@@ -561,29 +561,29 @@ func (a *App) setData(c *ui.Context, tk design.Palette) {
 	})
 }
 
-// setAbout is the one place the app talks about itself: what it is built
-// from, and what changed in the build the learner is holding. A changelog in
-// the app, not only in the repository, because the app is what a learner
-// actually opens.
+// setAbout is the one place the app talks about itself: what it does, what it
+// is built on, and the way to the record. The record itself lives in its own
+// sheet — this is a card to read in a few seconds, not a changelog to scroll.
 func (a *App) setAbout(c *ui.Context, tk design.Palette) {
 	group(c, tk, "关于", func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			text(c, "Lilt", design.SizeBody, 600, tk.Text)
 			ui.Spacer(c).Grow(1)
-			text(c, domain.Version, design.SizeCaption, 500, tk.Faint)
+			text(c, domain.Version, design.SizeMicro, 500, tk.Faint)
 		})
-		text(c, "纯 Go 写成的英语课程：MyGo 画在 GPU 上，没有网页。",
+		text(c, "纯 Go 与 MyGo 的本地英语学习应用：课程、词书、复习和听力在同一扇窗里。",
 			design.SizeCaption, 400, tk.Muted)
-		text(c, "一本书就是一个 JSON 文件，也可以把自己的一本放进文件夹。",
-			design.SizeMicro, 400, tk.Faint)
-		text(c, "内置 "+itoa(len(domain.Dicts()))+" 本；更多词书在「词库 → 查看在线词库」里。",
-			design.SizeMicro, 400, tk.Faint)
-
-		rel := domain.Latest()
+		aboutLine(c, tk, "功能", "课程与词书 · 间隔复习 · 听力精听 · 生词分级 · 学习统计")
+		aboutLine(c, tk, "算法", "FSRS 记忆调度 · 难度平衡 · 词形还原分级 · 熟悉度跟随")
+		aboutLine(c, tk, "技术", "Go + MyGo GPU 渲染 · 本地 JSON 数据 · 音频与字幕离线缓存")
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			text(c, "更新内容 · "+rel.Title, design.SizeCaption, 600, tk.Muted)
+			text(c, "内置 "+itoa(len(domain.Dicts()))+" 本词书，也可以放入自己的 JSON 词书。",
+				design.SizeMicro, 400, tk.Faint).Grow(1)
+		})
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			text(c, "更新记录", design.SizeCaption, 500, tk.Muted)
 			ui.Spacer(c).Grow(1)
-			if _, clicked := tagButton(c, tk, "releases", "查看更新", lucide.ChevronRight()); clicked {
+			if _, clicked := tagButton(c, tk, "releases", "查看全部", lucide.ChevronRight()); clicked {
 				a.relOpen = true
 				a.relShownAt = time.Now()
 				a.relClosing = false
@@ -591,13 +591,16 @@ func (a *App) setAbout(c *ui.Context, tk design.Palette) {
 				a.relFilter = 0
 			}
 		})
-		ui.Column(c).FillWidth().Gap(6).Children(func() {
-			for _, ch := range rel.Entries() {
-				ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Start).Children(func() {
-					chip(c, tk, ch.Kind, nil, tk.Muted, tk.Well)
-					text(c, ch.Text, design.SizeCaption, 400, tk.Text)
-				})
-			}
+	})
+}
+
+// aboutLine is one labelled fact: a quiet key on the left, one readable line
+// on the right. It lets the card say three things without three headings.
+func aboutLine(c *ui.Context, tk design.Palette, label, body string) {
+	ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(10).Children(func() {
+		ui.Box(c).Width(32).Shrink(0).PaddingTop(1).Children(func() {
+			text(c, label, design.SizeMicro, 600, tk.Faint)
 		})
+		text(c, body, design.SizeCaption, 400, tk.Muted).Grow(1)
 	})
 }

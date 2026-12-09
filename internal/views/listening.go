@@ -1458,13 +1458,15 @@ func (a *App) listenLineBody(c *ui.Context, tk design.Palette, ink listenInk, li
 	sub := pick(ink.text(tk), tk.Faint, on)
 
 	blurred := mode == listenTextBlur
-	// The resting state is the curtain; the hovered state is the line
-	// itself. One spring per property carries the line between them, so a
-	// pointer that arrives and leaves mid-motion is answered rather than
-	// restarted.
-	peek := blurred && hover
-	blur := pickFloat(4, 0, peek)
-	dim := pickFloat(0.55, 1, peek)
+	// Only the blurred reading has anything to soften: every other mode is
+	// already plain type. Within the blurred reading, the resting state is
+	// the curtain and the hovered state is the line itself.
+	blur := float32(0)
+	dim := float32(1)
+	if blurred {
+		blur = pickFloat(4, 0, hover)
+		dim = pickFloat(0.55, 1, hover)
+	}
 	key := "lyricw:" + itoa(idx)
 	lookup := a.Prog.Settings.ListenLookup
 

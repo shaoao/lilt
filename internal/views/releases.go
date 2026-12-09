@@ -214,6 +214,10 @@ func (a *App) releaseCard(c *ui.Context, tk design.Palette, r domain.Release, en
 	box.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			chip(c, tk, r.Version, nil, tk.AccentText, tk.Accent)
+			ui.Spacer(c).Grow(1)
+			if r.Date != "" {
+				text(c, r.Date, design.SizeMicro, 400, tk.Faint)
+			}
 		})
 		for _, kind := range domain.ReleaseKinds {
 			var lines []string

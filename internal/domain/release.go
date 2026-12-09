@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.38"
+const Version = "0.1.39"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -19,7 +19,10 @@ type Change struct {
 // Release is one round of work worth telling a learner about.
 type Release struct {
 	Version string
-	Title   string
+	// Date is the day the build went out, written as it is read: a learner
+	// looking for "when did this change" should not have to decode it.
+	Date  string
+	Title string
 	// Category is kept for the older releases, whose lines were not
 	// tagged one by one.
 	Category string
@@ -49,17 +52,28 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
 	{
-		Version: "0.1.38",
+		Version: "0.1.39",
+		Date:    "2026-12-09",
 		Changes: []Change{
-			{"新功能", "听力生词卡片的单词后面可以直接点喇叭朗读；学过的词会显示当前掌握阶段，和学习记录连在一起。"},
-			{"优化", "字幕单词的背景色块上下留出呼吸空间，两行字幕不再挤在一起；播放页去掉离线按钮，只留生词开关。"},
-			{"优化", "模糊字幕下，鼠标停在某一句上会平滑显出这一句的内容，移开后重新模糊。"},
-			{"优化", "宽屏和全屏时，播放内容与生词面板作为一个整体居中，不再隔得很远。"},
-			{"优化", "更新记录按批加载，先显示最近的版本，向下滑动再继续加载更早内容。"},
+			{"修复", "只在模糊字幕下悬浮才显出文字，双语等模式不再发虚。"},
+			{"修复", "从听力进入我的或设置时，顶栏保持听力的样子。"},
+			{"优化", "更新记录标注日期，文案更短。"},
+			{"优化", "关于页改为功能介绍，更新列表收进独立窗口。"},
+		},
+	},
+	{
+		Version: "0.1.38",
+		Date:    "2026-12-09",
+		Changes: []Change{
+			{"新功能", "生词卡片可直接朗读；学过的词显示掌握阶段。"},
+			{"优化", "字幕色块增加上下间距；播放页只留生词开关。"},
+			{"优化", "模糊字幕下悬浮某句平滑看清；宽屏下面板与歌词整体居中。"},
+			{"优化", "更新记录按批加载，并标注日期。"},
 		},
 	},
 	{
 		Version: "0.1.37",
+		Date:    "2026-12-09",
 		Changes: []Change{
 			{"新功能", "听力生词面板：自动列出正在听的一句的全部单词，按词书级别分组，级别可点选筛选。"},
 			{"优化", "字幕只给当前句的单词加级别背景色，文字颜色不变；生词卡片不再截断，完整换行显示释义。"},
@@ -69,6 +83,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.36",
+		Date:    "2026-12-09",
 		Changes: []Change{
 			{"新功能", "听力词库分级：字幕按词书难度着色，点单词收进生词面板。"},
 			{"优化", "浅色下顶部标签、角落按钮与播放控件统一了悬浮底色。"},
@@ -77,6 +92,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.35",
+		Date:    "2026-12-09",
 		Changes: []Change{
 			{"新功能", "学习路径按难度重排：每课以简单词开场，大部分好掌握，少量偏难。"},
 			{"新功能", "复习前先给出计划：这一次多少词、分几轮、大约几分钟。"},
@@ -86,6 +102,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.34",
+		Date:    "2026-12-08",
 		Changes: []Change{
 			{"新功能", "本书循环播完一课，自动接着播下一课。"},
 			{"优化", "浅色下顶部小图标按钮也有了悬浮底色。"},
@@ -94,6 +111,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.33",
+		Date:    "2026-12-08",
 		Changes: []Change{
 			{"优化", "字幕切换改为整块淡出淡入。"},
 			{"优化", "上一课 / 下一课改为两端缓动的渐隐渐显，在最暗处换课。"},
@@ -104,6 +122,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.28",
+		Date:    "2026-12-08",
 		Title:   "播放页的过渡",
 		Changes: []Change{
 			{"优化", "暗色下「正在学 / 已下载」的选中段有了更亮的一层底和细边，不再和未选中的那段混在一起。"},
@@ -117,6 +136,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.27",
+		Date:    "2026-12-08",
 		Title:   "在线词库的返回",
 		Changes: []Change{
 			{"修复", "从词库进入在线词库后，左上角本该是返回箭头，却被当成了应用切换器。现在书架、词表、管理页都有返回，一步退出到词库。"},
@@ -125,6 +145,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.26",
+		Date:    "2026-12-08",
 		Title:   "离线内容的手感",
 		Changes: []Change{
 			{"优化", "在线词库的管理页和一本书的词表都留了页内返回按钮，Esc 也能逐层退回：词表 → 管理 → 词库页。"},
@@ -137,6 +158,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.25",
+		Date:    "2026-12-08",
 		Title:   "从哪里离开，就从哪里回来",
 		Changes: []Change{
 			{"新功能", "应用会记住离开时的那一页：从听力关掉，下次打开还是听力；单元、词书、统计、设置这些页也一样，听力还会回到离开时所在的那一册。"},
@@ -147,6 +169,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.24",
+		Date:    "2026-12-08",
 		Title:   "更顺手的离线内容",
 		Changes: []Change{
 			{"新功能", "离线内容的每一课都多了一个「学习」按钮，点一下就从这一课直接进入播放页，页面按进入的方向过渡，不用先回书架再找。"},
@@ -161,6 +184,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.23",
+		Date:    "2026-12-08",
 		Title:   "离线内容，一目了然",
 		Changes: []Change{
 			{"新功能", "新的一页「离线内容」：按册分组列出下载过的课次、每课和每册的占用空间，以及这台 Mac 上一共用了多少硬盘；汇总里的分册色条一眼看出各册占比，还可以在这里补下剩余课次，或按课、按册删除。"},
@@ -174,6 +198,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.22",
+		Date:    "2026-12-08",
 		Title:   "听得更顺，查得更快",
 		Changes: []Change{
 			{"新功能", "播放页的字幕可以查词了：鼠标停在英文单词上，就和学习页一样弹出释义卡片；模糊模式下不触发，保持听力练习。"},
@@ -188,6 +213,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.21",
+		Date:    "2026-12-08",
 		Title:   "更顺手的听力",
 		Changes: []Change{
 			{"新功能", "播放页有了课次列表：右上角「课次」打开整册的课，当前课高亮、已下载的带勾，换课不用再回书架。"},
@@ -204,6 +230,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.20",
+		Date:    "2026-12-08",
 		Title:   "双语与更顺手的听力",
 		Changes: []Change{
 			{"新功能", "听力有了中英对照：每一句下面都有中文，字幕可以切「双语 / 英文 / 中文 / 模糊内容」，模糊模式适合先听再看。"},
@@ -215,6 +242,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.19",
+		Date:    "2026-12-08",
 		Title:   "听力与切换",
 		Changes: []Change{
 			{"新功能", "新增「听力」：新概念英语全四册（276 课，美音），按册选课，逐句点读、跟读、倍速、单句循环和自动下一课都在一页里，封面随册换色。"},
@@ -225,6 +253,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.18",
+		Date:    "2026-12-07",
 		Title:   "边框与圆角",
 		Changes: []Change{
 			{"修复", "在线词库、更新日志、全部单词和退出确认的弹层去掉了发亮的白边（浅色下是黑边），边框回到和卡片一致的细线。"},
@@ -234,6 +263,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.17",
+		Date:    "2026-12-07",
 		Title:   "补好这一版的缝",
 		Changes: []Change{
 			{"修复", "页面不再闪动：入场改回按元素记忆，滚动、悬停或窗口空闲后重绘都不会让整页重新淡入。"},
@@ -243,6 +273,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.16",
+		Date:    "2026-12-07",
 		Title:   "更清楚的书架",
 		Changes: []Change{
 			{"新功能", "词库页重新排了：正在学是一张单独的大卡，带进度环和下一课；然后是最近在学的三本，再是常用，最后是「我的」。每一段的标题前都有一盏不同颜色的小灯。"},
@@ -256,6 +287,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.15",
+		Date:    "2026-12-07",
 		Title:   "正在学与管理",
 		Changes: []Change{
 			{"新功能", "在线词库新增「管理」页：正在学的书、已下载的书、还有每天想学多少词，都在一页里；进入和返回有滑动过渡。"},
@@ -272,6 +304,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.14",
+		Date:    "2026-12-07",
 		Title:   "书架与标签",
 		Changes: []Change{
 			{"新功能", "在线词库开始管理每一本书的进度：中途换到别的书，之前那本会标成「已学 23%」，随时可以回来接着学。"},
@@ -285,6 +318,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.13",
+		Date:    "2026-12-07",
 		Title:   "在线词库",
 		Changes: []Change{
 			{"新功能", "词库页新增「在线词库」：194 本词书（约 27.6 万词、61 MB）从 CDN 按需加载，可搜索、按分类筛选。"},
@@ -299,6 +333,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.12",
+		Date:    "2026-12-07",
 		Title:   "更顺的细节",
 		Changes: []Change{
 			{"优化", "复习卡片重做：去掉星星和提示，卡片上直接写着词性、到期状态、例句和掌握程度。"},
@@ -314,6 +349,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.11",
+		Date:    "2026-12-07",
 		Title:   "顺手的细节",
 		Changes: []Change{
 			{"修复", "同一单词在例句里多处同时高亮的问题修复了，只点亮指针下的那一个，并且只变色，不再加下划线。"},
@@ -329,6 +365,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.10",
+		Date:    "2026-12-06",
 		Title:   "顺手的一课",
 		Changes: []Change{
 			{"优化", "造句题不再显示虚线占位，词片从点下的位置滑到句子里，拖动换位跟着光标走。"},
@@ -344,6 +381,7 @@ var Releases = []Release{
 	},
 	{
 		Version: "0.1.9",
+		Date:    "2026-12-06",
 		Title:   "更多题型，更像玩",
 		Changes: []Change{
 			{"新功能", "题型测试页：一次生成全部题型，也可以逐种试玩，不计入学习记录。"},

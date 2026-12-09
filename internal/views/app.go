@@ -105,6 +105,12 @@ type App struct {
 
 	screen Screen
 
+	// listenCtx marks a shared page — 我的, 设置 — as reached from 听力
+	// rather than from the word path. The top bar then keeps the listening
+	// name where the word-book tabs would be, so a learner can tell which
+	// app the page belongs to and the way back leads there.
+	listenCtx bool
+
 	sess   *domain.Session
 	result *Result
 
@@ -848,9 +854,11 @@ func (a *App) topBar(c *ui.Context, tk design.Palette) {
 
 	ui.Spacer(c).Grow(1)
 
-	if a.screen == ScreenListening {
+	if a.screen == ScreenListening || a.listenCtx {
 		// 听力 is a second app in the same window: its own name sits where
-		// the word-book tabs would be, and the switcher is the way back.
+		// the word-book tabs would be, and the switcher is the way back. A
+		// shared page entered from 听力 keeps that name, so the same 设置
+		// does not look like it belongs to the other app.
 		pill(c, tk, "听力 · 新概念英语", lucide.Headphones(), tk.Muted, tk.Well)
 	} else {
 		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
@@ -1093,7 +1101,7 @@ func (a *App) avatarButton(c *ui.Context, tk design.Palette) {
 		text(c, initial(a.Prog.Settings.Name), 12, 700, tk.AccentText)
 	})
 	if b.Clicked() {
-		a.goTo(ScreenProfile)
+		a.openShared(ScreenProfile)
 	}
 }
 
@@ -1122,8 +1130,19 @@ func (a *App) gearButton(c *ui.Context, tk design.Palette) {
 		g.Rotate(g.AnimateTo("turn", turn, design.Snap))
 	})
 	if b.Clicked() {
-		a.goTo(ScreenSettings)
+		a.openShared(ScreenSettings)
 	}
+}
+
+// openShared opens 我的 or 设置 from wherever the learner is, remembering
+// which app the page belongs to: entered from 听力, the top bar keeps the
+// listening name and the way back; entered from the word path, it keeps the
+// four tabs.
+func (a *App) openShared(s Screen) {
+	fromListening := a.screen == ScreenListening
+	fromShared := a.screen == ScreenProfile || a.screen == ScreenSettings
+	a.listenCtx = fromListening || (a.listenCtx && fromShared)
+	a.goTo(s)
 }
 
 // navItem is one page's name. The chosen one is ink and heavier, with a
@@ -1204,6 +1223,7 @@ func (a *App) tabTo(s Screen) {
 	a.screen = s
 	a.hist = nil
 	a.navDir = 0
+	a.listenCtx = false
 	a.releasePage()
 }
 
@@ -1222,10 +1242,14 @@ func (a *App) goTo(s Screen) {
 	}
 	a.screen = s
 	a.navDir = 1
+	if s != ScreenProfile && s != ScreenSettings {
+		a.listenCtx = false
+	}
 	a.releasePage()
 	if s == ScreenListening {
 		a.listenView = 0
 		a.listenDir = 1
+		a.listenCtx = false
 	}
 }
 
@@ -1240,6 +1264,9 @@ func (a *App) back() {
 	a.screen = a.hist[len(a.hist)-1]
 	a.hist = a.hist[:len(a.hist)-1]
 	a.navDir = -1
+	if a.screen != ScreenProfile && a.screen != ScreenSettings {
+		a.listenCtx = false
+	}
 	a.releasePage()
 }
 
@@ -1251,6 +1278,7 @@ func (a *App) goHome() {
 	a.screen = ScreenHome
 	a.hist = nil
 	a.navDir = 0
+	a.listenCtx = false
 	a.resetDeck()
 	a.releasePage()
 }
