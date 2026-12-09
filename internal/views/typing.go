@@ -9,7 +9,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
@@ -1435,8 +1434,10 @@ func (a *App) typingCloseList(c *ui.Context) {
 
 // typingWordsSheet is the round's own dictionary: every prompt of this
 // sitting with the word, the sound, the meaning and the example, the current
-// one marked. It rises over the page and leaves the same way, and any click
-// outside it closes it.
+// one marked. It is an inspector, not a dialog: flush to the right edge of
+// the window, full height, rounded only on the side it opens from. It slides
+// in from that edge, leaves the same way, and a click on the page closes it
+// without a veil over the word being typed.
 func (a *App) typingWordsSheet(c *ui.Context, tk design.Palette) {
 	if !a.typingListOpen && !a.typingListClosing {
 		return
@@ -1454,33 +1455,34 @@ func (a *App) typingWordsSheet(c *ui.Context, tk design.Palette) {
 		c.After(time.Until(a.typingListCloseAt.Add(design.SheetExit)))
 	}
 	close := func() { a.typingCloseList(c) }
-	winW, winH := c.Size()
-	width := min(float32(600), winW-40)
-	height := min(float32(640), winH-72)
+	winW, _ := c.Size()
+	width := min(float32(380), winW-24)
+	k := windowIn(a.typingListAt, a.typingListCloseAt, a.typingListClosing)
 
+	// The only thing the page loses while the panel is up is the click: the
+	// round stays lit and readable behind the list.
 	ui.Overlay(c, func() {
 		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
-		back.Material(glass.Blur{Radius: 18})
-		alpha := float32(1)
-		if a.typingListClosing {
-			alpha = 0
-		}
-		back.Opacity(back.AnimateTo("ofade", alpha, design.Cross))
 		if !a.typingListClosing {
 			back.OnClick(close)
 		}
 	})
 	ui.Overlay(c, func() {
-		sheet := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().PassThrough()
-		sheet.Children(func() {
-			panel := ui.Column(c).Width(width).Height(height).
-				Radius(design.RadiusPanel).Modal()
-			panel.OnClick(func() {})
-			if a.typingListClosing {
-				panel.PassThrough()
-			}
-			k := windowIn(a.typingListAt, a.typingListCloseAt, a.typingListClosing)
-			windowLook(c, tk, panel, k, func() {
+		panel := ui.Column(c).Absolute().Right(0).Top(0).Bottom(0).Width(width).
+			Radius(18, 0, 0, 18).Modal()
+		panel.OnClick(func() {})
+		if a.typingListClosing {
+			panel.PassThrough()
+		}
+		windowSurface(c, tk, panel, k)
+		// Home is flush with the edge; as k falls the panel travels past it,
+		// far enough that its wide shadow clears the window too. It stays
+		// opaque on the way: an inspector is a solid surface moving, not a
+		// sheet dissolving over the page.
+		panel.Opacity(1).Translate((width+120)*(1-k), 0)
+		panel.Children(func() {
+			inner := ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0)
+			inner.Children(func() {
 				a.typingWordsHead(c, tk, close)
 				a.typingWordsList(c, tk)
 			})
@@ -1488,22 +1490,23 @@ func (a *App) typingWordsSheet(c *ui.Context, tk design.Palette) {
 	})
 }
 
-// typingWordsHead is the sheet's title and the one line that says what is in
+// typingWordsHead is the panel's title and the one line that says what is in
 // it, with the door back out on the right.
 func (a *App) typingWordsHead(c *ui.Context, tk design.Palette, close func()) {
-	ui.Column(c).Shrink(0).Padding(20, 20, 12, 20).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
+	ui.Column(c).Shrink(0).Padding(22, 20, 16, 20).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
 				text(c, "本组词", design.SizeHeadline, 700, tk.Text)
-				text(c, "共 "+itoa(len(a.typingQueue))+" 个 · 当前第 "+
+				text(c, itoa(len(a.typingQueue))+" 个词 · 正在打第 "+
 					itoa(a.typingIdx+1)+" 个",
 					design.SizeCaption, 400, tk.Faint)
 			})
-			if _, clicked := iconButton(c, tk, lucide.X(), 16, 30, tk.Muted); clicked {
+			if _, clicked := iconButton(c, tk, lucide.X(), 15, 28, tk.Muted); clicked {
 				close()
 			}
 		})
 	})
+	a.typingPanelRule(c, tk)
 }
 
 // typingWordsList is every prompt of the sitting, in order, the current one
@@ -1512,16 +1515,28 @@ func (a *App) typingWordsList(c *ui.Context, tk design.Palette) {
 	scroll := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
 		TrackScroll(&a.typingListScroll)
 	scroll.Children(func() {
-		ui.Column(c).FillWidth().Padding(0, 16, 6, 16).Gap(2).Children(func() {
+		ui.Column(c).FillWidth().Children(func() {
 			for i, item := range a.typingQueue {
+				if i > 0 {
+					ui.Box(c).PaddingX(20).Children(func() {
+						ui.Box(c).Height(1).FillWidth().Background(tk.Border)
+					})
+				}
 				a.typingWordsRow(c, tk, i, item)
 			}
 		})
 	})
-	ui.Box(c).Shrink(0).Padding(0, 20, 12, 20).Children(func() {
+	a.typingPanelRule(c, tk)
+	ui.Box(c).Shrink(0).Padding(13, 20, 15, 20).Children(func() {
 		text(c, "点击空白处或右上角按钮关闭",
 			design.SizeMicro, 400, tk.Faint)
 	})
+}
+
+// typingPanelRule is the hairline that separates the panel's head, list and
+// foot, drawn edge to edge as an inspector's are.
+func (a *App) typingPanelRule(c *ui.Context, tk design.Palette) {
+	ui.Box(c).Shrink(0).Height(1).FillWidth().Background(tk.Border)
 }
 
 // typingWordsRow is one word of the sitting: its place, the word, the sound,
@@ -1529,14 +1544,14 @@ func (a *App) typingWordsList(c *ui.Context, tk design.Palette) {
 // reading, and the round behind it is still the exercise.
 func (a *App) typingWordsRow(c *ui.Context, tk design.Palette, i int, item typingItem) {
 	cur := i == a.typingIdx
-	row := ui.Column(c).FillWidth().Padding(11, 12, 11, 12).Radius(11).Gap(3)
+	row := ui.Column(c).FillWidth().Padding(12, 20, 13, 20).Gap(2)
 	if cur {
-		row.Background(withAlpha(tk.Accent, 0.10))
+		row.Background(withAlpha(tk.Accent, 0.09))
 	}
 	typingRowIn(c, row, a.typingListAt, i, a.typingListClosing)
 	row.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Box(c).Width(18).Shrink(0).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Children(func() {
+			ui.Box(c).Width(16).Shrink(0).Children(func() {
 				text(c, itoa(i+1), design.SizeMicro, 500, tk.Faint)
 			})
 			word := item.Word
@@ -1546,30 +1561,36 @@ func (a *App) typingWordsRow(c *ui.Context, tk design.Palette, i int, item typin
 			text(c, word, design.SizeBody, 650, pickColor(cur, tk.Accent, tk.Text)).
 				MaxLines(1).Ellipsis("…")
 			if item.IPA != "" {
-				text(c, "["+item.IPA+"]", design.SizeMicro, 400, tk.Faint)
+				text(c, "["+item.IPA+"]", design.SizeMicro, 400, tk.Faint).
+					MaxLines(1).Ellipsis("…")
 			}
 			ui.Spacer(c).Grow(1)
 			if cur {
 				chip(c, tk, "当前", nil, tk.Accent, withAlpha(tk.Accent, 0.14))
 			}
 		})
-		if item.Gloss != "" {
-			text(c, item.Gloss, design.SizeCaption, 400, tk.Muted).
-				MaxLines(1).Ellipsis("…")
-		}
-		if item.Example != "" && item.Example != item.Word {
-			text(c, item.Example, design.SizeCaption, 400, tk.Text).
-				MaxLines(2).Ellipsis("…")
-			if item.ExampleZH != "" {
-				text(c, item.ExampleZH, design.SizeMicro, 400, tk.Faint).
+		// The meaning and the example line up under the word rather than
+		// under the number, which keeps the column of text one block.
+		body := ui.Column(c).FillWidth().PaddingLeft(23).Gap(2)
+		body.Children(func() {
+			if item.Gloss != "" {
+				text(c, item.Gloss, design.SizeCaption, 400, tk.Muted).
 					MaxLines(2).Ellipsis("…")
 			}
-		}
+			if item.Example != "" && item.Example != item.Word {
+				text(c, item.Example, design.SizeCaption, 400, tk.Text).
+					MaxLines(2).Ellipsis("…")
+				if item.ExampleZH != "" {
+					text(c, item.ExampleZH, design.SizeMicro, 400, tk.Faint).
+						MaxLines(2).Ellipsis("…")
+				}
+			}
+		})
 	})
 }
 
 // typingRowIn unrolls the list: each row waits a beat behind the one above
-// it, so the sheet lays itself out rather than appearing all at once.
+// it, so the panel lays itself out rather than appearing all at once.
 func typingRowIn(c *ui.Context, e ui.Element, shownAt time.Time, i int, closing bool) {
 	if closing || design.Still() || shownAt.IsZero() {
 		return
