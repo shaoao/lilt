@@ -45,7 +45,7 @@ func (a *App) today(c *ui.Context, tk design.Palette) {
 					lesson, _ := domain.LessonByID(nextID)
 					unit := unitOf(lesson)
 					text(c, lesson.Title, design.SizeHeadline, 700, tk.Text)
-					text(c, unit.Title+" · "+itoa(len(lesson.Words))+" 个词",
+					text(c, unit.Title+" · "+unit.Stage+" · "+itoa(len(lesson.Words))+" 个词",
 						design.SizeCallout, 400, tk.Muted)
 				}
 				// The row only exists once there is something to say. A
