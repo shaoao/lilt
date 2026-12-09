@@ -143,7 +143,7 @@ func (a *App) path(c *ui.Context, tk design.Palette) {
 			b := ui.ButtonBase(c).Key("books").Height(30).PaddingX(10).Radius(9).
 				Row().AlignItems(ui.Center).Gap(6).Cursor(ui.CursorPointer)
 			if b.Hovered() {
-				b.Background(b.AnimateColor("bg", tk.Surface, design.Cross))
+				b.Background(b.AnimateColor("bg", hoverFill(tk), design.Cross))
 			}
 			smallTip(c, tk, b, "词库")
 			b.Label("词库")
@@ -184,7 +184,7 @@ func (a *App) unitCard(c *ui.Context, tk design.Palette, u domain.Unit, done, to
 	}
 	row.Background(row.AnimateColor("bg", bg, design.Cross))
 	if row.Hovered() {
-		row.Background(row.AnimateColor("bg", tk.Raised, design.Cross))
+		row.Background(row.AnimateColor("bg", hoverFill(tk), design.Cross))
 	}
 	pressPose(row)
 

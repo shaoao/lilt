@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/audio"
@@ -14,6 +15,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
 	"lilt/internal/design"
+	"lilt/internal/domain"
 	"lilt/internal/listening"
 )
 
@@ -463,7 +465,7 @@ func (a *App) listenDownloadButton(c *ui.Context, tk design.Palette, b listening
 		Radius(9).Row().AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer)
 	btn.Label(label)
 	if btn.Hovered() && !done && !downloading {
-		bg = tk.Raised
+		bg = hoverWash(tk)
 	}
 	btn.Background(btn.AnimateColor("bg", bg, design.Cross))
 	pressPose(btn)
@@ -614,6 +616,10 @@ func (a *App) listenSwapTick(c *ui.Context) {
 	a.listenLyricScroll.Y = 0
 	a.listenTextShown = a.listenText
 	a.listenTextAt = time.Time{}
+	// The collected words belonged to the lesson being left; the new lesson
+	// starts with an empty list and its own cut of the text.
+	a.listenPickClear()
+	a.listenSegs = nil
 	// Start the fade back up from the bottom, wherever the clock has got to.
 	a.listenSwapAt = time.Now().Add(-170 * time.Millisecond)
 	a.listenSwapIn = false
@@ -632,6 +638,9 @@ func (a *App) listenSwapTick(c *ui.Context) {
 // only there to tell a learner which lesson it is.
 func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 	a.listenSwapTick(c)
+	// Each frame starts with no word having claimed the click; the word layer
+	// sets it while the rows below are being built.
+	a.listenPickFrame = false
 	b, ok := listening.BookByNumber(a.listenBook)
 	if !ok {
 		a.listenView = 0
@@ -696,52 +705,72 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 		}
 	}
 
-	ui.Column(c).Grow(1).Basis(0).MinHeight(0).MaxWidth(760).AlignSelf(ui.Center).
-		FillWidth().PaddingX(28).PaddingTop(8).PaddingBottom(14).Gap(10).Children(func() {
+	stage := ui.Row(c).Grow(1).Basis(0).MinHeight(0).FillWidth()
+	stage.Children(func() {
+		// A wrapper owns the horizontal centring: inside a row, AlignSelf
+		// would centre the lesson vertically instead.
+		ui.Column(c).Grow(1).Basis(0).MinHeight(0).FillWidth().
+			AlignSelf(ui.Stretch).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).MinHeight(0).MaxWidth(760).
+				FillWidth().PaddingX(28).PaddingTop(8).PaddingBottom(14).Gap(10).Children(func() {
 
-		head := ui.Column(c).FillWidth().Gap(0)
-		head.Opacity(swapK)
-		head.Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-				ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
-					text(c, "第 "+itoa(hb.Number)+" 册 · "+hb.Title, design.SizeMicro, 600, tk.Faint)
-					text(c, hl.DisplayNumber()+"  "+hl.Title, design.SizeHeadline, 700, tk.Text).
-						MaxLines(1).Ellipsis("…")
+				head := ui.Column(c).FillWidth().Gap(0)
+				head.Opacity(swapK)
+				head.Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+						ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
+							text(c, "第 "+itoa(hb.Number)+" 册 · "+hb.Title, design.SizeMicro, 600, tk.Faint)
+							text(c, hl.DisplayNumber()+"  "+hl.Title, design.SizeHeadline, 700, tk.Text).
+								MaxLines(1).Ellipsis("…")
+						})
+						if listening.Has(hl.MP3) {
+							chip(c, tk, "已离线", lucide.BadgeCheck(), tk.Success, tk.SuccessTint)
+						}
+						pickIdx := a.listenLesson
+						if !a.listenSwapHold.IsZero() {
+							pickIdx = a.listenSwapFromLesson
+						}
+						a.listenLessonPickButton(c, tk, hb, pickIdx)
+						if a.Prog.Settings.ListenLevels && len(a.listenPicked) > 0 {
+							wordsBtn, clicked := iconButton(c, tk, lucide.Bookmark(), 14, 30, tk.Muted)
+							wordsBtn.Label("生词")
+							smallTip(c, tk, wordsBtn, "生词 "+itoa(len(a.listenPicked)))
+							if clicked {
+								a.listenWordsOpen = !a.listenWordsOpen
+							}
+						}
+						a.listenOfflineEntry(c, tk, 2)
+					})
 				})
-				if listening.Has(hl.MP3) {
-					chip(c, tk, "已离线", lucide.BadgeCheck(), tk.Success, tk.SuccessTint)
-				}
-				pickIdx := a.listenLesson
-				if !a.listenSwapHold.IsZero() {
-					pickIdx = a.listenSwapFromLesson
-				}
-				a.listenLessonPickButton(c, tk, hb, pickIdx)
-				a.listenOfflineEntry(c, tk, 2)
-			})
-		})
 
-		a.listenTransport(c, tk, ink)
+				a.listenTransport(c, tk, ink)
 
-		body := ui.Column(c).Grow(1).Basis(0).MinHeight(0)
-		body.Opacity(swapK)
-		body.Children(func() {
-			if a.listenLoading {
-				// While a lesson is being swapped, the lesson on screen
-				// stays drawn under the fade; the download card would only
-				// flash between two lessons.
-				if a.listenSwapIn {
-					if len(a.listenLines) > 0 {
+				body := ui.Column(c).Grow(1).Basis(0).MinHeight(0)
+				body.Opacity(swapK)
+				body.Children(func() {
+					if a.listenLoading {
+						// While a lesson is being swapped, the lesson on screen
+						// stays drawn under the fade; the download card would only
+						// flash between two lessons.
+						if a.listenSwapIn {
+							if len(a.listenLines) > 0 {
+								a.listenLyrics(c, tk, ink)
+							}
+						} else {
+							a.listenLoadingCard(c, tk, ink)
+						}
+					} else if a.listenErr != "" {
+						a.listenErrorCard(c, tk)
+					} else {
 						a.listenLyrics(c, tk, ink)
 					}
-				} else {
-					a.listenLoadingCard(c, tk, ink)
-				}
-			} else if a.listenErr != "" {
-				a.listenErrorCard(c, tk)
-			} else {
-				a.listenLyrics(c, tk, ink)
-			}
+				})
+			})
 		})
+		// The collected words sit beside the lesson rather than over it: a
+		// learner can read a line and scan its words without the panel
+		// covering either.
+		a.listenWordsPanel(c, tk)
 	})
 }
 
@@ -756,7 +785,7 @@ func (a *App) listenLessonPickButton(c *ui.Context, tk design.Palette, b listeni
 	if open {
 		bg = tk.Raised
 	} else if btn.Hovered() {
-		bg = tk.Raised
+		bg = hoverWash(tk)
 	}
 	btn.Background(btn.AnimateColor("bg", bg, design.Cross))
 	btn.Label("选择课次")
@@ -1205,7 +1234,7 @@ func (a *App) listenStepButton(c *ui.Context, tk design.Palette, icon *ui.SVG, t
 	b := tap(c).Height(34).Width(38).Radius(9).Center().Cursor(ui.CursorPointer)
 	bg := ui.Transparent
 	if b.Hovered() {
-		bg = tk.Well
+		bg = hoverFill(tk)
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
 	b.Label(tip)
@@ -1304,6 +1333,15 @@ func (a *App) listenLyrics(c *ui.Context, tk design.Palette, ink listenInk) {
 				top := hl.AnimateTo("hy", a.listenHiY, design.Settle)
 				h := hl.AnimateTo("hh", a.listenHiH, design.Settle)
 				hl.Top(top).Height(h)
+				// The reading mark is one piece: the icon that says "this is
+				// the line being heard" rides inside the fill, so it slides
+				// with it instead of jumping to the new row a beat early.
+				hl.Children(func() {
+					ui.Box(c).Absolute().Top(0).Bottom(0).Right(12).Width(16).
+						Center().Children(func() {
+						ui.Icon(c, lucide.AudioLines()).FontSize(14).TextColor(ink.text(tk))
+					})
+				})
 			}
 			for i, line := range a.listenLines {
 				line := line
@@ -1313,7 +1351,7 @@ func (a *App) listenLyrics(c *ui.Context, tk design.Palette, ink listenInk) {
 					Padding(9, 12).Radius(8).Row().AlignItems(ui.Start).Gap(10).
 					Cursor(ui.CursorPointer)
 				if row.Hovered() && !on {
-					row.Background(row.AnimateColor("bg", tk.Raised, design.Cross))
+					row.Background(row.AnimateColor("bg", hoverWash(tk), design.Cross))
 				}
 				row.Children(func() {
 					ui.Box(c).Width(46).Shrink(0).PaddingTop(2).Children(func() {
@@ -1321,15 +1359,18 @@ func (a *App) listenLyrics(c *ui.Context, tk design.Palette, ink listenInk) {
 					})
 					a.listenLineBody(c, tk, ink, line, on, i, mode)
 					// The mark reads the line rather than the first word,
-					// so it sits at the middle of the row, not its top.
-					ui.Row(c).Width(16).Shrink(0).AlignSelf(ui.Center).Children(func() {
-						if on {
-							ui.Icon(c, lucide.AudioLines()).FontSize(14).TextColor(ink.text(tk))
-						}
-					})
+					// so it keeps a column at the middle of the row, not its
+					// top. The icon itself is drawn by the moving fill above.
+					ui.Row(c).Width(16).Shrink(0).AlignSelf(ui.Center)
 				})
 				if row.Clicked() {
-					a.listenActivateLine(i, line.At)
+					// A word under the pointer already answered this click;
+					// collecting a word must not also seek the lesson.
+					if a.listenPickFrame {
+						a.listenPickFrame = false
+					} else {
+						a.listenActivateLine(i, line.At)
+					}
 				}
 				rows = append(rows, row.Bounds())
 			}
@@ -1417,9 +1458,13 @@ func (a *App) listenLineBody(c *ui.Context, tk design.Palette, ink listenInk, li
 	key := "lyricw:" + itoa(idx)
 	lookup := a.Prog.Settings.ListenLookup
 
-	// enBody is the English line: words to point at when lookup is on, and
-	// one quiet line of type when it is off.
+	// enBody is the English line. With 词库分级 on it is a row of coloured
+	// words that can be collected; with only lookup on, the same row without
+	// the colour; with neither, one quiet line of type.
 	enBody := func() ui.Element {
+		if a.Prog.Settings.ListenLevels && !blurred && en != "" {
+			return a.listenLevelLine(c, tk, en, design.SizeBody, weight, col, key, idx)
+		}
 		if lookup {
 			return a.englishLine(c, tk, en, design.SizeBody, weight, col, key)
 		}
@@ -1567,6 +1612,7 @@ func (a *App) bankListen() {
 func (a *App) listenStopPlayer() {
 	a.bankListen()
 	a.listenStudyAt = time.Time{}
+	a.listenWordsClear()
 	a.listenGen++
 	if a.listenPlayer != nil {
 		a.listenPlayer.Close()
@@ -1800,9 +1846,32 @@ func (a *App) applyListenLoad(r listenLoaded) {
 			a.listenLocked, a.listenFollowLine = line, line
 			a.listenTextShown = a.listenText
 			a.listenTextAt = time.Time{}
+			a.listenPickClear()
+			a.listenSegs = nil
+			a.applyDebugPick()
 		}
 	}
 }
+
+// applyDebugPick collects the words the screenshot harness named, once the
+// lesson they belong to has arrived. It does nothing in a normal run.
+func (a *App) applyDebugPick() {
+	if a.debugPick == "" {
+		return
+	}
+	for _, w := range strings.Split(a.debugPick, "|") {
+		w = strings.TrimSpace(w)
+		if w == "" {
+			continue
+		}
+		lvl, word := domain.Classify(w)
+		a.listenPickWord(domain.Segment{Text: w, Level: lvl, Word: word})
+	}
+	a.debugPick = ""
+}
+
+// DebugListenPick asks for a set of collected words; see debug() in main.go.
+func (a *App) DebugListenPick(words string) { a.debugPick = words }
 
 // listenPrefetchNext fetches the lesson after this one in the background, so
 // pressing next finds its audio and subtitles already on disk. It is best

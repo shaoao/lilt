@@ -403,7 +403,7 @@ func (a *App) onlineHead(c *ui.Context, tk design.Palette) {
 				if sel {
 					bg, fg, weight = tk.Ink, tk.InkText, 600
 				} else if b.Hovered() {
-					bg = tk.Raised
+					bg = hoverWash(tk)
 				}
 				b.Background(b.AnimateColor("bg", bg, design.Cross))
 				pressPose(b)
@@ -454,7 +454,7 @@ func (a *App) onlineRefreshButton(c *ui.Context, tk design.Palette) {
 		Cursor(ui.CursorPointer)
 	bg := ui.Transparent
 	if b.Hovered() || b.Pressed() {
-		bg = tk.Raised
+		bg = hoverFill(tk)
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
 	pressPose(b)
@@ -489,7 +489,7 @@ func (a *App) onlineFilterButton(c *ui.Context, tk design.Palette) (ui.Element, 
 		fg, bg = tagTone(tk, a.onlineCat)
 	}
 	if b.Hovered() {
-		bg = tk.Raised
+		bg = hoverWash(tk)
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
 	pressPose(b)

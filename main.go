@@ -318,6 +318,9 @@ func debug(win *mygo.Window, app *views.App) {
 			}
 		}
 	}
+	if v := os.Getenv("LILT_PICK"); v != "" {
+		app.DebugListenPick(v)
+	}
 	if os.Getenv("LILT_LISTENVIEW") == "offline" {
 		app.DebugListenOffline()
 	}

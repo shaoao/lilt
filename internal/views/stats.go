@@ -840,7 +840,7 @@ func (a *App) bigStat(c *ui.Context, tk design.Palette, value, label string, ope
 	box.Grow(1).Basis(0).Padding(16).Radius(design.RadiusCard).
 		Background(tk.Surface).Border(1, tk.Border).Gap(2)
 	if open != nil && box.Hovered() {
-		box.Background(box.AnimateColor("bg", tk.Raised, design.Cross))
+		box.Background(box.AnimateColor("bg", hoverFill(tk), design.Cross))
 		box.BorderColor(tk.BorderStrong)
 	}
 	box.Children(func() {

@@ -120,7 +120,7 @@ func tagButton(c *ui.Context, tk design.Palette, key, label string, icon *ui.SVG
 		Row().AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer)
 	bg := tk.Well
 	if b.Hovered() {
-		bg = tk.Raised
+		bg = hoverWash(tk)
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
 	pressPose(b)
@@ -164,10 +164,7 @@ func primaryAt(c *ui.Context, tk design.Palette, label string, enabled bool, hei
 func quiet(c *ui.Context, tk design.Palette, label string) (ui.Element, bool) {
 	b := ui.ButtonBase(c).Height(52).PaddingX(24).Radius(16).
 		Row().AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
-	b.Background(tk.Well)
-	if b.Hovered() {
-		b.Background(b.AnimateColor("bg", tk.Raised, design.Cross))
-	}
+	b.Background(b.AnimateColor("bg", pick(tk.Well, hoverWash(tk), b.Hovered()), design.Cross))
 	pressPose(b)
 	b.Children(func() { text(c, label, design.SizeCallout, 500, tk.Text) })
 	return b, b.Clicked()
@@ -181,6 +178,13 @@ func hoverFill(tk design.Palette) ui.Color {
 		return tk.Raised
 	}
 	return withAlpha(tk.Ink, 0.06)
+}
+
+// hoverWash is the same answer for a control that already sits on a Well:
+// a little ink in light, a little light in dark. Lifting a Well to Raised
+// says nothing in dark, where the two colours are the same.
+func hoverWash(tk design.Palette) ui.Color {
+	return withAlpha(tk.Ink, 0.07)
 }
 
 // iconButton is a round, quiet target for one action.
@@ -405,10 +409,7 @@ func check(c *ui.Context, tk design.Palette, size float32, shown bool, col ui.Co
 // would hear the word again instead of moving on.
 func speakerButton(c *ui.Context, tk design.Palette, size float32) (ui.Element, bool) {
 	b := tap(c).Size(size, size).Radius(size / 2).Center()
-	b.Background(tk.Well)
-	if b.Hovered() {
-		b.Background(b.AnimateColor("bg", tk.Raised, design.Cross))
-	}
+	b.Background(b.AnimateColor("bg", pick(tk.Well, hoverWash(tk), b.Hovered()), design.Cross))
 	// A press gives the icon a small, dry squeeze: the sound is the
 	// feedback, so the motion only has to acknowledge the touch.
 	pressPose(b)

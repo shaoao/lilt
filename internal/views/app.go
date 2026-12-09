@@ -477,6 +477,19 @@ type App struct {
 	// stay distinguishable even though the profile shows one total.
 	listenStudyAt time.Time
 	listenStudy   time.Duration
+	// The vocabulary layer: the lesson's words cut into segments once, the
+	// words the learner has collected, and whether the list is showing.
+	listenSegs    [][]domain.Segment
+	listenSegsFor int
+	listenPicked  []pickedWord
+	listenPickSet map[string]bool
+	// listenPickFrame is set when a word took this frame's click, so the
+	// line underneath does not also seek as if the sentence were tapped.
+	listenPickFrame bool
+	listenWordsOpen bool
+	// debugPick is a word list the screenshot harness asks for; it lands once
+	// the lesson's lines are here, because a pick belongs to a line.
+	debugPick string
 	// listenWaitText is true between the audio arriving and the subtitle
 	// answer arriving. A lesson opened paused has no playback frames to
 	// carry the second half of the fetch in, so the page must keep asking
@@ -884,7 +897,7 @@ func (a *App) cornerButton(c *ui.Context, tk design.Palette) {
 		Cursor(ui.CursorPointer)
 	bg := ui.Transparent
 	if b.Hovered() {
-		bg = tk.Surface
+		bg = hoverFill(tk)
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
 	b.Label(pickTernary("切换应用", "返回", can))
@@ -1114,8 +1127,11 @@ func (a *App) navItem(c *ui.Context, tk design.Palette, label string, s Screen, 
 		col, weight = tk.Text, 600
 	}
 	bg := ui.Transparent
+	// The hover here is the same ground every quiet control takes, so the
+	// tabs, the corner and the round icons all answer the pointer alike in
+	// both appearances.
 	if b.Hovered() && !active {
-		bg = tk.Surface
+		bg = hoverFill(tk)
 	}
 	if active {
 		bg = tk.Raised

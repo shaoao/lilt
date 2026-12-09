@@ -402,6 +402,16 @@ func (a *App) setListening(c *ui.Context, tk design.Palette) {
 			}
 			a.save()
 		}
+		levels := a.Prog.Settings.ListenLevels
+		a.switchRow(c, tk, &levels, "词库分级",
+			"打开后，字幕里的单词按所属词书着色，从初中到超纲；点一下收进生词。")
+		if levels != a.Prog.Settings.ListenLevels {
+			a.Prog.Settings.ListenLevels = levels
+			if !levels {
+				a.listenWordsClear()
+			}
+			a.save()
+		}
 	})
 }
 

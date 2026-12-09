@@ -117,7 +117,7 @@ func (a *App) releasesHead(c *ui.Context, tk design.Palette, close func()) {
 				if active {
 					bg, fg = tk.Accent, tk.AccentText
 				} else if ch.Hovered() {
-					bg = tk.Raised
+					bg = hoverWash(tk)
 				}
 				ch.Background(ch.AnimateColor("bg", bg, design.Cross))
 				ch.Children(func() {
