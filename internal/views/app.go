@@ -471,6 +471,12 @@ type App struct {
 	listenPlayer  *audio.Player
 	listenLoading bool
 	listenErr     string
+	// listenStudyAt is when the current stretch of audible playback began
+	// counting, and listenStudy is what that stretch has added up to. Time
+	// is banked into the record separately from lessons, so the two sources
+	// stay distinguishable even though the profile shows one total.
+	listenStudyAt time.Time
+	listenStudy   time.Duration
 	// listenWaitText is true between the audio arriving and the subtitle
 	// answer arriving. A lesson opened paused has no playback frames to
 	// carry the second half of the fetch in, so the page must keep asking
@@ -1250,9 +1256,11 @@ func (a *App) save() {
 	// Which app was open is remembered; the page inside it is not. Coming
 	// back to 学习's path or 听力's shelf is what opening the app means.
 	a.Prog.Settings.LastScreen = screenName(a.screen)
-	// Time spent in an open lesson is banked at every write, so a crash or
-	// a quit costs no minutes.
+	// Time spent in an open lesson or a playing listening lesson is banked at
+	// every write, so a crash or a quit costs no minutes. The two are kept
+	// apart in the record.
 	a.bankStudy()
+	a.bankListen()
 	_ = a.Prog.Save(a.SavePath)
 	a.saveEvery = 0
 }

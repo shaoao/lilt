@@ -55,15 +55,20 @@ func (a *App) review(c *ui.Context, tk design.Palette) {
 				design.RiseIn(c, left)
 				left.Children(func() {
 					text(c, itoa(total)+" 个词到期", design.SizeHeadline, 700, tk.Text)
-					// How many this sitting takes on is the learner's
-					// choice. The smart queue also brings a few weak words
-					// forward, so the count is the queue's real length
-					// rather than only what is due.
-					batch := len(a.Prog.SmartReviewIDs(now, a.reviewBatchSize()))
-					line := "这一次复习 " + itoa(batch) + " 个，大约 " + itoa(max(1, batch*2/3)) + " 分钟"
-					if batch > total {
-						line += "（其中 " + itoa(batch-total) + " 个提前带上）"
-					} else if total > batch {
+					// The plan is counted before the sitting: how many
+					// words, how many rounds, roughly how long. It is the
+					// learner's batch, filled with due words first and a few
+					// of the weakest brought forward only when there is room.
+					plan := a.Prog.PlanReview(now)
+					line := "这一次复习 " + itoa(plan.Total) + " 个 · 约 " +
+						itoa(plan.Minutes) + " 分钟"
+					if plan.Rounds > 1 {
+						line += " · 分 " + itoa(plan.Rounds) + " 轮"
+					}
+					if plan.Weak > 0 {
+						line += "（含 " + itoa(plan.Weak) + " 个提前巩固）"
+					}
+					if plan.Total < total {
 						line += "；剩下的留在后面"
 					}
 					text(c, line, design.SizeCallout, 400, tk.Muted)

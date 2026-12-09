@@ -439,7 +439,10 @@ func buildCourse(docs []bookDoc) {
 
 	unitIndex := 0
 	for _, d := range docs {
-		list := bookList[d.ID]
+		// The path is dealt from difficulty, not from the file's order: easy
+		// words first, a hard one only now and then, and every sitting starts
+		// with the easiest word it holds.
+		list := StudyOrder(bookList[d.ID], d.ID)
 		var (
 			unit *Unit
 			step int
@@ -463,7 +466,7 @@ func buildCourse(docs []bookDoc) {
 				}
 				break
 			}
-			chunk := list[i : i+size]
+			chunk := warmUpWords(list[i : i+size])
 			if unit == nil || len(unit.Lessons) >= perUnit {
 				unitIndex++
 				part++

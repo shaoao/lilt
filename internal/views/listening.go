@@ -1532,7 +1532,41 @@ func (a *App) leaveListening(next Screen) {
 // stopListening is the same, for a page that leaves the app altogether.
 func (a *App) stopListening() { a.listenStopPlayer() }
 
+// listenCredit adds the audible stretch since the last poll to the listening
+// total. Only a playing player counts, and a gap longer than two seconds is a
+// stall or a sleep rather than listening, so it is dropped instead of being
+// credited as a marathon.
+func (a *App) listenCredit(now time.Time, playing bool) {
+	if !playing {
+		a.listenStudyAt = time.Time{}
+		return
+	}
+	if a.listenStudyAt.IsZero() {
+		a.listenStudyAt = now
+		return
+	}
+	d := now.Sub(a.listenStudyAt)
+	a.listenStudyAt = now
+	if d <= 0 || d > 2*time.Second {
+		return
+	}
+	a.listenStudy += d
+}
+
+// bankListen folds the listening kept in memory into the record. It is called
+// before every save and whenever the player stops, so quitting or switching a
+// lesson loses no minutes.
+func (a *App) bankListen() {
+	if a.Prog == nil || a.listenStudy <= 0 {
+		return
+	}
+	a.Prog.AddListenStudy(a.listenStudy)
+	a.listenStudy = 0
+}
+
 func (a *App) listenStopPlayer() {
+	a.bankListen()
+	a.listenStudyAt = time.Time{}
 	a.listenGen++
 	if a.listenPlayer != nil {
 		a.listenPlayer.Close()
@@ -1847,6 +1881,7 @@ func (a *App) listenPoll(c *ui.Context) {
 
 	a.listenPos = p.Position()
 	playing := p.Playing()
+	a.listenCredit(now, playing)
 
 	if playing && len(a.listenLines) > 0 {
 		switch a.listenMode {

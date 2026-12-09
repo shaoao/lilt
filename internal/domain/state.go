@@ -187,8 +187,13 @@ type Progress struct {
 	LastDay    string                  `json:"last_day"`
 	// StudySeconds is time spent inside a lesson or a review, and only
 	// that: a window left open on the path counts nothing.
-	StudySeconds int64    `json:"study_seconds,omitempty"`
-	Settings     Settings `json:"settings"`
+	StudySeconds int64 `json:"study_seconds,omitempty"`
+	// ListenSeconds is time spent with a listening lesson playing. It is kept
+	// apart from StudySeconds so the two sources stay distinguishable in the
+	// record; the profile still shows one total, because a learner does not
+	// need the split to know they studied.
+	ListenSeconds int64    `json:"listen_seconds,omitempty"`
+	Settings      Settings `json:"settings"`
 
 	// dirty marks changes not yet written, so the app can save on a timer
 	// rather than on every keystroke of a lesson.
@@ -448,10 +453,12 @@ func (p *Progress) DueIDs(now time.Time, limit int) []string {
 }
 
 // SmartReviewIDs picks a sitting by how much the words are at risk rather
-// than by how many happen to be due. Overdue words come first, the most
-// overdue first; if there are fewer than a sitting's worth, the weakest
-// words not yet due fill the rest, because a review is also the chance to
-// save a word before it slips.
+// than by how many happen to be due. Recall decides most of the order, an
+// overdue word counts for more the longer it has waited, and a word that has
+// lapsed before is worth a little more than one that never has. If there are
+// fewer due words than a sitting's worth, the weakest words not yet due fill
+// the rest, because a review is also the chance to save a word before it
+// slips.
 func (p *Progress) SmartReviewIDs(now time.Time, limit int) []string {
 	s := p.ensure(now)
 	if limit <= 0 {
@@ -460,27 +467,7 @@ func (p *Progress) SmartReviewIDs(now time.Time, limit int) []string {
 	if got, ok := s.smart[limit]; ok {
 		return got
 	}
-	out := make([]string, 0, limit)
-	out = append(out, s.due[:min(limit, len(s.due))]...)
-	if len(out) < limit {
-		seen := make(map[string]bool, len(out))
-		for _, id := range out {
-			seen[id] = true
-		}
-		for _, id := range s.learned {
-			if len(out) >= limit {
-				break
-			}
-			if seen[id] {
-				continue
-			}
-			if c := p.Cards[id]; c.RetrievabilityAt(now) > 0.88 {
-				continue
-			}
-			out = append(out, id)
-			seen[id] = true
-		}
-	}
+	out := p.reviewQueue(now, limit)
 	if s.smart == nil {
 		s.smart = map[int][]string{}
 	}
@@ -574,8 +561,27 @@ func (p *Progress) AddStudy(d time.Duration) {
 	p.StudySeconds += min(secs, 3*60*60)
 }
 
-// StudyMinutes is the whole time spent learning, in minutes.
-func (p *Progress) StudyMinutes() int { return int(p.StudySeconds / 60) }
+// AddListenStudy banks time a listening lesson was actually playing. It is
+// kept separate from AddStudy so the record knows which app the minutes came
+// from, while the total below treats both as study.
+func (p *Progress) AddListenStudy(d time.Duration) {
+	secs := int64(d.Seconds())
+	if secs <= 0 {
+		return
+	}
+	p.ListenSeconds += min(secs, 3*60*60)
+}
+
+// StudyMinutes is the whole time spent learning, in minutes: lessons and
+// listening together, because both are time with the language.
+func (p *Progress) StudyMinutes() int {
+	return int((p.StudySeconds + p.ListenSeconds) / 60)
+}
+
+// LearnMinutes and ListenMinutes keep the two sources readable without
+// putting the split on screen.
+func (p *Progress) LearnMinutes() int  { return int(p.StudySeconds / 60) }
+func (p *Progress) ListenMinutes() int { return int(p.ListenSeconds / 60) }
 
 // TotalReviews is every answer ever given: a lesson asks a word several
 // ways, so this counts answers rather than words.

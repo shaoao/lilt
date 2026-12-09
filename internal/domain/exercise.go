@@ -353,7 +353,13 @@ func plan(words []string, prog *Progress, now time.Time, seed int, withIntro boo
 	count := map[string]int{}
 	n := 0
 
-	for i, id := range words {
+	// The same lesson should not be walked in the same order every sitting.
+	// The set of words is fixed by the course, but which one opens the sitting
+	// is the session's own draw — deterministic per run, different the next.
+	order := append([]string(nil), words...)
+	rng.Shuffle(len(order), func(a, b int) { order[a], order[b] = order[b], order[a] })
+
+	for i, id := range order {
 		w := MustWord(id)
 		if w.EN == "" {
 			continue
@@ -390,9 +396,9 @@ func plan(words []string, prog *Progress, now time.Time, seed int, withIntro boo
 		// Spread the backbone over the words: the word carrying the fewest
 		// questions gets the next one, so a single word with a sentence
 		// does not end up as half the lesson.
-		order := append([]string(nil), words...)
-		sort.SliceStable(order, func(a, b int) bool { return count[order[a]] < count[order[b]] })
-		for _, id := range order {
+		backbone := append([]string(nil), order...)
+		sort.SliceStable(backbone, func(a, b int) bool { return count[backbone[a]] < count[backbone[b]] })
+		for _, id := range backbone {
 			if ex, ok := buildExercise(k, MustWord(id), seed+n*13); ok {
 				pool = append(pool, ex)
 				seen[k] = true
@@ -404,12 +410,141 @@ func plan(words []string, prog *Progress, now time.Time, seed int, withIntro boo
 	}
 
 	rng.Shuffle(len(pool), func(a, b int) { pool[a], pool[b] = pool[b], pool[a] })
+	// The new words are the lesson's opening, and they are introduced from
+	// the easiest one: a word a learner can already half-read is the right
+	// first thing to be shown.
+	sort.SliceStable(intros, func(a, b int) bool {
+		wa, wb := WordDifficulty(MustWord(intros[a].WordID)), WordDifficulty(MustWord(intros[b].WordID))
+		if wa != wb {
+			return wa < wb
+		}
+		return intros[a].WordID < intros[b].WordID
+	})
 	lastWord := ""
 	if len(intros) > 0 {
 		lastWord = intros[len(intros)-1].WordID
 	}
 	arrange(pool, lastWord)
-	return append(intros, pool...)
+	ladderSentences(pool)
+	queue := append(intros, pool...)
+	fixAdjacent(queue)
+	return queue
+}
+
+// fixAdjacent is the last guard against a word twice in a row. arrange and
+// the sentence ladder both try to avoid it, but each has a moment where the
+// only piece left is the one just placed. One trade with any exercise about a
+// different word settles it, and the trade is checked in both of its new
+// places, so it cannot create the pair it was fixing.
+func fixAdjacent(q []Exercise) {
+	swapOK := func(i, j int) bool {
+		q[i], q[j] = q[j], q[i]
+		for _, p := range []int{i, j} {
+			if q[p].WordID == "" {
+				continue
+			}
+			if p > 0 && q[p].WordID == q[p-1].WordID {
+				q[i], q[j] = q[j], q[i]
+				return false
+			}
+			if p+1 < len(q) && q[p].WordID == q[p+1].WordID {
+				q[i], q[j] = q[j], q[i]
+				return false
+			}
+		}
+		return true
+	}
+	for i := 1; i < len(q); i++ {
+		if q[i].WordID == "" || q[i].WordID != q[i-1].WordID {
+			continue
+		}
+		for j := 0; j < len(q); j++ {
+			if j == i || j == i-1 || q[j].WordID == "" || q[j].WordID == q[i].WordID {
+				continue
+			}
+			if swapOK(i, j) {
+				break
+			}
+		}
+	}
+}
+
+// sentenceWeight is how much reading a sentence asks for: its length, and a
+// little more for a fill, which asks the learner to choose a word inside it.
+// It is the only difficulty the exercise itself carries; the word behind it
+// was already placed by the path.
+func sentenceWeight(ex Exercise) int {
+	switch ex.Kind {
+	case KindBuild:
+		return len(ex.Solution)
+	case KindSentenceZH:
+		return len(Tokens(ex.Head))
+	case KindFill:
+		return len(Tokens(ex.Head)) + 1
+	}
+	return 0
+}
+
+// ladderSentences makes the sentence questions climb. They keep the places
+// the lesson gave them — so a sentence is still surrounded by words, not
+// gathered at the front — but the earliest sentence slot takes the shortest
+// sentence, and the last takes the longest. A learner meets the easy sentence
+// before the hard one, which is the difference between reading practice and a
+// comprehension test.
+//
+// The place matters as much as the order: a sentence may only move into a
+// slot whose neighbours are about different words, which is the rule
+// arrange() has already kept. If no ordering can satisfy that, the original
+// deal is left alone, because a word asked twice in a row is worse than a
+// sentence ladder that leans a little.
+func ladderSentences(q []Exercise) {
+	var slots []int
+	for i := range q {
+		if sentenceWeight(q[i]) > 0 {
+			slots = append(slots, i)
+		}
+	}
+	if len(slots) < 2 {
+		return
+	}
+	original := make([]Exercise, len(slots))
+	picked := make([]Exercise, len(slots))
+	for k, at := range slots {
+		original[k], picked[k] = q[at], q[at]
+	}
+	sort.SliceStable(picked, func(a, b int) bool {
+		wa, wb := sentenceWeight(picked[a]), sentenceWeight(picked[b])
+		if wa != wb {
+			return wa < wb
+		}
+		return picked[a].WordID < picked[b].WordID
+	})
+	used := make([]bool, len(picked))
+	for _, at := range slots {
+		choose := -1
+		for k := range picked {
+			if used[k] {
+				continue
+			}
+			w := picked[k].WordID
+			if at > 0 && q[at-1].WordID == w {
+				continue
+			}
+			if at+1 < len(q) && q[at+1].WordID == w {
+				continue
+			}
+			choose = k
+			break
+		}
+		if choose < 0 {
+			for k, back := range slots {
+				q[back] = original[k]
+			}
+			return
+		}
+		q[at] = picked[choose]
+		used[choose] = true
+	}
 }
 
 // arrange deals questions so that no two neighbours are about the same
