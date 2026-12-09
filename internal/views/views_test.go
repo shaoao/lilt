@@ -1800,14 +1800,14 @@ func TestTypingWordListHoldsTheKeyboard(t *testing.T) {
 	a, tt := newTestApp(t)
 	a.DebugShow("typing-round")
 	tt.Frame()
-	if err := tt.Click("本组词"); err != nil {
+	if err := tt.Click("打开本组词"); err != nil {
 		t.Fatalf("the round has no word-list button: %v", err)
 	}
 	tt.Frame()
 	if !a.typingListOpen {
 		t.Fatal("the word list did not open")
 	}
-	if !tt.HasText("点击空白处或右上角按钮关闭") {
+	if !tt.HasText("正在打第") {
 		t.Fatal("the word list drew nothing")
 	}
 	before := a.typingTyped
@@ -1833,5 +1833,44 @@ func TestTypingWordListHoldsTheKeyboard(t *testing.T) {
 	tt.Frame()
 	if a.typingTyped != "a" {
 		t.Fatalf("the keyboard did not come back after the sheet: %q", a.typingTyped)
+	}
+}
+
+// TestTypingLessonFillsTheRound checks that 本课 is no longer a four-word
+// sitting: the lesson opens the round and the book fills it to the chosen
+// length.
+func TestTypingLessonFillsTheRound(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.DebugTypeMode(0, 0)
+	a.DebugShow("typing-round")
+	tt.Frame()
+	if len(a.typingQueue) != a.typingCount {
+		t.Fatalf("a 本课 round holds %d items, want %d", len(a.typingQueue), a.typingCount)
+	}
+}
+
+// TestTypingWritesIntoTheReviewSchedule checks the linkage the other way: a
+// word typed cleanly is answered into the same schedule the word path uses.
+func TestTypingWritesIntoTheReviewSchedule(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.DebugTypeMode(0, 1)
+	a.DebugShow("typing-round")
+	tt.Frame()
+	if len(a.typingQueue) == 0 {
+		t.Fatal("the round opened empty")
+	}
+	item := a.typingQueue[0]
+	before := a.Prog.Card(item.Word)
+	tt.Type(item.Answer)
+	tt.Frame()
+	time.Sleep(280 * time.Millisecond)
+	tt.Frame()
+	after := a.Prog.Card(item.Word)
+	if after.Reps <= before.Reps {
+		t.Fatalf("typing %q did not reach the schedule: reps %d -> %d",
+			item.Word, before.Reps, after.Reps)
+	}
+	if after.State == domain.StateNew {
+		t.Fatalf("%q is still new after a clean typing", item.Word)
 	}
 }

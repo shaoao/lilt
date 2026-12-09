@@ -266,6 +266,37 @@ func choiceRow(c *ui.Context, tk design.Palette, key string, options []string, c
 	return chosen, picked
 }
 
+// choiceRowFill is the same segmented control at full width: each option
+// takes an equal share, so a settings card ends at its own edge instead of
+// trailing off into empty space.
+func choiceRowFill(c *ui.Context, tk design.Palette, key string, options []string, current int) (int, bool) {
+	chosen, picked := current, false
+	track := ui.Row(c).FillWidth().Padding(3).Radius(13).Background(tk.Well)
+	track.Children(func() {
+		for i, label := range options {
+			sel := i == current
+			b := ui.ButtonBase(c).Key(key + label).Grow(1).Basis(0).Height(30).Radius(10).
+				Row().AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
+			b.Label(label)
+			bg, fg, weight := ui.Transparent, tk.Muted, 500
+			if sel {
+				bg, fg, weight = tk.Accent, tk.AccentText, 600
+			} else if b.Hovered() {
+				bg = tk.Raised
+			}
+			b.Background(b.AnimateColor("bg", bg, design.Cross))
+			pressPose(b)
+			b.Children(func() {
+				text(c, label, design.SizeCaption, weight, b.AnimateColor("fg", fg, design.Cross))
+			})
+			if b.Clicked() && !sel {
+				chosen, picked = i, true
+			}
+		}
+	})
+	return chosen, picked
+}
+
 // Amount is one choice in the goal picker: a name and what it costs.
 type Amount struct {
 	Label string

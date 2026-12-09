@@ -130,10 +130,10 @@ type App struct {
 	typingFocus     bool
 	typingStarted   time.Time
 	typingAdvanceAt time.Time
-	// typingDir is which way the last prompt change went: 1 forward, -1 back.
-	// The word and the two neighbour cells slide in from that side.
-	typingDir     int
-	typingRunKeys map[string]domain.TypingKey
+	typingRunKeys   map[string]domain.TypingKey
+	// typingReviewed is the words this round has already folded into the
+	// memory schedule, so a word walked back to and typed again counts once.
+	typingReviewed map[string]bool
 	// typingListOpen is the round's word list: a sheet of every word in this
 	// sitting, with its own entrance and retreat. The retreat keeps the sheet
 	// on screen for its own duration, so the close is a motion, not a cut.
@@ -733,7 +733,13 @@ func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.S
 		a.typingMode = 0
 	}
 	if a.typingSource < 0 || a.typingSource >= len(typingSourceNames) {
-		a.typingSource = 0
+		a.typingSource = 1
+	}
+	// A record from before the app defaulted the source has a zero here that
+	// was never chosen; start those on the whole book, not on a lesson that
+	// barely fills a third of a round.
+	if !prog.Settings.TypingSourceSet && prog.Settings.TypingSource == 0 {
+		a.typingSource = 1
 	}
 	if a.typingCount <= 0 {
 		a.typingCount = 10

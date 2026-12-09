@@ -110,7 +110,7 @@ func (a *App) typingShelf(c *ui.Context, tk design.Palette) {
 			a.typingChoices(c, tk)
 			a.typingStatsRow(c, tk)
 			a.typingRecent(c, tk)
-			text(c, "打字不计入记忆评分；它只是把学过的词用键盘再写一遍。",
+			text(c, "打对的词会作为一次复习记入记忆安排；错词会回到复习里再出现。",
 				design.SizeMicro, 400, tk.Faint).AlignSelf(ui.Center)
 		})
 	})
@@ -220,18 +220,23 @@ func (a *App) typingModeCard(c *ui.Context, tk design.Palette, mode int) {
 
 // typingChoices is the source and the length, as two segmented controls. The
 // same shape as a system settings pane: two rows, the chosen label raised,
-// and one quiet line saying what the choice means.
+// and one quiet line saying what the choice means. Both controls take the
+// card's full width, so the settings card does not end in a field of empty
+// paper on the right.
 func (a *App) typingChoices(c *ui.Context, tk design.Palette) {
 	box := card(c, tk).FillWidth().Padding(18).Gap(14)
 	design.RiseIn(c, box)
 	box.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 			text(c, "词从哪里来", design.SizeCaption, 600, tk.Muted).Width(88).Shrink(0)
-			if i, picked := choiceRow(c, tk, "type-src:", typingSourceTitles, a.typingSource); picked {
-				a.typingSource = i
-				a.Prog.Settings.TypingSource = i
-				a.save()
-			}
+			ui.Box(c).Grow(1).Basis(0).Children(func() {
+				if i, picked := choiceRowFill(c, tk, "type-src:", typingSourceTitles, a.typingSource); picked {
+					a.typingSource = i
+					a.Prog.Settings.TypingSource = i
+					a.Prog.Settings.TypingSourceSet = true
+					a.save()
+				}
+			})
 		})
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 			text(c, "一组多长", design.SizeCaption, 600, tk.Muted).Width(88).Shrink(0)
@@ -243,11 +248,13 @@ func (a *App) typingChoices(c *ui.Context, tk design.Palette) {
 					cur = i
 				}
 			}
-			if i, picked := choiceRow(c, tk, "type-n:", labels, cur); picked {
-				a.typingCount = typingCounts[i]
-				a.Prog.Settings.TypingCount = typingCounts[i]
-				a.save()
-			}
+			ui.Box(c).Grow(1).Basis(0).Children(func() {
+				if i, picked := choiceRowFill(c, tk, "type-n:", labels, cur); picked {
+					a.typingCount = typingCounts[i]
+					a.Prog.Settings.TypingCount = typingCounts[i]
+					a.save()
+				}
+			})
 		})
 		text(c, a.typingSourceNote(), design.SizeMicro, 400, tk.Faint)
 	})
@@ -259,20 +266,20 @@ func (a *App) typingSourceNote() string {
 	switch a.typingSource {
 	case 1:
 		if d, ok := domain.DictByID(a.typingBook()); ok {
-			return "从「" + d.Title + "」里抽词，不按课的进度。"
+			return "从「" + d.Title + "」里抽词，课内课外都算，够凑满一组。"
 		}
-		return "从当前词书里抽词。"
+		return "从当前词书里抽词，够凑满一组。"
 	case 2:
 		n := a.Prog.DueCount(time.Now())
 		if n == 0 {
 			return "今天没有到期词，开始时会改用已学词。"
 		}
-		return "用今天到期的 " + itoa(n) + " 个词热身；打字不会改变它们的复习间隔。"
+		return "用今天到期的 " + itoa(n) + " 个词热身；打对会作为一次复习记入安排。"
 	default:
 		if l, ok := a.typingLesson(); ok {
-			return "用「" + l.Title + "」这一课的 " + itoa(len(l.Words)) + " 个词。"
+			return "用「" + l.Title + "」的 " + itoa(len(l.Words)) + " 个词开场，不足一组时从本词书补足。"
 		}
-		return "用当前这一课的词。"
+		return "用当前这一课的词，不足一组时从本词书补足。"
 	}
 }
 
@@ -425,42 +432,36 @@ func (a *App) typingRound(c *ui.Context, tk design.Palette) {
 		a.typingSeen = ""
 		a.typingFeed(item.Answer)
 	}
-	dir := a.typingDir
-	if dir == 0 {
-		dir = 1
-	}
 
 	root := ui.Column(c).Grow(1).Basis(0).MinHeight(0).FillWidth().
 		PaddingX(28).PaddingTop(8).PaddingBottom(14).Children(func() {
 		// The neighbours sit in the two top corners, each one a small card of
-		// its own: where it is in the list, the word, what it means. The middle
-		// of the band stays empty, because the word below it is the subject.
+		// its own: the word and what it means. The middle of the band stays
+		// empty, because the word below it is the subject.
 		ui.Row(c).FillWidth().MaxWidth(900).AlignSelf(ui.Center).
 			AlignItems(ui.Start).Justify(ui.SpaceBetween).Gap(20).Children(func() {
 			left := ui.Box(c).Grow(1).Basis(0).MaxWidth(360).Shrink(1)
 			left.Children(func() {
 				if a.typingIdx > 0 {
-					a.typingNeighbour(c, tk, a.typingIdx-1, true, dir)
+					a.typingNeighbour(c, tk, a.typingIdx-1, true)
 				}
 			})
 			right := ui.Box(c).Grow(1).Basis(0).MaxWidth(360).Shrink(1)
 			right.Children(func() {
 				if a.typingIdx+1 < len(a.typingQueue) {
-					a.typingNeighbour(c, tk, a.typingIdx+1, false, dir)
+					a.typingNeighbour(c, tk, a.typingIdx+1, false)
 				}
 			})
 		})
 
 		ui.Spacer(c).Grow(1)
 
-		// A new prompt arrives from the side the round moved towards, rather
-		// than appearing where the last one stood: forward slides in from the
-		// right, back from the left. The key carries the index, which is what
-		// makes the entrance play again on every prompt.
+		// A new prompt dissolves in where the last one stood: no direction,
+		// no displacement, only a soft fade. The key carries the index, which
+		// is what makes the entrance play again on every prompt.
 		stage := ui.Column(c).FillWidth().MaxWidth(760).AlignSelf(ui.Center).
 			AlignItems(ui.Center).Gap(14).Key("type-stage·" + itoa(a.typingIdx))
-		design.Enter(c, stage, "stage",
-			ui.Pose{X: 18 * float32(dir), Fade: 0.4}, typingSwap)
+		design.Enter(c, stage, "stage", ui.Pose{Fade: 0.7}, typingFade)
 		stage.Children(func() { a.typingStage(c, tk, item) })
 
 		ui.Spacer(c).Grow(1)
@@ -480,7 +481,10 @@ func (a *App) typingRound(c *ui.Context, tk design.Palette) {
 					}
 				}
 				text(c, live, design.SizeMicro, 400, tk.Faint)
-				if _, clicked := tagButton(c, tk, "type-words", "本组词", lucide.List()); clicked {
+				btn, clicked := iconButton(c, tk, lucide.List(), 15, 28, tk.Muted)
+				btn.Label("打开本组词")
+				smallTip(c, tk, btn, "本组词")
+				if clicked {
 					a.typingOpenList(c)
 				}
 			})
@@ -499,19 +503,18 @@ func (a *App) typingRound(c *ui.Context, tk design.Palette) {
 		a.typingFocus = true
 		c.Invalidate()
 	})
-	// While the list is up it owns the keyboard: the hidden field is not built,
-	// so nothing typed behind the sheet can land in the word when it closes.
-	// Esc belongs to the sheet then, and closes it rather than the round.
+	// The field is always built so the page's height never changes; while the
+	// list is up it is disabled, so nothing typed behind the panel can land in
+	// the word. Esc belongs to the panel then, and closes it rather than the
+	// round.
+	a.typingKeys(c, tk, item)
 	if a.typingListOpen || a.typingListClosing {
 		if a.typingListOpen && !a.typingListClosing && c.KeyDown(ui.KeyEscape) {
 			a.typingCloseList(c)
 		}
-	} else {
-		a.typingKeys(c, tk, item)
-		if c.KeyDown(ui.KeyEscape) {
-			a.typingFinish()
-			c.Invalidate()
-		}
+	} else if c.KeyDown(ui.KeyEscape) {
+		a.typingFinish()
+		c.Invalidate()
 	}
 	a.typingWordsSheet(c, tk)
 }
@@ -566,6 +569,14 @@ func (a *App) typingStage(c *ui.Context, tk design.Palette, item typingItem) {
 		if item.Prompt != "" {
 			text(c, item.Prompt, design.SizeCallout, 400, tk.Muted).
 				FillWidth().MaxLines(2).TextAlign(ui.Center)
+		}
+	}
+	// A word the schedule already knows is marked here too, so the keyboard
+	// app shows its place in the learner's history instead of acting as a
+	// separate island.
+	if item.Word != "" {
+		if st := a.Prog.Card(item.Word).State; st != domain.StateNew {
+			text(c, typingStateLabel(st), design.SizeMicro, 500, tk.Faint)
 		}
 	}
 }
@@ -642,17 +653,15 @@ var typingSpring = ui.Animation{Spring: ui.SpringOptions{
 	Duration: 170 * time.Millisecond, Bounce: 0.18,
 }}
 
-// typingSwap is the motion between prompts: a little longer than a key, with
-// a small spring at the end, so the next word lands instead of being cut in.
-var typingSwap = ui.Animation{Spring: ui.SpringOptions{
-	Duration: 240 * time.Millisecond, Bounce: 0.10,
-}}
+// typingFade is the motion between prompts: a soft, fully eased dissolve.
+// Nothing travels, so the eye is never asked to track a word across the page.
+var typingFade = ui.Animation{Duration: 260 * time.Millisecond}
 
 // typingNeighbour is one side of the top band. It is a small card rather than
-// a bare word: where it sits in the list, the word itself, and what it means.
-// The arrow sits on the outside, so the two cards lean away from the centre
-// and the round reads as a list that can be walked back and on.
-func (a *App) typingNeighbour(c *ui.Context, tk design.Palette, idx int, prev bool, dir int) {
+// a bare word: the word itself and what it means, with the arrow on the
+// outside so the two cards lean away from the centre and the round reads as a
+// list that can be walked back and on.
+func (a *App) typingNeighbour(c *ui.Context, tk design.Palette, idx int, prev bool) {
 	item := a.typingQueue[idx]
 	b := ui.ButtonBase(c).Key("type-near·"+itoa(idx)).FillWidth().
 		Padding(10, 12, 10, 12).Radius(12).Row().AlignItems(ui.Center).Gap(10).
@@ -669,9 +678,9 @@ func (a *App) typingNeighbour(c *ui.Context, tk design.Palette, idx int, prev bo
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
 	b.Label(pickTernary("上一个词", "下一个词", prev))
 	pressPose(b)
-	// The two cards travel with the prompt: moving on slides them in from the
-	// side the round moved towards, so a jump reads as the list passing by.
-	design.Enter(c, b, "near", ui.Pose{X: 12 * float32(dir), Fade: 0.5}, typingSwap)
+	// The two cards dissolve with the prompt, so the whole band changes as
+	// one surface rather than as pieces sliding at different times.
+	design.Enter(c, b, "near", ui.Pose{Fade: 0.7}, typingFade)
 	b.Children(func() {
 		if prev {
 			ui.Icon(c, lucide.ArrowLeft()).FontSize(14).TextColor(tk.Faint).Shrink(0)
@@ -681,12 +690,6 @@ func (a *App) typingNeighbour(c *ui.Context, tk design.Palette, idx int, prev bo
 			align = ui.End
 		}
 		ui.Column(c).Grow(1).Basis(0).Gap(1).AlignItems(align).Children(func() {
-			label := "上一个 · " + itoa(idx+1)
-			if !prev {
-				label = itoa(idx+1) + " · 下一个"
-			}
-			text(c, label, design.SizeMicro, 500, tk.Faint).
-				MaxLines(1).Ellipsis("…")
 			// Dictation hides the words, and its neighbours hide them too:
 			// seeing the next spelling would answer the next prompt early.
 			if a.typingMode != 2 {
@@ -718,12 +721,6 @@ func (a *App) typingNeighbour(c *ui.Context, tk design.Palette, idx int, prev bo
 func (a *App) typingJump(c *ui.Context, idx int) {
 	if idx < 0 || idx >= len(a.typingQueue) {
 		return
-	}
-	switch {
-	case idx > a.typingIdx:
-		a.typingDir = 1
-	case idx < a.typingIdx:
-		a.typingDir = -1
 	}
 	a.typingIdx = idx
 	a.typingTyped, a.typingSeen = "", ""
@@ -764,11 +761,15 @@ func (a *App) typingTrack(c *ui.Context, tk design.Palette, total int) {
 
 // typingKeys is the keyboard's door: an invisible field that owns the
 // keystrokes while the word itself is the only thing on screen. Focus, IME
-// and backspace stay native; nothing of the field is drawn.
+// and backspace stay native; nothing of the field is drawn. It is always in
+// the tree, even while the word list is open, so the page under the panel
+// never moves: the field is only disabled, not removed.
 func (a *App) typingKeys(c *ui.Context, tk design.Palette, item typingItem) {
+	listUp := a.typingListOpen || a.typingListClosing
 	input := ui.TextInput(c, &a.typingTyped).Size(1, 1).Opacity(0).
 		CaretWidth(0).MaxLength(len([]rune(item.Answer))).
-		Autocorrect(false).AccessHidden(true).Label("打字输入")
+		Autocorrect(false).AccessHidden(true).Label("打字输入").
+		Disabled(listUp)
 	input.OnPaste(func(string) bool { return true })
 	input.OnTextKey(func(k ui.TextKey) bool {
 		switch k.Key {
@@ -789,7 +790,7 @@ func (a *App) typingKeys(c *ui.Context, tk design.Palette, item typingItem) {
 		}
 		return false
 	})
-	if a.typingFocus {
+	if a.typingFocus && !listUp {
 		input.Focus()
 		a.typingFocus = false
 	}
@@ -849,7 +850,7 @@ func (a *App) typingResult(c *ui.Context, tk design.Palette) {
 					a.typingView = 0
 				}
 			})
-			text(c, "打字不会改变记忆评分；它只是把学过的词再写一遍。",
+			text(c, "这一组打对的词已写进复习安排；错词会回到复习里再练。",
 				design.SizeMicro, 400, tk.Faint)
 		})
 	})
@@ -911,6 +912,7 @@ func (a *App) typingKeyboard(c *ui.Context, tk design.Palette) {
 func (a *App) openTypingDue() {
 	a.typingSource = 2
 	a.Prog.Settings.TypingSource = 2
+	a.Prog.Settings.TypingSourceSet = true
 	a.save()
 	a.leaveListening(ScreenTyping)
 	a.goTo(ScreenTyping)
@@ -1027,7 +1029,6 @@ func (a *App) typingBegin(items []typingItem) {
 	}
 	a.typingQueue = items
 	a.typingIdx = 0
-	a.typingDir = 1
 	a.typingTyped, a.typingSeen = "", ""
 	a.typingFocus = true
 	a.typingStarted = time.Time{}
@@ -1036,6 +1037,7 @@ func (a *App) typingBegin(items []typingItem) {
 	a.typingListOpen, a.typingListClosing = false, false
 	a.typingRunKeys = map[string]domain.TypingKey{}
 	a.typingRunWords = map[string]domain.TypingWord{}
+	a.typingReviewed = map[string]bool{}
 	a.typingRunWrong = nil
 	a.typingAttempts, a.typingCorrect, a.typingErrors = 0, 0, 0
 	a.typingCombo, a.typingBestCombo = 0, 0
@@ -1052,10 +1054,18 @@ func (a *App) typingBegin(items []typingItem) {
 }
 
 // typingItems builds the round's prompts. The pool is shuffled every time, so
-// the same lesson does not come back in the same order.
+// the same lesson does not come back in the same order. 本课 is special: its
+// own words come first, and the rest of the book fills the round behind them,
+// because one lesson holds four or five words and a round is never that small.
 func (a *App) typingItems() []typingItem {
+	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
+	if a.typingSource == 0 {
+		if out := a.typingLessonItems(rng); len(out) > 0 {
+			return out
+		}
+	}
 	pool := a.typingPool()
-	rand.New(rand.NewSource(time.Now().UnixNano())).Shuffle(len(pool), func(i, j int) {
+	rng.Shuffle(len(pool), func(i, j int) {
 		pool[i], pool[j] = pool[j], pool[i]
 	})
 	out := make([]typingItem, 0, len(pool))
@@ -1066,6 +1076,38 @@ func (a *App) typingItems() []typingItem {
 		}
 	}
 	return out
+}
+
+// typingLessonItems is the 本课 round: the lesson's own words shuffled first,
+// then the rest of the book, shuffled separately, so the sitting opens on what
+// the learner is studying and still has the length they asked for.
+func (a *App) typingLessonItems(rng *rand.Rand) []typingItem {
+	seen := map[string]bool{}
+	var own, rest []typingItem
+	add := func(dst *[]typingItem, w domain.Word) {
+		if w.EN == "" || seen[w.EN] {
+			return
+		}
+		seen[w.EN] = true
+		if item, ok := a.typingItemFor(w); ok {
+			*dst = append(*dst, item)
+		}
+	}
+	if l, ok := a.typingLesson(); ok {
+		for _, id := range l.Words {
+			add(&own, domain.MustWord(id))
+		}
+	}
+	if len(own) < a.typingCount {
+		for _, l := range domain.LessonsIn(a.typingBook()) {
+			for _, id := range l.Words {
+				add(&rest, domain.MustWord(id))
+			}
+		}
+	}
+	rng.Shuffle(len(own), func(i, j int) { own[i], own[j] = own[j], own[i] })
+	rng.Shuffle(len(rest), func(i, j int) { rest[i], rest[j] = rest[j], rest[i] })
+	return append(own, rest...)
 }
 
 // typingItemFor turns one word into a prompt for the chosen mode, or reports
@@ -1323,9 +1365,20 @@ func (a *App) typingAdvance(c *ui.Context) {
 			}
 		}
 		a.typingRunWords[item.Word] = st
+		// A word that ended up written is also written into the schedule, so
+		// the next review sitting sees what the keyboard has taught.
+		if typingAnswerMatches(a.typingTyped, item.Answer) {
+			if a.typingReviewed == nil {
+				a.typingReviewed = map[string]bool{}
+			}
+			if !a.typingReviewed[item.Word] &&
+				a.Prog.RecordTyping(item.Word, !a.typingItemErr, time.Now()) {
+				a.typingReviewed[item.Word] = true
+				a.save()
+			}
+		}
 	}
 	a.typingIdx++
-	a.typingDir = 1
 	a.typingTyped, a.typingSeen = "", ""
 	a.typingFocus = true
 	a.typingAdvanceAt = time.Time{}
@@ -1510,54 +1563,60 @@ func (a *App) typingWordsHead(c *ui.Context, tk design.Palette, close func()) {
 }
 
 // typingWordsList is every prompt of the sitting, in order, the current one
-// tinted so the eye finds its place in the list.
+// raised so the eye finds its place. The rows are cards rather than a table:
+// each one is a rounded target that speaks its word when tapped.
 func (a *App) typingWordsList(c *ui.Context, tk design.Palette) {
 	scroll := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
 		TrackScroll(&a.typingListScroll)
 	scroll.Children(func() {
-		ui.Column(c).FillWidth().Children(func() {
+		ui.Column(c).FillWidth().Padding(8, 10, 12, 10).Gap(2).Children(func() {
 			for i, item := range a.typingQueue {
-				if i > 0 {
-					ui.Box(c).PaddingX(20).Children(func() {
-						ui.Box(c).Height(1).FillWidth().Background(tk.Border)
-					})
-				}
 				a.typingWordsRow(c, tk, i, item)
 			}
 		})
 	})
-	a.typingPanelRule(c, tk)
-	ui.Box(c).Shrink(0).Padding(13, 20, 15, 20).Children(func() {
-		text(c, "点击空白处或右上角按钮关闭",
-			design.SizeMicro, 400, tk.Faint)
-	})
 }
 
-// typingPanelRule is the hairline that separates the panel's head, list and
-// foot, drawn edge to edge as an inspector's are.
+// typingPanelRule is the hairline under the panel's head, drawn edge to edge
+// as an inspector's are.
 func (a *App) typingPanelRule(c *ui.Context, tk design.Palette) {
 	ui.Box(c).Shrink(0).Height(1).FillWidth().Background(tk.Border)
 }
 
 // typingWordsRow is one word of the sitting: its place, the word, the sound,
-// the meaning and the example. Nothing here is a control: the list is for
-// reading, and the round behind it is still the exercise.
+// the meaning and the example. The whole row is the play button: tapping it
+// says the word while the eyes stay on the list.
 func (a *App) typingWordsRow(c *ui.Context, tk design.Palette, i int, item typingItem) {
 	cur := i == a.typingIdx
-	row := ui.Column(c).FillWidth().Padding(12, 20, 13, 20).Gap(2)
-	if cur {
-		row.Background(withAlpha(tk.Accent, 0.09))
+	word := item.Word
+	if word == "" {
+		word = item.Answer
 	}
+	state := a.Prog.Card(word).State
+
+	row := ui.ButtonBase(c).Key("type-row·"+itoa(i)).FillWidth().
+		Padding(10, 10, 11, 10).Radius(12).Column().AlignItems(ui.Start).Gap(2).
+		Cursor(ui.CursorPointer)
+	row.Label(word)
+	bg := ui.Transparent
+	switch {
+	case cur:
+		bg = withAlpha(tk.Accent, 0.10)
+	case row.Hovered():
+		bg = tk.Well
+	}
+	row.Background(row.AnimateColor("bg", bg, design.Cross))
+	pressPose(row)
 	typingRowIn(c, row, a.typingListAt, i, a.typingListClosing)
+	if row.Clicked() {
+		a.say(item.Say)
+		c.Invalidate()
+	}
 	row.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Children(func() {
 			ui.Box(c).Width(16).Shrink(0).Children(func() {
 				text(c, itoa(i+1), design.SizeMicro, 500, tk.Faint)
 			})
-			word := item.Word
-			if word == "" {
-				word = item.Answer
-			}
 			text(c, word, design.SizeBody, 650, pickColor(cur, tk.Accent, tk.Text)).
 				MaxLines(1).Ellipsis("…")
 			if item.IPA != "" {
@@ -1565,9 +1624,19 @@ func (a *App) typingWordsRow(c *ui.Context, tk design.Palette, i int, item typin
 					MaxLines(1).Ellipsis("…")
 			}
 			ui.Spacer(c).Grow(1)
+			// A word the schedule already knows is marked here: the typing
+			// app is not a separate island, it sees what 学习 has taught.
+			if state != domain.StateNew {
+				text(c, typingStateLabel(state), design.SizeMicro, 500, tk.Faint)
+			}
 			if cur {
 				chip(c, tk, "当前", nil, tk.Accent, withAlpha(tk.Accent, 0.14))
 			}
+			iconCol := tk.Faint
+			if row.Hovered() {
+				iconCol = tk.Muted
+			}
+			ui.Icon(c, lucide.Volume2()).FontSize(13).TextColor(iconCol)
 		})
 		// The meaning and the example line up under the word rather than
 		// under the number, which keeps the column of text one block.
@@ -1589,8 +1658,23 @@ func (a *App) typingWordsRow(c *ui.Context, tk design.Palette, i int, item typin
 	})
 }
 
+// typingStateLabel names where a word already stands in the memory schedule,
+// so the keyboard app can show what the learner has met before.
+func typingStateLabel(s domain.CardState) string {
+	switch s {
+	case domain.StateLearning:
+		return "学习中"
+	case domain.StateReview:
+		return "复习中"
+	case domain.StateRelearning:
+		return "重学"
+	}
+	return "新词"
+}
+
 // typingRowIn unrolls the list: each row waits a beat behind the one above
-// it, so the panel lays itself out rather than appearing all at once.
+// it and fades up, so the panel lays itself out without anything sliding down
+// the page.
 func typingRowIn(c *ui.Context, e ui.Element, shownAt time.Time, i int, closing bool) {
 	if closing || design.Still() || shownAt.IsZero() {
 		return
@@ -1604,7 +1688,6 @@ func typingRowIn(c *ui.Context, e ui.Element, shownAt time.Time, i int, closing 
 	t = max(0, t)
 	ease := 1 - (1-t)*(1-t)*(1-t)
 	e.Opacity(ease)
-	e.Translate(0, 6*(1-ease))
 }
 
 // typingWPM is the live speed, counted from the first keystroke and from the

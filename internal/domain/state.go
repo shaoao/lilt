@@ -90,6 +90,11 @@ type Settings struct {
 	// TypingSource is where the round draws its words: 0 the lesson the
 	// learner is on, 1 the whole book, 2 the words due today.
 	TypingSource int `json:"typing_source,omitempty"`
+	// TypingSourceSet is whether TypingSource was an actual choice. Zero is
+	// also the zero value of a record from before the app had a default, and
+	// a learner who never picked should open on their book rather than on a
+	// four-word lesson.
+	TypingSourceSet bool `json:"typing_source_set,omitempty"`
 	// TypingCount is how many items one round holds.
 	TypingCount int `json:"typing_count,omitempty"`
 	// LastScreen is the app the learner was in, not the page: "listening"
@@ -328,6 +333,33 @@ func (p *Progress) RecordAnswer(a Answer, now time.Time) {
 
 	p.touchStreak(now)
 	p.touch()
+}
+
+// RecordTyping folds one finished typing prompt into the same schedule as a
+// lesson answer, so the keyboard app and the word path share one memory. A
+// clean pass is a Good review; a prompt that needed corrections is Again. A
+// word never met before is only introduced when it was typed cleanly: a slip
+// on a brand-new word should not plant a card the word path never taught.
+func (p *Progress) RecordTyping(wordID string, clean bool, now time.Time) bool {
+	if wordID == "" {
+		return false
+	}
+	if p.Card(wordID).State == StateNew && !clean {
+		return false
+	}
+	rating := Good
+	if !clean {
+		rating = Again
+	}
+	p.RecordAnswer(Answer{
+		ExerciseID: "typing:" + wordID,
+		WordID:     wordID,
+		Correct:    clean,
+		FirstTry:   clean,
+		Rating:     rating,
+		At:         now,
+	}, now)
+	return true
 }
 
 // touchStreak keeps the count of days in a row with at least one answer.
