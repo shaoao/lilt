@@ -417,17 +417,48 @@ func (a *App) typingRound(c *ui.Context, tk design.Palette) {
 	}
 
 	root := ui.Column(c).Grow(1).Basis(0).MinHeight(0).FillWidth().
-		PaddingX(28).PaddingTop(10).PaddingBottom(18).Children(func() {
-		ui.Row(c).FillWidth().MaxWidth(760).AlignSelf(ui.Center).
-			AlignItems(ui.Center).Gap(10).Children(func() {
-			chip(c, tk, typingModeTitles[a.typingMode], nil, tk.Muted, tk.Well)
-			text(c, "第 "+itoa(a.typingIdx+1)+" / "+itoa(total)+" 个",
-				design.SizeCaption, 500, tk.Faint)
-			ui.Spacer(c).Grow(1)
-			if _, clicked := tagButton(c, tk, "type-exit", "结束", nil); clicked {
-				a.typingFinish()
-				c.Invalidate()
-			}
+		PaddingX(28).PaddingTop(8).PaddingBottom(14).Children(func() {
+		// Everything that is not the word lives in one band at the top: the
+		// neighbouring words on the sides, the round in the middle, the track
+		// and its numbers under them. The rest of the window belongs to the
+		// word, which is the only thing a typing hand needs to see.
+		head := ui.Column(c).FillWidth().MaxWidth(760).AlignSelf(ui.Center).Gap(9)
+		head.Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+				ui.Box(c).Width(230).Shrink(0).Children(func() {
+					if a.typingIdx > 0 {
+						a.typingNeighbour(c, tk, a.typingIdx-1, true)
+					}
+				})
+				ui.Row(c).Grow(1).Basis(0).Justify(ui.Center).
+					AlignItems(ui.Center).Gap(8).Children(func() {
+					chip(c, tk, typingModeTitles[a.typingMode], nil, tk.Muted, tk.Well)
+					text(c, "第 "+itoa(a.typingIdx+1)+" / "+itoa(total)+" 个",
+						design.SizeCaption, 500, tk.Faint)
+				})
+				ui.Box(c).Width(230).Shrink(0).Children(func() {
+					if a.typingIdx+1 < len(a.typingQueue) {
+						a.typingNeighbour(c, tk, a.typingIdx+1, false)
+					}
+				})
+			})
+			a.typingTrack(c, tk, total)
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				live := "输入即开始"
+				if a.typingAttempts > 0 {
+					live = itoa(int(math.Round(a.typingWPM()))) + " WPM · " +
+						itoa(int(math.Round(a.typingAccuracy()))) + "%"
+					if a.typingCombo >= 3 {
+						live += " · ×" + itoa(a.typingCombo) + " 连击"
+					}
+				}
+				text(c, live, design.SizeMicro, 400, tk.Faint)
+				ui.Spacer(c).Grow(1)
+				if _, clicked := tagButton(c, tk, "type-exit", "结束", nil); clicked {
+					a.typingFinish()
+					c.Invalidate()
+				}
+			})
 		})
 
 		ui.Spacer(c).Grow(1)
@@ -436,13 +467,13 @@ func (a *App) typingRound(c *ui.Context, tk design.Palette) {
 		// key that carries the index is what makes the entrance play again.
 		stage := ui.Column(c).FillWidth().MaxWidth(760).AlignSelf(ui.Center).
 			AlignItems(ui.Center).Gap(14).Key("type-stage·" + itoa(a.typingIdx))
-		design.Enter(c, stage, "stage", ui.Pose{Y: 8, Scale: 0.985, Fade: 1}, design.Snap)
+		design.Enter(c, stage, "stage", ui.Pose{Y: 6, Scale: 0.992, Fade: 0.5}, typingSpring)
 		stage.Children(func() { a.typingStage(c, tk, item) })
 
 		ui.Spacer(c).Grow(1)
 
-		a.typingNeighbours(c, tk)
-		a.typingProgress(c, tk, total)
+		text(c, "Tab 跳过 · Esc 结束", design.SizeMicro, 400, tk.Faint).
+			AlignSelf(ui.Center)
 	})
 	// A click anywhere on the room puts the keyboard back in the word, which
 	// is what a learner expects after tapping the speaker or the page.
@@ -536,15 +567,15 @@ func (a *App) typingTarget(c *ui.Context, tk design.Palette, answer string, size
 						col = tk.Text
 					}
 					// The hand-off from one letter to the next is a spring, not
-					// a cut: the colour eases into place and the letter the
-					// hands are on swells a touch.
+					// a cut: the colour snaps into place and the letter the
+					// hands are on swells a touch, then settles.
 					el := text(c, string(ch), size, 600, col)
-					el.TextColor(el.AnimateColor("ink", col, design.Settle))
+					el.TextColor(el.AnimateColor("ink", col, typingSpring))
 					cur := float32(1)
 					if pos == len(typed) {
-						cur = 1.05
+						cur = 1.06
 					}
-					scale := el.AnimateTo("cur", cur, design.Settle)
+					scale := el.AnimateTo("cur", cur, typingSpring)
 					el.Scale(scale, scale)
 					pos++
 				}
@@ -576,37 +607,20 @@ func (a *App) typingTypedLine(c *ui.Context, tk design.Palette, size float32) {
 	})
 }
 
-// typingNeighbours is the quiet pair of doors under the word: the word before
-// and the word after, each one a tap away. It is the same idea the reference
-// apps put at the foot of the page — the round is a list you can walk, not a
-// corridor you can only go down — kept to two lines so it never competes with
-// the word itself.
-func (a *App) typingNeighbours(c *ui.Context, tk design.Palette) {
-	if len(a.typingQueue) < 2 {
-		return
-	}
-	ui.Row(c).FillWidth().MaxWidth(760).AlignSelf(ui.Center).
-		AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Children(func() {
-		if a.typingIdx > 0 {
-			a.typingNeighbour(c, tk, a.typingIdx-1, true)
-		} else {
-			ui.Spacer(c).Grow(1).Basis(0)
-		}
-		if a.typingIdx+1 < len(a.typingQueue) {
-			a.typingNeighbour(c, tk, a.typingIdx+1, false)
-		} else {
-			ui.Spacer(c).Grow(1).Basis(0)
-		}
-	})
-}
+// typingSpring is the hand-off between letters: short enough to feel like the
+// key itself, with just enough give to say the letter landed. The soft, slow
+// version of this motion read as hesitation rather than typing.
+var typingSpring = ui.Animation{Spring: ui.SpringOptions{
+	Duration: 170 * time.Millisecond, Bounce: 0.18,
+}}
 
-// typingNeighbour is one side of that pair. The arrow sits on the outside, so
-// the two words lean away from the centre and the row reads as a way back and
-// a way on.
+// typingNeighbour is one side of the top band. The arrow sits on the outside,
+// so the two words lean away from the centre and the round reads as a list
+// that can be walked back and on.
 func (a *App) typingNeighbour(c *ui.Context, tk design.Palette, idx int, prev bool) {
 	item := a.typingQueue[idx]
-	b := ui.ButtonBase(c).Key("type-near·" + itoa(idx)).Grow(1).Basis(0).
-		MaxWidth(300).Padding(8).Radius(10).Row().AlignItems(ui.Center).Gap(8).
+	b := ui.ButtonBase(c).Key("type-near·" + itoa(idx)).FillWidth().
+		Padding(8).Radius(10).Row().AlignItems(ui.Center).Gap(8).
 		Cursor(ui.CursorPointer)
 	if prev {
 		b.Justify(ui.Start)
@@ -679,31 +693,16 @@ func shortMeaning(s string) string {
 	return s
 }
 
-// typingProgress is the quiet line at the foot of the room: a spring-filled
-// track and the two numbers worth seeing while the hands work.
-func (a *App) typingProgress(c *ui.Context, tk design.Palette, total int) {
-	foot := ui.Column(c).FillWidth().MaxWidth(760).AlignSelf(ui.Center).Gap(8)
-	foot.Children(func() {
-		track := ui.Box(c).FillWidth().Height(3).Radius(2).Shrink(0).
-			Background(withAlpha(tk.Text, 0.09))
-		frac := float32(a.typingIdx) / float32(max(total, 1))
-		anim := track.AnimateTo("frac", frac*100, design.Settle)
-		track.Children(func() {
-			ui.Box(c).Height(3).Radius(2).WidthPercent(anim).Background(tk.Accent)
-		})
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			live := "输入即开始"
-			if a.typingAttempts > 0 {
-				live = itoa(int(math.Round(a.typingWPM()))) + " WPM · " +
-					itoa(int(math.Round(a.typingAccuracy()))) + "%"
-				if a.typingCombo >= 3 {
-					live += " · ×" + itoa(a.typingCombo) + " 连击"
-				}
-			}
-			text(c, live, design.SizeMicro, 400, tk.Faint)
-			ui.Spacer(c).Grow(1)
-			text(c, "Tab 跳过 · Esc 结束", design.SizeMicro, 400, tk.Faint)
-		})
+// typingTrack is the one line that says how far the round has come. It sits
+// in the top band where the eye already is, so the bottom of the window can
+// stay empty and the word can have the room.
+func (a *App) typingTrack(c *ui.Context, tk design.Palette, total int) {
+	track := ui.Box(c).FillWidth().Height(3).Radius(2).Shrink(0).
+		Background(withAlpha(tk.Text, 0.09))
+	frac := float32(a.typingIdx) / float32(max(total, 1))
+	anim := track.AnimateTo("frac", frac*100, typingSpring)
+	track.Children(func() {
+		ui.Box(c).Height(3).Radius(2).WidthPercent(anim).Background(tk.Accent)
 	})
 }
 

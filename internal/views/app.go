@@ -913,9 +913,11 @@ func (a *App) topBar(c *ui.Context, tk design.Palette) {
 		// shared page entered from 听力 keeps that name, so the same 设置
 		// does not look like it belongs to the other app.
 		pill(c, tk, "听力 · 新概念英语", lucide.Headphones(), tk.Muted, tk.Well)
-	} else if a.screen == ScreenTyping || a.typeCtx {
+	} else if a.typeCtx {
+		// Only shared pages keep the name: the typing page itself leaves the
+		// top row empty so the round's own track can own the information.
 		pill(c, tk, "打字 · 键盘上的英语", lucide.Keyboard(), tk.Muted, tk.Well)
-	} else {
+	} else if a.screen != ScreenTyping {
 		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
 			a.navItem(c, tk, "学习", ScreenHome, 0)
 			a.navItem(c, tk, "词库", ScreenBooks, 0)
