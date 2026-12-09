@@ -244,7 +244,7 @@ LILT_SEED=1 LILT_APPEARANCE=light LILT_SCREEN=books LILT_CAPTURE=/tmp/shot.png g
 | `LILT_APPEARANCE` | `light` / `dark` / `system` |
 | `LILT_SCREEN` | `home` `unit` `books` `dict` `dictall` `review` `stats` `words` `profile` `settings` `lesson` `review-run` `result` `typing` `typing-round` `typing-result` |
 | `LILT_TYPE_MODE` / `LILT_TYPE_SOURCE` | 打字的模式（0 单词、1 句子、2 听写）与词源（0 本课、1 词书、2 到期），配合 `typing-round` 使用 |
-| `LILT_TYPE_TYPED` / `LILT_TYPE_WEAK` | 截图用：预填已输入的字母 / 注入常错词与趋势数据 |
+| `LILT_TYPE_TYPED` / `LILT_TYPE_WEAK` / `LILT_TYPE_AUTO` | 截图用：预填已输入的字母 / 注入常错词与趋势数据 / 自动走完一组到结果页 |
 | `LILT_EX` | 跳到某题型：`intro` `choose-zh` `choose-en` `listen` `sentence` `type` `fill` `build` `match` |
 | `LILT_WRONG` | 让当前题答错，看判定条 |
 | `LILT_MATCHMISS` | 在配对题里错配一次，再配完看「仍然通过」 |

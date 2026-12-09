@@ -146,6 +146,9 @@ type App struct {
 	typingRunAcc    float64
 	typingRunSecs   float64
 	typingRunChars  int
+	// typingAuto types each prompt by itself, for the screenshot harness: it
+	// walks a whole round to the result without a keyboard.
+	typingAuto bool
 
 	sess   *domain.Session
 	result *Result
@@ -1044,20 +1047,15 @@ func (a *App) appSwitcher(c *ui.Context, tk design.Palette) {
 		panel.Children(func() {
 			ui.Column(c).FillWidth().Padding(8).Gap(2).Children(func() {
 				text(c, "切换应用", design.SizeMicro, 600, tk.Faint).PaddingX(8).PaddingBottom(4)
+				learnActive := a.screen != ScreenListening && a.screen != ScreenTyping &&
+					!a.listenCtx && !a.typeCtx
 				a.appRow(c, tk, "learn", "学习", "Lilt 的单词与复习",
-					iconLearn, tk.AccentText, tk.Accent,
-					a.screen != ScreenListening && a.screen != ScreenTyping, func() {
+					iconLearn, tk.AccentText, tk.Accent, learnActive, func() {
 						a.appPop = false
-						if a.screen != ScreenListening && a.screen != ScreenTyping {
+						if learnActive {
 							return
 						}
-						// Switching back to Lilt returns to the page the
-						// learner left, not always to the very beginning.
-						if len(a.hist) > 0 {
-							a.back()
-						} else {
-							a.goHome()
-						}
+						a.leaveToLearning()
 					})
 				a.appRow(c, tk, "listen", "听力", "新概念英语 · 全四册",
 					iconListen, tk.Warm, tk.WarmTint, a.screen == ScreenListening, func() {
@@ -1127,6 +1125,7 @@ func (a *App) appRow(c *ui.Context, tk design.Palette, key, title, note string,
 	})
 	if row.Clicked() {
 		choose()
+		c.Invalidate()
 	}
 }
 
@@ -1366,6 +1365,29 @@ func (a *App) back() {
 	if a.screen == ScreenTyping && a.typingView == 1 {
 		a.typingFocus = true
 	}
+}
+
+// leaveToLearning is the switcher's 学习 door when another app, or a shared
+// page opened from one, is on screen. It walks back to the first page that is
+// not 听力 or 打字, so the learner lands where the learning app was left
+// rather than on a page that still belongs to the app they are leaving.
+func (a *App) leaveToLearning() {
+	a.typeCtx = false
+	a.listenCtx = false
+	for len(a.hist) > 0 {
+		s := a.hist[len(a.hist)-1]
+		a.hist = a.hist[:len(a.hist)-1]
+		if s == ScreenTyping || s == ScreenListening {
+			continue
+		}
+		a.leaveListening(s)
+		a.screen = s
+		a.navDir = -1
+		a.resetDeck()
+		a.releasePage()
+		return
+	}
+	a.goHome()
 }
 
 // goHome is where every page's way out leads: the path, with nothing behind

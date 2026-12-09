@@ -1684,3 +1684,30 @@ func TestTypingKeepsTheWordsItMissed(t *testing.T) {
 		t.Error("the result page does not offer the missed word back")
 	}
 }
+
+// TestLeavingTypingForLearning checks the app switcher's 学习 door: from a
+// typing round, or from a shared page opened out of typing, it must land on
+// the learning page and not stay in the typing app.
+func TestLeavingTypingForLearning(t *testing.T) {
+	a, _ := newTestApp(t)
+	a.goHome()
+	a.goTo(ScreenTyping)
+	a.typingView = 2
+	a.leaveToLearning()
+	if a.screen != ScreenHome {
+		t.Fatalf("leaving typing landed on %v, want home", a.screen)
+	}
+	if a.typeCtx {
+		t.Error("leaving typing kept the typing top-bar context")
+	}
+
+	a.goTo(ScreenTyping)
+	a.openShared(ScreenSettings)
+	if a.screen != ScreenSettings || !a.typeCtx {
+		t.Fatalf("the shared page did not keep the typing context: %v %v", a.screen, a.typeCtx)
+	}
+	a.leaveToLearning()
+	if a.screen != ScreenHome || a.typeCtx {
+		t.Fatalf("leaving from settings landed on %v (ctx %v), want home", a.screen, a.typeCtx)
+	}
+}
