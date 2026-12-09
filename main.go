@@ -318,11 +318,13 @@ func debug(win *mygo.Window, app *views.App) {
 			}
 		}
 	}
-	if v := os.Getenv("LILT_PICK"); v != "" {
-		app.DebugListenPick(v)
-	}
 	if os.Getenv("LILT_LISTENVIEW") == "offline" {
 		app.DebugListenOffline()
+	}
+	if v := os.Getenv("LILT_LISTENAT"); v != "" {
+		if ms, err := strconv.Atoi(v); err == nil {
+			app.DebugListenAt(ms)
+		}
 	}
 	if os.Getenv("LILT_LISTENDEL") != "" {
 		app.DebugListenAskDelete()

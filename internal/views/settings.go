@@ -404,12 +404,14 @@ func (a *App) setListening(c *ui.Context, tk design.Palette) {
 		}
 		levels := a.Prog.Settings.ListenLevels
 		a.switchRow(c, tk, &levels, "词库分级",
-			"打开后，字幕里的单词按所属词书着色，从初中到超纲；点一下收进生词。")
+			"打开后，字幕里正在听的一句按所属词书加背景色，右侧列出这一句的全部单词，并按级别筛选。")
 		if levels != a.Prog.Settings.ListenLevels {
 			a.Prog.Settings.ListenLevels = levels
-			if !levels {
-				a.listenWordsClear()
-			}
+			a.listenWordsReset()
+			// Turning it on shows the panel at once; turning it off puts the
+			// panel away and forgets that it had been opened.
+			a.listenWordsOpen = levels
+			a.listenWordsInit = levels
 			a.save()
 		}
 	})

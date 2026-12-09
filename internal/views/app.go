@@ -477,19 +477,21 @@ type App struct {
 	// stay distinguishable even though the profile shows one total.
 	listenStudyAt time.Time
 	listenStudy   time.Duration
-	// The vocabulary layer: the lesson's words cut into segments once, the
-	// words the learner has collected, and whether the list is showing.
-	listenSegs    [][]domain.Segment
-	listenSegsFor int
-	listenPicked  []pickedWord
-	listenPickSet map[string]bool
-	// listenPickFrame is set when a word took this frame's click, so the
-	// line underneath does not also seek as if the sentence were tapped.
-	listenPickFrame bool
+	// The vocabulary layer: the lesson's words cut into segments once, and
+	// whether the sentence's word panel is showing. The panel keeps its
+	// state across lessons; listenWordsInit is what lets the first lesson
+	// with the feature on open it without reopening it after a hide.
+	listenSegs      [][]domain.Segment
+	listenSegsFor   int
 	listenWordsOpen bool
-	// debugPick is a word list the screenshot harness asks for; it lands once
-	// the lesson's lines are here, because a pick belongs to a line.
-	debugPick string
+	listenWordsInit bool
+	// listenResume says a lesson was open when the learner left for another
+	// Lilt page, and listenResumePos is where the audio was. Coming back
+	// reopens the same lesson at the same place instead of leaving an empty
+	// player behind; listenResumeApply is the seek waiting for the audio.
+	listenResume      bool
+	listenResumePos   time.Duration
+	listenResumeApply time.Duration
 	// listenWaitText is true between the audio arriving and the subtitle
 	// answer arriving. A lesson opened paused has no playback frames to
 	// carry the second half of the fetch in, so the page must keep asking
@@ -993,6 +995,9 @@ func (a *App) appSwitcher(c *ui.Context, tk design.Palette) {
 								if a.listenView == 2 {
 									a.listenStopPlayer()
 								}
+								a.listenResume = false
+								a.listenResumePos = 0
+								a.listenResumeApply = 0
 								a.listenMenu = listenMenuNone
 								a.listenView = 0
 								a.listenDir = -1
@@ -1379,6 +1384,12 @@ func (a *App) DebugAppSwitch() {
 func (a *App) DebugListen(book, idx int) {
 	a.screen = ScreenListening
 	a.listenOpen(book, idx)
+}
+
+// DebugListenAt starts the lesson being opened at a playhead, for a capture
+// that needs a later sentence on screen.
+func (a *App) DebugListenAt(ms int) {
+	a.listenResumeApply = time.Duration(ms) * time.Millisecond
 }
 
 // DebugListenOffline opens the offline library for a capture.

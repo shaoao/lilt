@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/audio"
@@ -15,7 +14,6 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
 	"lilt/internal/design"
-	"lilt/internal/domain"
 	"lilt/internal/listening"
 )
 
@@ -123,6 +121,8 @@ func listenColors(tk design.Palette, book int) listenInk {
 
 // listeningPage draws whichever of the app's three pages is showing.
 func (a *App) listeningPage(c *ui.Context, tk design.Palette) {
+	a.resumeListen()
+	a.listenWordsDefault()
 	a.listenPoll(c)
 	// The arm and the fade run from the app's page rather than the library,
 	// so a removal still finishes if the learner turns the page while the
@@ -616,10 +616,9 @@ func (a *App) listenSwapTick(c *ui.Context) {
 	a.listenLyricScroll.Y = 0
 	a.listenTextShown = a.listenText
 	a.listenTextAt = time.Time{}
-	// The collected words belonged to the lesson being left; the new lesson
-	// starts with an empty list and its own cut of the text.
-	a.listenPickClear()
-	a.listenSegs = nil
+	// The new lesson is cut from its own text; the panel stays as the learner
+	// left it and fills with the new lesson's words.
+	a.listenWordsReset()
 	// Start the fade back up from the bottom, wherever the clock has got to.
 	a.listenSwapAt = time.Now().Add(-170 * time.Millisecond)
 	a.listenSwapIn = false
@@ -638,9 +637,6 @@ func (a *App) listenSwapTick(c *ui.Context) {
 // only there to tell a learner which lesson it is.
 func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 	a.listenSwapTick(c)
-	// Each frame starts with no word having claimed the click; the word layer
-	// sets it while the rows below are being built.
-	a.listenPickFrame = false
 	b, ok := listening.BookByNumber(a.listenBook)
 	if !ok {
 		a.listenView = 0
@@ -731,10 +727,15 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 							pickIdx = a.listenSwapFromLesson
 						}
 						a.listenLessonPickButton(c, tk, hb, pickIdx)
-						if a.Prog.Settings.ListenLevels && len(a.listenPicked) > 0 {
-							wordsBtn, clicked := iconButton(c, tk, lucide.Bookmark(), 14, 30, tk.Muted)
-							wordsBtn.Label("生词")
-							smallTip(c, tk, wordsBtn, "生词 "+itoa(len(a.listenPicked)))
+						if a.Prog.Settings.ListenLevels {
+							wordsBtn, clicked := iconButton(c, tk, lucide.Bookmark(), 14, 30,
+								pick(tk.Muted, tk.Text, a.listenWordsOpen))
+							wordsBtn.Label("生词面板")
+							tip := "生词面板"
+							if a.listenWordsOpen {
+								tip = "隐藏生词面板"
+							}
+							smallTip(c, tk, wordsBtn, tip)
 							if clicked {
 								a.listenWordsOpen = !a.listenWordsOpen
 							}
@@ -1364,13 +1365,7 @@ func (a *App) listenLyrics(c *ui.Context, tk design.Palette, ink listenInk) {
 					ui.Row(c).Width(16).Shrink(0).AlignSelf(ui.Center)
 				})
 				if row.Clicked() {
-					// A word under the pointer already answered this click;
-					// collecting a word must not also seek the lesson.
-					if a.listenPickFrame {
-						a.listenPickFrame = false
-					} else {
-						a.listenActivateLine(i, line.At)
-					}
+					a.listenActivateLine(i, line.At)
 				}
 				rows = append(rows, row.Bounds())
 			}
@@ -1463,7 +1458,7 @@ func (a *App) listenLineBody(c *ui.Context, tk design.Palette, ink listenInk, li
 	// the colour; with neither, one quiet line of type.
 	enBody := func() ui.Element {
 		if a.Prog.Settings.ListenLevels && !blurred && en != "" {
-			return a.listenLevelLine(c, tk, en, design.SizeBody, weight, col, key, idx)
+			return a.listenLevelLine(c, tk, en, design.SizeBody, weight, col, key, idx, on)
 		}
 		if lookup {
 			return a.englishLine(c, tk, en, design.SizeBody, weight, col, key)
@@ -1564,12 +1559,50 @@ func (a *App) listenBack() {
 	a.listenDir = -1
 }
 
+// listenWordsDefault opens the word panel the first time a lesson is heard
+// with 词库分级 on, so the feature arrives showing what it does. A learner who
+// puts the panel away keeps it away until they open it again.
+func (a *App) listenWordsDefault() {
+	if a.Prog.Settings.ListenLevels && !a.listenWordsInit {
+		a.listenWordsOpen = true
+		a.listenWordsInit = true
+	}
+}
+
+// resumeListen reopens the lesson the learner was hearing when they left for
+// another Lilt page, at the place they had reached. The stop on leaving is
+// what keeps audio from playing behind a page with no controls; the reopen is
+// what keeps the page from coming back as an empty player.
+func (a *App) resumeListen() {
+	if !a.listenResume {
+		return
+	}
+	pos := a.listenResumePos
+	a.listenResume = false
+	a.listenResumePos = 0
+	book, lesson := a.Prog.Settings.ListenBook, a.Prog.Settings.ListenLesson
+	b, ok := listening.BookByNumber(book)
+	if !ok || lesson < 0 || lesson >= len(b.Lessons) {
+		return
+	}
+	a.listenOpenAt(book, lesson, pos)
+}
+
 // ---- playback -----------------------------------------------------------
 
 // leaveListening stops the audio when the learner leaves the app for a Lilt
 // page: a lesson must not keep playing behind another page with no controls.
+// The lesson and its playhead are remembered so coming back reopens it.
 func (a *App) leaveListening(next Screen) {
 	if a.screen == ScreenListening && next != ScreenListening {
+		if a.listenView == 2 {
+			a.listenResume = true
+			if a.listenPlayer != nil {
+				a.listenResumePos = a.listenPlayer.Position()
+			} else {
+				a.listenResumePos = a.listenPos
+			}
+		}
 		a.listenStopPlayer()
 	}
 }
@@ -1612,7 +1645,7 @@ func (a *App) bankListen() {
 func (a *App) listenStopPlayer() {
 	a.bankListen()
 	a.listenStudyAt = time.Time{}
-	a.listenWordsClear()
+	a.listenWordsReset()
 	a.listenGen++
 	if a.listenPlayer != nil {
 		a.listenPlayer.Close()
@@ -1640,10 +1673,19 @@ func (a *App) listenStopPlayer() {
 // its result comes back on the channel so nothing built from a frame is
 // touched by another goroutine.
 func (a *App) listenOpen(book, idx int) {
+	a.listenOpenAt(book, idx, 0)
+}
+
+// listenOpenAt is listenOpen with a place to start from, which is what coming
+// back to a lesson asks: the same lesson, where the learner left it.
+func (a *App) listenOpenAt(book, idx int, pos time.Duration) {
 	b, ok := listening.BookByNumber(book)
 	if !ok || idx < 0 || idx >= len(b.Lessons) {
 		return
 	}
+	a.listenResume = false
+	a.listenResumePos = 0
+	a.listenResumeApply = pos
 	l := b.Lessons[idx]
 	// An open waits for a press unless 本书循环 asks for the run-on start
 	// below, so stepping into a lesson never surprises the learner.
@@ -1790,6 +1832,7 @@ func (a *App) applyListenLoad(r listenLoaded) {
 		a.listenErr = r.err
 		a.listenAuto = false
 		a.listenWaitText = false
+		a.listenResumeApply = 0
 		a.listenSwapIn = false
 		a.listenSwapAt = time.Time{}
 		a.listenSwapHold = time.Time{}
@@ -1809,7 +1852,16 @@ func (a *App) applyListenLoad(r listenLoaded) {
 		}
 		r.player.SetPreservesPitch(true)
 		r.player.SetSpeed(a.listenSpeed)
-		r.player.Seek(0)
+		// A lesson reopened after a trip to another page starts where it was
+		// left, so the subtitles and the audio agree from the first frame.
+		seek := time.Duration(0)
+		if a.listenResumeApply > 0 {
+			seek = a.listenResumeApply
+			a.listenPos = seek
+			a.listenLocked, a.listenFollowLine = -1, -1
+		}
+		a.listenResumeApply = 0
+		r.player.Seek(seek)
 		r.player.OnEnd(func() { a.listenEnded.Store(true) })
 		// Opening a lesson arrives paused. A lesson is something a learner
 		// sits down to, not a sound that starts at them.
@@ -1846,32 +1898,10 @@ func (a *App) applyListenLoad(r listenLoaded) {
 			a.listenLocked, a.listenFollowLine = line, line
 			a.listenTextShown = a.listenText
 			a.listenTextAt = time.Time{}
-			a.listenPickClear()
-			a.listenSegs = nil
-			a.applyDebugPick()
+			a.listenWordsReset()
 		}
 	}
 }
-
-// applyDebugPick collects the words the screenshot harness named, once the
-// lesson they belong to has arrived. It does nothing in a normal run.
-func (a *App) applyDebugPick() {
-	if a.debugPick == "" {
-		return
-	}
-	for _, w := range strings.Split(a.debugPick, "|") {
-		w = strings.TrimSpace(w)
-		if w == "" {
-			continue
-		}
-		lvl, word := domain.Classify(w)
-		a.listenPickWord(domain.Segment{Text: w, Level: lvl, Word: word})
-	}
-	a.debugPick = ""
-}
-
-// DebugListenPick asks for a set of collected words; see debug() in main.go.
-func (a *App) DebugListenPick(words string) { a.debugPick = words }
 
 // listenPrefetchNext fetches the lesson after this one in the background, so
 // pressing next finds its audio and subtitles already on disk. It is best

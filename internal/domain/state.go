@@ -74,11 +74,16 @@ type Settings struct {
 	// default: a learner listening is listening, and a card following the
 	// pointer is a reading tool they should ask for.
 	ListenLookup bool `json:"listen_lookup,omitempty"`
-	// ListenLevels colours the words of a subtitle by the book that teaches
-	// them, and makes them taps that collect into a word list. Off by
-	// default: reading a lesson does not need a colour on every word unless
-	// the learner asked to study the vocabulary in it.
+	// ListenLevels marks the words of the sentence being heard with a
+	// background in the colour of the book that teaches them, and lists that
+	// sentence's words in a panel by level. Off by default: reading a lesson
+	// does not need a colour on every word unless the learner asked to study
+	// the vocabulary in it.
 	ListenLevels bool `json:"listen_levels,omitempty"`
+	// ListenOffLevels is the levels the panel leaves out, one bit each, in
+	// the order of LevelNames. Zero shows every level, which is where a
+	// learner starts.
+	ListenOffLevels uint8 `json:"listen_off_levels,omitempty"`
 	// LastScreen is the app the learner was in, not the page: "listening"
 	// opens 听力's shelf, anything else opens 学习. Each app has one first
 	// page, so there is nothing else to remember.

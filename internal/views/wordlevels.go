@@ -4,33 +4,23 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
 	"lilt/internal/design"
 	"lilt/internal/domain"
 )
 
-// The vocabulary layer of the listening player. Turning 词库分级 on colours
-// every word by the book that would teach it, and turns each word into a tap
-// that collects into a small list. It is a reading aid, not a second course:
-// the colour is quiet, the list is one tap away, and turning it off returns
-// the subtitles to plain text with nothing left behind.
-
-// pickedWord is one word the learner tapped: its headword, the rung it
-// belongs to, and enough of an entry to read in the panel without looking it
-// up again.
-type pickedWord struct {
-	Key   string
-	Text  string
-	Level int
-	POS   string
-	ZH    string
-}
+// The vocabulary layer of the listening player. Turning 词库分级 on gives
+// every word of the sentence being heard a quiet background in the colour of
+// the book that would teach it, and shows that sentence's words in a panel
+// beside the lesson, grouped by level. It is a reading aid, not a second
+// course: the text keeps its own colour, the panel follows the line, and
+// turning the feature off returns the subtitles to plain type with nothing
+// left behind.
 
 // The eight colours, in the order of the levels. They mirror 词光's scale —
 // green for the first books, then teal, blue, violet, orange, red, magenta,
 // and grey for what no book holds — so a learner who knows one reads the
-// other. The light set is deep enough to read as text; the dark set is the
+// other. The light set is deep enough to read as a dot; the dark set is the
 // same hues lifted for a black page.
 var (
 	levelLight = [8]ui.Color{
@@ -65,8 +55,10 @@ func levelColor(tk design.Palette, level int) ui.Color {
 	return levelLight[level]
 }
 
+// levelTint is the background a word wears: the level's colour at the weight
+// SubTap uses for its highlights, a wash that leaves the text itself alone.
 func levelTint(tk design.Palette, level int) ui.Color {
-	return withAlpha(levelColor(tk, level), pickFloat(0.16, 0.24, tk.Dark))
+	return withAlpha(levelColor(tk, level), pickFloat(0.15, 0.22, tk.Dark))
 }
 
 func levelName(level int) string {
@@ -74,6 +66,24 @@ func levelName(level int) string {
 		return ""
 	}
 	return domain.LevelNames[level]
+}
+
+// listenLevelOn reports whether the level's words are shown. The setting keeps
+// what is off as a bitmask, so the choice survives a restart with one byte.
+func (a *App) listenLevelOn(level int) bool {
+	if level < 0 || level >= len(domain.LevelNames) {
+		return false
+	}
+	return a.Prog.Settings.ListenOffLevels&(1<<uint(level)) == 0
+}
+
+func (a *App) listenToggleLevel(level int) {
+	if level < 0 || level >= len(domain.LevelNames) {
+		return
+	}
+	bit := uint8(1) << uint(level)
+	a.Prog.Settings.ListenOffLevels ^= bit
+	a.save()
 }
 
 // listenSegments cuts the current lesson's lines once and keeps the result.
@@ -96,17 +106,26 @@ func (a *App) listenSegments() [][]domain.Segment {
 	return a.listenSegs
 }
 
-// listenLevelLine draws one subtitle line as words that can be coloured and
-// tapped. The spaces and punctuation stay exactly where they were: the word
-// elements and the quiet runs are laid end to end with no gap of their own.
-func (a *App) listenLevelLine(c *ui.Context, tk design.Palette, line string, size float32, weight int, col ui.Color, key string, index int) ui.Element {
+// listenWordsReset drops the cut of the text, which a lesson change needs so
+// the next lesson is cut from its own lines.
+func (a *App) listenWordsReset() {
+	a.listenSegs = nil
+	a.listenSegsFor = 0
+}
+
+// listenLevelLine draws one subtitle line as words. The words of the line
+// being heard carry a background in their level's colour; the text itself is
+// exactly the colour it would have in plain type. Spaces and punctuation stay
+// where they were: the word elements and the quiet runs are laid end to end
+// with no gap of their own.
+func (a *App) listenLevelLine(c *ui.Context, tk design.Palette, line string, size float32, weight int, col ui.Color, key string, index int, on bool) ui.Element {
 	row := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Start).Gap(0)
 	var segs []domain.Segment
 	if all := a.listenSegments(); index >= 0 && index < len(all) {
 		segs = all[index]
 	} else {
 		// The line has not been cached yet (it arrived this frame); cut just
-		// this one rather than losing the colour for a frame.
+		// this one rather than losing the layer for a frame.
 		segs = domain.Segments(line)
 	}
 	row.Children(func() {
@@ -121,224 +140,230 @@ func (a *App) listenLevelLine(c *ui.Context, tk design.Palette, line string, siz
 				text(c, plain, size, weight, col)
 				continue
 			}
-			w := tap(c).Key(key+":w"+itoa(i)).Padding(1, 1).Radius(4).Cursor(ui.CursorPointer)
-			ink := levelColor(tk, seg.Level)
+			w := ui.Box(c).Padding(1, 1).Radius(4)
 			bg := ui.Transparent
-			if a.listenPickSet[a.pickKey(seg)] {
+			if on && a.listenLevelOn(seg.Level) {
 				bg = levelTint(tk, seg.Level)
-			} else if w.Hovered() {
-				bg = hoverFill(tk)
 			}
-			w.Background(w.AnimateColor("bg", bg, design.Cross))
+			w.Background(bg)
 			w.Children(func() {
-				text(c, seg.Text, size, weight, ink)
+				text(c, seg.Text, size, weight, col)
 			})
 			if a.Prog.Settings.ListenLookup && a.listenText != listenTextBlur {
 				a.hoverWord(c, tk, seg.Text, key+":w"+itoa(i), w)
-			}
-			if w.Clicked() {
-				a.listenPickWord(seg)
 			}
 		}
 	})
 	return row
 }
 
-// pickKey is the identity a selection uses: the headword when one was found,
-// so "encodings" and "encoding" are one entry, and the written form for a
-// word no book holds.
-func (a *App) pickKey(seg domain.Segment) string {
-	if seg.Word != "" {
-		return strings.ToLower(seg.Word)
-	}
-	return "~" + strings.ToLower(strings.Trim(seg.Text, "'"))
+// listenWordCard is one word of the sentence as the panel shows it: the
+// headword and the whole of its meaning, which is allowed to take as many
+// lines as it needs.
+type listenWordCard struct {
+	Word string
+	Def  string
 }
 
-func (a *App) listenPickWord(seg domain.Segment) {
-	if seg.Level == domain.LevelNone {
+type listenWordGroup struct {
+	Level int
+	Words []listenWordCard
+}
+
+// listenSentenceWords collects the current sentence's words into their levels,
+// keeping the order they are read in and saying each word once. A level that
+// is switched off is left out entirely, both here and in the subtitles.
+func (a *App) listenSentenceWords() []listenWordGroup {
+	line := a.listenDisplayLine()
+	all := a.listenSegments()
+	if line < 0 || line >= len(all) {
+		return nil
+	}
+	groups := make([]listenWordGroup, len(domain.LevelNames))
+	seen := make(map[string]bool, 16)
+	for _, seg := range all[line] {
+		if !seg.Wordish() || !a.listenLevelOn(seg.Level) {
+			continue
+		}
+		id := strings.ToLower(seg.Word)
+		if id == "" {
+			id = "~" + strings.ToLower(strings.Trim(seg.Text, "'"))
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		card := listenWordCard{Word: strings.Trim(seg.Text, "'")}
+		if seg.Word != "" {
+			if entry := domain.MustWord(seg.Word); entry.EN != "" {
+				card.Word = entry.EN
+				card.Def = strings.TrimSpace(entry.POS + " " + entry.ZH)
+			}
+		}
+		if card.Def == "" {
+			card.Def = "词库未收录"
+		}
+		groups[seg.Level].Words = append(groups[seg.Level].Words, card)
+	}
+	return groups
+}
+
+// listenWordsPanel is the sentence's words, as a trailing inspector. It is a
+// drawer rather than a page: its width and opacity follow one spring, so it
+// opens and closes with the same motion, and the lesson makes room for it as
+// it arrives instead of being covered.
+func (a *App) listenWordsPanel(c *ui.Context, tk design.Palette) {
+	if !a.Prog.Settings.ListenLevels || a.listenView != 2 {
 		return
 	}
-	key := a.pickKey(seg)
-	if a.listenPickSet == nil {
-		a.listenPickSet = map[string]bool{}
+	const width = float32(304)
+	target := float32(0)
+	if a.listenWordsOpen {
+		target = 1
 	}
-	if a.listenPickSet[key] {
-		a.listenRemovePick(key)
-		return
+	// The panel is built whether it is open or not: the animated value lives
+	// on the element, so keeping the element lets the drawer retreat instead
+	// of vanishing, and reopening starts from wherever it came to rest.
+	outer := ui.Row(c).Shrink(0).AlignSelf(ui.Stretch).Justify(ui.End).
+		ClipInset(0, 0, 0, 0, 18).Key("listen-words")
+	k := outer.AnimateTo("k", target, design.Settle)
+	if k < 0.002 {
+		k = 0
 	}
-	p := pickedWord{Key: key, Text: strings.Trim(seg.Text, "'"), Level: seg.Level, ZH: "词库未收录"}
-	if seg.Word != "" {
-		if w := domain.MustWord(seg.Word); w.EN != "" {
-			p.Text, p.POS, p.ZH = w.EN, w.POS, w.ZH
+	if k > 1 {
+		k = 1
+	}
+	outer.Width(width * k).Opacity(k)
+	if k > 0 {
+		outer.Background(tk.Surface)
+		if !tk.Dark {
+			outer.Shadow(0, 12, 32, -10, ui.RGBA(0, 0, 0, 0.20))
 		}
 	}
-	a.listenPicked = append(a.listenPicked, p)
-	a.listenPickSet[key] = true
-	// The list opens itself on the first word: a tap that visibly collected
-	// something must show where it went, or it reads as a miss.
-	a.listenWordsOpen = true
-	a.listenPickFrame = true
+	if k == 0 {
+		return
+	}
+	outer.Children(func() {
+		inner := ui.Column(c).Width(width).AlignSelf(ui.Stretch).
+			Padding(14).Gap(12)
+		groups := a.listenSentenceWords()
+		inner.Children(func() {
+			a.listenWordsHeader(c, tk, groups)
+			a.listenLevelChips(c, tk)
+			a.listenWordsList(c, tk, groups)
+		})
+	})
 }
 
-func (a *App) listenRemovePick(key string) {
-	delete(a.listenPickSet, key)
-	for i := range a.listenPicked {
-		if a.listenPicked[i].Key == key {
-			a.listenPicked = append(a.listenPicked[:i], a.listenPicked[i+1:]...)
+// listenWordsHeader names the panel and says how many words the sentence
+// holds across the levels that are on.
+func (a *App) listenWordsHeader(c *ui.Context, tk design.Palette, groups []listenWordGroup) {
+	total := 0
+	for _, g := range groups {
+		total += len(g.Words)
+	}
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+		text(c, "生词", design.SizeCaption, 600, tk.Muted).LetterSpacing(0.6)
+		if total > 0 {
+			text(c, itoa(total), design.SizeMicro, 600, tk.Faint)
+		}
+		ui.Spacer(c).Grow(1)
+		text(c, "本句", design.SizeMicro, 400, tk.Faint)
+	})
+}
+
+// listenLevelChips is the legend and the filter in one place: every level is
+// a chip, a lit chip is shown, a dim one is not. It sits at the head of the
+// panel so the sentence above and the list below are read with the same key.
+func (a *App) listenLevelChips(c *ui.Context, tk design.Palette) {
+	ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
+		for lv := 0; lv < len(domain.LevelNames); lv++ {
+			lv := lv
+			on := a.listenLevelOn(lv)
+			b := ui.ButtonBase(c).Key("lvchip:" + itoa(lv)).Height(25).PaddingX(8).
+				Radius(12.5).Row().AlignItems(ui.Center).Gap(5).
+				Cursor(ui.CursorPointer)
+			bg := ui.Transparent
+			if on {
+				bg = levelTint(tk, lv)
+			} else if b.Hovered() || b.Pressed() {
+				bg = hoverFill(tk)
+			}
+			b.Background(b.AnimateColor("bg", bg, design.Cross))
+			pressPose(b)
+			b.Label(levelName(lv))
+			b.Children(func() {
+				ui.Box(c).Size(6, 6).Radius(3).
+					Background(pick(levelColor(tk, lv), tk.Faint, on))
+				text(c, levelName(lv), design.SizeMicro, 600,
+					pick(tk.Text, tk.Faint, on))
+			})
+			if b.Clicked() {
+				a.listenToggleLevel(lv)
+			}
+		}
+	})
+}
+
+// listenWordsList is the grouped words, scrolling if a sentence is generous.
+func (a *App) listenWordsList(c *ui.Context, tk design.Palette, groups []listenWordGroup) {
+	any := false
+	for _, g := range groups {
+		if len(g.Words) > 0 {
+			any = true
 			break
 		}
 	}
-	if len(a.listenPicked) == 0 {
-		a.listenWordsOpen = false
-	}
-}
-
-// listenPickClear forgets the collected words, which is what a new lesson
-// asks: the previous lesson's list is not this one's.
-func (a *App) listenPickClear() {
-	a.listenPicked = nil
-	a.listenPickSet = nil
-	a.listenWordsOpen = false
-	a.listenPickFrame = false
-}
-
-// listenWordsClear also drops the cached cut, which a change to the setting
-// needs so the next lesson is cut with the new state.
-func (a *App) listenWordsClear() {
-	a.listenPickClear()
-	a.listenSegs = nil
-	a.listenSegsFor = 0
-}
-
-// listenWordsPanel is the collected words, as a trailing inspector: a column
-// of the words grouped by the rung they belong to, each group labelled in its
-// colour. It floats over the lyric margin instead of narrowing the lesson,
-// because it is a place a learner visits, not a place they read in.
-func (a *App) listenWordsPanel(c *ui.Context, tk design.Palette) {
-	if !a.Prog.Settings.ListenLevels || !a.listenWordsOpen || a.listenView != 2 {
+	if !any {
+		msg := "这一句没有分级词汇"
+		allOff := true
+		for lv := 0; lv < len(domain.LevelNames); lv++ {
+			if a.listenLevelOn(lv) {
+				allOff = false
+				break
+			}
+		}
+		if allOff {
+			msg = "点上面的级别，选择要看的词"
+		}
+		ui.Box(c).FillWidth().Padding(8, 4).Children(func() {
+			text(c, msg, design.SizeCaption, 400, tk.Faint)
+		})
 		return
 	}
-	panel := ui.Column(c).Width(286).Shrink(0).AlignSelf(ui.Stretch).
-		Margin(8, 14, 14, 0).Radius(18).Background(tk.Surface).
-		Padding(12).Gap(8).Clip()
-	if !tk.Dark {
-		panel.Shadow(0, 12, 32, -10, ui.RGBA(0, 0, 0, 0.20))
-	}
-	design.Enter(c, panel, "listen-words", ui.Pose{X: 22, Fade: 0.2}, design.Settle)
-	panel.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Icon(c, lucide.Bookmark()).FontSize(13).TextColor(tk.Muted)
-			text(c, "生词", design.SizeCaption, 600, tk.Text)
-			text(c, itoa(len(a.listenPicked)), design.SizeMicro, 500, tk.Faint)
-			ui.Spacer(c).Grow(1)
-			if len(a.listenPicked) > 0 {
-				clear := tap(c).Key("listen-clear").Padding(3, 6).Radius(6).Cursor(ui.CursorPointer)
-				if clear.Hovered() {
-					clear.Background(hoverFill(tk))
-				}
-				clear.Children(func() {
-					text(c, "清空", design.SizeMicro, 500, tk.Faint)
-				})
-				if clear.Clicked() {
-					a.listenWordsClear()
-				}
-			}
-			closeBtn, closed := iconButton(c, tk, lucide.X(), 12, 24, tk.Faint)
-			closeBtn.Label("收回生词")
-			smallTip(c, tk, closeBtn, "收回")
-			if closed {
-				a.listenWordsOpen = false
-			}
-		})
-		if len(a.listenPicked) == 0 {
-			ui.Column(c).Grow(1).Center().Gap(4).Children(func() {
-				text(c, "点字幕里的单词", design.SizeCallout, 500, tk.Muted)
-				text(c, "就会收进这里", design.SizeMicro, 400, tk.Faint)
-			})
-			return
-		}
-		scroll := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0)
-		scroll.Children(func() {
+	scroll := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0)
+	scroll.Children(func() {
+		ui.Column(c).FillWidth().Gap(10).PaddingBottom(4).Children(func() {
 			for lv := 0; lv < len(domain.LevelNames); lv++ {
-				var group []pickedWord
-				for _, p := range a.listenPicked {
-					if p.Level == lv {
-						group = append(group, p)
-					}
-				}
-				if len(group) == 0 {
+				g := groups[lv]
+				if len(g.Words) == 0 {
 					continue
 				}
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).
-					PaddingTop(pickFloat(0, 6, lv > 0)).Children(func() {
-					ui.Box(c).Size(6, 6).Radius(3).Background(levelColor(tk, lv))
-					text(c, levelName(lv), design.SizeMicro, 600, levelColor(tk, lv))
-					text(c, itoa(len(group)), design.SizeMicro, 500, tk.Faint)
+				ui.Column(c).FillWidth().Gap(6).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+						ui.Box(c).Size(6, 6).Radius(3).Background(levelColor(tk, lv))
+						text(c, levelName(lv), design.SizeMicro, 600, levelColor(tk, lv))
+						text(c, itoa(len(g.Words)), design.SizeMicro, 500, tk.Faint)
+					})
+					for _, w := range g.Words {
+						a.listenWordTile(c, tk, w)
+					}
 				})
-				for _, p := range group {
-					a.listenWordRow(c, tk, p)
-				}
 			}
-			ui.Box(c).Height(4)
-			a.listenLevelLegend(c, tk)
 		})
 	})
 }
 
-// listenWordRow is one collected word: the word, its part of speech and its
-// meaning, with a quiet way to take it back out.
-func (a *App) listenWordRow(c *ui.Context, tk design.Palette, p pickedWord) {
-	row := tap(c).Key("pick:" + p.Key).FillWidth().Padding(9).Radius(10).
-		Row().AlignItems(ui.Center).Gap(8)
-	row.Background(row.AnimateColor("bg", pick(tk.Well, hoverWash(tk), row.Hovered()), design.Cross))
-	row.Children(func() {
-		ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
-			text(c, p.Text, design.SizeCallout, 600, tk.Text).MaxLines(1).Ellipsis("…")
-			line := p.POS
-			if line != "" && p.ZH != "" {
-				line += " · "
-			}
-			line += p.ZH
-			if line != "" {
-				text(c, line, design.SizeMicro, 400, tk.Muted).MaxLines(1).Ellipsis("…")
-			}
-		})
-		x := tap(c).Key("pick-x:"+p.Key).Size(20, 20).Radius(10).
-			Center().Cursor(ui.CursorPointer)
-		if x.Hovered() {
-			x.Background(hoverFill(tk))
+// listenWordTile is one word: its headword, and the whole of its meaning
+// under it. The definition wraps to as many lines as it needs and the card
+// grows with it, because a meaning cut off halfway is worse than a tall card.
+func (a *App) listenWordTile(c *ui.Context, tk design.Palette, w listenWordCard) {
+	box := ui.Column(c).FillWidth().Padding(10, 11).Radius(10).Gap(2).
+		Background(tk.Well)
+	box.Children(func() {
+		text(c, w.Word, design.SizeCallout, 650, tk.Text).FillWidth()
+		if w.Def != "" {
+			text(c, w.Def, design.SizeCaption, 400, tk.Muted).FillWidth()
 		}
-		x.Children(func() {
-			ui.Icon(c, lucide.X()).FontSize(11).TextColor(tk.Faint)
-		})
-		if x.Clicked() {
-			a.listenRemovePick(p.Key)
-			// The row also reports the click; the flag keeps it from reading
-			// the word aloud as it is removed.
-			a.listenPickFrame = true
-		}
-	})
-	if row.Clicked() {
-		if a.listenPickFrame {
-			a.listenPickFrame = false
-		} else {
-			a.say(p.Text)
-		}
-	}
-}
-
-// listenLevelLegend is the key to the colours, kept at the foot of the list
-// so a learner can decode a line without opening the settings.
-func (a *App) listenLevelLegend(c *ui.Context, tk design.Palette) {
-	ui.Column(c).FillWidth().Gap(4).PaddingTop(6).Children(func() {
-		text(c, "颜色对应词书", design.SizeMicro, 500, tk.Faint)
-		ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
-			for lv := 0; lv < len(domain.LevelNames); lv++ {
-				ui.Row(c).AlignItems(ui.Center).Gap(3).Children(func() {
-					ui.Box(c).Size(5, 5).Radius(2.5).Background(levelColor(tk, lv))
-					text(c, levelName(lv), 9.5, 400, tk.Faint)
-				})
-			}
-		})
 	})
 }
