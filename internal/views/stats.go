@@ -63,7 +63,7 @@ func (a *App) review(c *ui.Context, tk design.Palette) {
 					line := "这一次复习 " + itoa(plan.Total) + " 个 · 约 " +
 						itoa(plan.Minutes) + " 分钟"
 					if plan.Rounds > 1 {
-						line += " · 分 " + itoa(plan.Rounds) + " 轮"
+						line += " · 建议分 " + itoa(plan.Rounds) + " 轮"
 					}
 					if plan.Weak > 0 {
 						line += "（含 " + itoa(plan.Weak) + " 个提前巩固）"
