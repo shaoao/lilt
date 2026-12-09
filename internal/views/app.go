@@ -42,6 +42,9 @@ const (
 	// ScreenListening is the New Concept English shelf: a second app inside
 	// the same window, reached from the switcher at the top left.
 	ScreenListening
+	// ScreenTyping is the keyboard app: words and sentences from the
+	// learner's own books, typed for speed and fluency.
+	ScreenTyping
 	// ScreenOnline is the whole online library: a page of its own rather than
 	// a sheet over the shelf, because browsing it is a place a learner stays.
 	ScreenOnline
@@ -110,6 +113,37 @@ type App struct {
 	// name where the word-book tabs would be, so a learner can tell which
 	// app the page belongs to and the way back leads there.
 	listenCtx bool
+	// typeCtx is the same idea for 打字.
+	typeCtx bool
+
+	// The typing app: its page (0 shelf, 1 round, 2 result), the choices the
+	// next round uses, and the live state of the round on screen.
+	typingView      int
+	typingMode      int
+	typingSource    int
+	typingCount     int
+	typingScroll    ui.ScrollState
+	typingQueue     []typingItem
+	typingIdx       int
+	typingTyped     string
+	typingSeen      string
+	typingFocus     bool
+	typingStarted   time.Time
+	typingItemAt    time.Time
+	typingAdvanceAt time.Time
+	typingPopAt     time.Time
+	typingRunKeys   map[string]domain.TypingKey
+	typingAttempts  int
+	typingCorrect   int
+	typingErrors    int
+	typingCombo     int
+	typingBestCombo int
+	typingItemErr   bool
+	typingRunWPM    float64
+	typingRunAcc    float64
+	typingRunSecs   float64
+	typingRunChars  int
+	typingShownAt   time.Time
 
 	sess   *domain.Session
 	result *Result
@@ -668,6 +702,18 @@ func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.S
 		listenSpeed:  1,
 		listenMode:   prog.Settings.ListenMode,
 		listenText:   prog.Settings.ListenText,
+		typingMode:   prog.Settings.TypingMode,
+		typingSource: prog.Settings.TypingSource,
+		typingCount:  prog.Settings.TypingCount,
+	}
+	if a.typingMode < 0 || a.typingMode >= len(typingModeNames) {
+		a.typingMode = 0
+	}
+	if a.typingSource < 0 || a.typingSource >= len(typingSourceNames) {
+		a.typingSource = 0
+	}
+	if a.typingCount <= 0 {
+		a.typingCount = 10
 	}
 	// A stored speed of zero is a setting from before speeds existed, not
 	// the fastest possible reading: only a real choice is restored.
@@ -833,6 +879,8 @@ func (a *App) chrome(c *ui.Context, tk design.Palette) {
 				a.settingsPage(c, tk)
 			case ScreenListening:
 				a.listeningPage(c, tk)
+			case ScreenTyping:
+				a.typingPage(c, tk)
 			case ScreenOnline:
 				a.onlinePage(c, tk)
 			}
@@ -860,6 +908,8 @@ func (a *App) topBar(c *ui.Context, tk design.Palette) {
 		// shared page entered from 听力 keeps that name, so the same 设置
 		// does not look like it belongs to the other app.
 		pill(c, tk, "听力 · 新概念英语", lucide.Headphones(), tk.Muted, tk.Well)
+	} else if a.screen == ScreenTyping || a.typeCtx {
+		pill(c, tk, "打字 · 键盘上的英语", lucide.Keyboard(), tk.Muted, tk.Well)
 	} else {
 		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
 			a.navItem(c, tk, "学习", ScreenHome, 0)
@@ -890,6 +940,9 @@ func (a *App) topBar(c *ui.Context, tk design.Palette) {
 func (a *App) cornerCan() bool {
 	if a.screen == ScreenListening {
 		return a.listenView > 0
+	}
+	if a.screen == ScreenTyping {
+		return a.typingView > 0
 	}
 	if a.screen == ScreenOnline {
 		return len(a.hist) > 0 || a.onlinePreview != "" || a.onlineManage
@@ -942,6 +995,10 @@ func (a *App) cornerButton(c *ui.Context, tk design.Palette) {
 			a.listenBack()
 			return
 		}
+		if a.screen == ScreenTyping && a.typingView > 0 {
+			a.typingBack()
+			return
+		}
 		if a.screen == ScreenOnline {
 			a.onlineBack()
 			return
@@ -964,7 +1021,7 @@ func (a *App) appSwitcher(c *ui.Context, tk design.Palette) {
 		return
 	}
 	winW, winH := c.Size()
-	const pw, ph = float32(244), float32(156)
+	const pw, ph = float32(244), float32(214)
 	x := min(max(a.appPopAt.X, 12), max(12, winW-pw-12))
 	y := a.appPopAt.Y + a.appPopAt.H + 8
 	if y+ph > winH-12 {
@@ -986,9 +1043,10 @@ func (a *App) appSwitcher(c *ui.Context, tk design.Palette) {
 			ui.Column(c).FillWidth().Padding(8).Gap(2).Children(func() {
 				text(c, "切换应用", design.SizeMicro, 600, tk.Faint).PaddingX(8).PaddingBottom(4)
 				a.appRow(c, tk, "learn", "学习", "Lilt 的单词与复习",
-					iconLearn, tk.AccentText, tk.Accent, a.screen != ScreenListening, func() {
+					iconLearn, tk.AccentText, tk.Accent,
+					a.screen != ScreenListening && a.screen != ScreenTyping, func() {
 						a.appPop = false
-						if a.screen != ScreenListening {
+						if a.screen != ScreenListening && a.screen != ScreenTyping {
 							return
 						}
 						// Switching back to Lilt returns to the page the
@@ -1019,6 +1077,18 @@ func (a *App) appSwitcher(c *ui.Context, tk design.Palette) {
 							return
 						}
 						a.goTo(ScreenListening)
+					})
+				a.appRow(c, tk, "type", "打字", "键盘上的英语 · 与词库联动",
+					lucide.Keyboard(), tk.Success, tk.SuccessTint, a.screen == ScreenTyping, func() {
+						a.appPop = false
+						if a.screen == ScreenTyping {
+							if a.typingView != 0 {
+								a.typingBack()
+							}
+							return
+						}
+						a.leaveListening(ScreenTyping)
+						a.goTo(ScreenTyping)
 					})
 			})
 		})
@@ -1140,8 +1210,21 @@ func (a *App) gearButton(c *ui.Context, tk design.Palette) {
 // four tabs.
 func (a *App) openShared(s Screen) {
 	fromListening := a.screen == ScreenListening
+	fromTyping := a.screen == ScreenTyping
 	fromShared := a.screen == ScreenProfile || a.screen == ScreenSettings
-	a.listenCtx = fromListening || (a.listenCtx && fromShared)
+	switch {
+	case fromListening:
+		a.listenCtx = true
+		a.typeCtx = false
+	case fromTyping:
+		a.listenCtx = false
+		a.typeCtx = true
+	case fromShared:
+		// Keep whichever app the shared page already belongs to.
+	default:
+		a.listenCtx = false
+		a.typeCtx = false
+	}
 	a.goTo(s)
 }
 
@@ -1224,6 +1307,7 @@ func (a *App) tabTo(s Screen) {
 	a.hist = nil
 	a.navDir = 0
 	a.listenCtx = false
+	a.typeCtx = false
 	a.releasePage()
 }
 
@@ -1244,12 +1328,14 @@ func (a *App) goTo(s Screen) {
 	a.navDir = 1
 	if s != ScreenProfile && s != ScreenSettings {
 		a.listenCtx = false
+		a.typeCtx = false
 	}
 	a.releasePage()
 	if s == ScreenListening {
 		a.listenView = 0
 		a.listenDir = 1
 		a.listenCtx = false
+		a.typeCtx = false
 	}
 }
 
@@ -1266,6 +1352,7 @@ func (a *App) back() {
 	a.navDir = -1
 	if a.screen != ScreenProfile && a.screen != ScreenSettings {
 		a.listenCtx = false
+		a.typeCtx = false
 	}
 	a.releasePage()
 }
@@ -1279,6 +1366,7 @@ func (a *App) goHome() {
 	a.hist = nil
 	a.navDir = 0
 	a.listenCtx = false
+	a.typeCtx = false
 	a.resetDeck()
 	a.releasePage()
 }
@@ -1290,6 +1378,9 @@ func screenName(s Screen) string {
 	if s == ScreenListening {
 		return "listening"
 	}
+	if s == ScreenTyping {
+		return "typing"
+	}
 	return "study"
 }
 
@@ -1300,6 +1391,10 @@ func (a *App) restoreLastScreen() {
 		a.screen = ScreenListening
 		a.listenView = 0
 		a.listenBook = 0
+	}
+	if a.Prog.Settings.LastScreen == "typing" {
+		a.screen = ScreenTyping
+		a.typingView = 0
 	}
 }
 
@@ -1523,6 +1618,25 @@ func (a *App) DebugShow(name string) {
 	case "listen-play":
 		a.screen = ScreenListening
 		a.debugListenPlay()
+	case "typing":
+		a.screen = ScreenTyping
+		a.typingView = 0
+	case "typing-round":
+		a.screen = ScreenTyping
+		a.typingView = 0
+		a.typingStart()
+	case "typing-result":
+		a.screen = ScreenTyping
+		a.typingView = 0
+		a.typingStart()
+		if a.typingView == 1 {
+			// Give the result page a plausible run rather than zeros.
+			a.typingRunChars = 420
+			a.typingAttempts, a.typingCorrect, a.typingErrors = 424, 414, 10
+			a.typingBestCombo = 37
+			a.typingStarted = time.Now().Add(-95 * time.Second)
+			a.typingFinish()
+		}
 	case "releases":
 		a.screen = ScreenSettings
 		a.relOpen = true

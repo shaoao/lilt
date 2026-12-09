@@ -242,7 +242,8 @@ LILT_SEED=1 LILT_APPEARANCE=light LILT_SCREEN=books LILT_CAPTURE=/tmp/shot.png g
 | `LILT_MATCHONE` / `LILT_MATCHALL` | 配对一对 / 全部，用来看绿色成功态 |
 | `LILT_XP` | 设定总经验，用来看等级与升级播报（跨 700 即 5→6 级） |
 | `LILT_APPEARANCE` | `light` / `dark` / `system` |
-| `LILT_SCREEN` | `home` `unit` `books` `dict` `dictall` `review` `stats` `words` `profile` `settings` `lesson` `review-run` `result` |
+| `LILT_SCREEN` | `home` `unit` `books` `dict` `dictall` `review` `stats` `words` `profile` `settings` `lesson` `review-run` `result` `typing` `typing-round` `typing-result` |
+| `LILT_TYPE_MODE` / `LILT_TYPE_SOURCE` | 打字的模式（0 单词、1 句子、2 听写）与词源（0 本课、1 词书、2 到期），配合 `typing-round` 使用 |
 | `LILT_EX` | 跳到某题型：`intro` `choose-zh` `choose-en` `listen` `sentence` `type` `fill` `build` `match` |
 | `LILT_WRONG` | 让当前题答错，看判定条 |
 | `LILT_MATCHMISS` | 在配对题里错配一次，再配完看「仍然通过」 |

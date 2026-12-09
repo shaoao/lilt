@@ -93,6 +93,12 @@ func (a *App) review(c *ui.Context, tk design.Palette) {
 					if clicked {
 						a.startReview()
 					}
+					// The same words, at keyboard speed: a warmer way in
+					// for a learner who is not ready to be tested yet.
+					if _, clicked := tagButton(c, tk, "typewarm",
+						"打字热身 · 用键盘过一遍到期词", lucide.Keyboard()); clicked {
+						a.openTypingDue()
+					}
 				})
 
 				right := ui.Column(c).Width(430).Shrink(0)
@@ -762,6 +768,9 @@ func (a *App) reviewEmpty(c *ui.Context, tk design.Palette, now time.Time) {
 		if b, ok := primary(c, tk, "去学习", true); ok {
 			_ = b
 			a.goHome()
+		}
+		if _, clicked := tagButton(c, tk, "typeempty", "或者去打字", lucide.Keyboard()); clicked {
+			a.openTypingDue()
 		}
 		// The next one back, so the page is not a dead end.
 		if at, word, ok := a.nextDue(now); ok {

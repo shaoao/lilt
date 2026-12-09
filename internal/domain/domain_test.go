@@ -857,3 +857,34 @@ func TestBooksRememberWhereTheyCameFrom(t *testing.T) {
 		t.Errorf("an unknown book has origin %q, want empty", got)
 	}
 }
+
+// TestExampleFitsRejectsAnIdiom pins the sentence gate. "That's cheating in my
+// book." is a real English sentence, but its Chinese says nothing about 书, so
+// asking a learner to translate it as an example of "book" teaches the wrong
+// thing. An example has to contain the word and its translation has to mention
+// one of that word's own senses.
+func TestExampleFitsRejectsAnIdiom(t *testing.T) {
+	idiom := Word{EN: "book", POS: "n.", ZH: "书，书籍；vt. 预订",
+		Example: "That's cheating in my book.", ExampleZH: "依我看那是欺骗。"}
+	if ExampleFits(idiom) {
+		t.Error("an idiom whose translation never says 书 was accepted")
+	}
+	plain := Word{EN: "book", POS: "n.", ZH: "书，书籍；vt. 预订",
+		Example: "This book is on the desk.", ExampleZH: "这本书在书桌上。"}
+	if !ExampleFits(plain) {
+		t.Error("a plain sentence about a book was rejected")
+	}
+	// A function word has no sense to find in the translation; it is judged
+	// by containing the word alone.
+	of := Word{EN: "of", POS: "prep.", ZH: "……的",
+		Example: "A cup of tea, please.", ExampleZH: "请来一杯茶。"}
+	if !ExampleFits(of) {
+		t.Error("a preposition's example was rejected for lacking its sense")
+	}
+	// Letters inside a longer word must not count as the headword.
+	mis := Word{EN: "book", POS: "n.", ZH: "书",
+		Example: "He booked a table.", ExampleZH: "他订了一张桌子。"}
+	if ExampleFits(mis) {
+		t.Error("a sentence that only contains 'book' inside 'booked' was accepted")
+	}
+}

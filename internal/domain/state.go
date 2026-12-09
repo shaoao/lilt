@@ -84,6 +84,14 @@ type Settings struct {
 	// the order of LevelNames. Zero shows every level, which is where a
 	// learner starts.
 	ListenOffLevels uint8 `json:"listen_off_levels,omitempty"`
+	// TypingMode is 0 for words, 1 for sentences, 2 for dictation: what the
+	// typing app asks for when a round starts.
+	TypingMode int `json:"typing_mode,omitempty"`
+	// TypingSource is where the round draws its words: 0 the lesson the
+	// learner is on, 1 the whole book, 2 the words due today.
+	TypingSource int `json:"typing_source,omitempty"`
+	// TypingCount is how many items one round holds.
+	TypingCount int `json:"typing_count,omitempty"`
 	// LastScreen is the app the learner was in, not the page: "listening"
 	// opens 听力's shelf, anything else opens 学习. Each app has one first
 	// page, so there is nothing else to remember.
@@ -103,7 +111,7 @@ func DefaultSettings() Settings {
 		Appearance: "system", Rate: 150, SpeakOnOpen: true, Sound: true,
 		HoverSpeak: &hover, DeckAuto: &deckAuto,
 		Goal: 20, Name: "学习者", Book: BookIntro,
-		Accent: "ink", ReviewBatch: 20, DailyWords: 20,
+		Accent: "ink", ReviewBatch: 20, DailyWords: 20, TypingCount: 10,
 	}
 }
 
@@ -142,6 +150,9 @@ func (s *Settings) fillDefaults() {
 	}
 	if s.DeckAuto == nil {
 		s.DeckAuto = d.DeckAuto
+	}
+	if s.TypingCount <= 0 {
+		s.TypingCount = d.TypingCount
 	}
 	// Sound and SpeakOnOpen default to on, and a stored false is a choice;
 	// only a record that predates them is missing them entirely.
@@ -202,8 +213,13 @@ type Progress struct {
 	// apart from StudySeconds so the two sources stay distinguishable in the
 	// record; the profile still shows one total, because a learner does not
 	// need the split to know they studied.
-	ListenSeconds int64    `json:"listen_seconds,omitempty"`
-	Settings      Settings `json:"settings"`
+	ListenSeconds int64 `json:"listen_seconds,omitempty"`
+	// TypingSeconds is time spent in the typing app. It is its own source,
+	// like listening, because typing practice is neither a lesson nor a
+	// review and should not be mistaken for one.
+	TypingSeconds int64        `json:"typing_seconds,omitempty"`
+	Typing        TypingRecord `json:"typing,omitempty"`
+	Settings      Settings     `json:"settings"`
 
 	// dirty marks changes not yet written, so the app can save on a timer
 	// rather than on every keystroke of a lesson.

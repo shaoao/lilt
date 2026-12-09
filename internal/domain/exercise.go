@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Kind is the shape of an exercise. The set is deliberately small: each
@@ -705,7 +706,7 @@ func buildExercise(k Kind, w Word, seed int) (Exercise, bool) {
 		// choose from. The other three are real translations of other
 		// entries, never invented: a made-up wrong sentence would be a
 		// grammar lesson hiding inside a vocabulary question.
-		if w.Example == "" || w.ExampleZH == "" {
+		if !ExampleFits(w) {
 			return ex, false
 		}
 		ex.Head = w.Example
@@ -732,6 +733,9 @@ func buildExercise(k Kind, w Word, seed int) (Exercise, bool) {
 		ex.AnswerText = w.EN
 		ex.Say = w.EN
 	case KindFill:
+		if !ExampleFits(w) {
+			return ex, false
+		}
 		blanked, ok := blank(w.Example, w.EN)
 		if !ok {
 			return ex, false
@@ -746,8 +750,11 @@ func buildExercise(k Kind, w Word, seed int) (Exercise, bool) {
 		ex.Options, ex.Answer = shuffleOptions(opts, seed)
 		ex.Say = w.Example
 	case KindBuild:
+		if !ExampleFits(w) {
+			return ex, false
+		}
 		sol := Tokens(w.Example)
-		if len(sol) < 3 || len(sol) > 9 {
+		if len(sol) < 4 || len(sol) > 9 {
 			return ex, false
 		}
 		ex.Head = w.ExampleZH
@@ -771,6 +778,84 @@ func blank(sentence, term string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// exampleFits is the sentence gate: an example is only used for a sentence
+// question when it is one short, self-contained sentence that actually
+// contains the word, and whose translation mentions one of the word's own
+// senses. That last test is what stops an idiom from being taught as the
+// meaning of a plain noun: "That's cheating in my book." translates as
+// "依我看那是欺骗。", which shares none of "书" with the word, so it is not a
+// sentence about the word and is left out rather than explained mid-lesson.
+func ExampleFits(w Word) bool {
+	ex := strings.TrimSpace(w.Example)
+	zh := strings.TrimSpace(w.ExampleZH)
+	if ex == "" || zh == "" {
+		return false
+	}
+	if len([]rune(zh)) < 3 || len([]rune(zh)) > 48 {
+		return false
+	}
+	if strings.ContainsAny(ex, "\"“”") {
+		return false
+	}
+	if !hasHeadword(ex, w.EN) {
+		return false
+	}
+	return literalTranslation(w, zh)
+}
+
+// hasHeadword reports whether the sentence actually uses the word, rather
+// than merely containing its letters inside another word.
+func hasHeadword(sentence, word string) bool {
+	word = strings.TrimSpace(word)
+	if word == "" {
+		return false
+	}
+	if strings.Contains(word, " ") {
+		return strings.Contains(strings.ToLower(sentence), strings.ToLower(word))
+	}
+	for _, tok := range Tokens(sentence) {
+		if strings.EqualFold(strings.Trim(tok, ".,?!;:'\"“”"), word) {
+			return true
+		}
+	}
+	return false
+}
+
+// literalTranslation checks that the Chinese sentence is about one of the
+// word's own senses. Function words are exempt: "of" or "the" have no content
+// sense to find, and their examples are short enough to judge by eye.
+func literalTranslation(w Word, zh string) bool {
+	pos := strings.ToLower(w.POS)
+	for _, p := range []string{"prep", "conj", "pron", "art", "det", "num", "aux", "part"} {
+		if strings.HasPrefix(pos, p) {
+			return true
+		}
+	}
+	for _, key := range zhKeys(w.ZH) {
+		if strings.Contains(zh, key) {
+			return true
+		}
+	}
+	return false
+}
+
+// zhKeys cuts a meaning into its Chinese sense words: punctuation and the
+// part-of-speech abbreviations around them fall away, leaving the pieces a
+// translation should share.
+func zhKeys(zh string) []string {
+	fields := strings.FieldsFunc(zh, func(r rune) bool {
+		return !unicode.Is(unicode.Han, r)
+	})
+	out := make([]string, 0, 4)
+	for _, f := range fields {
+		n := len([]rune(f))
+		if n >= 1 && n <= 6 {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // shuffleOptions mixes the choices with a seed, and reports where the right

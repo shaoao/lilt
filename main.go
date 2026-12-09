@@ -281,6 +281,14 @@ func debug(win *mygo.Window, app *views.App) {
 	if screen := os.Getenv("LILT_SCREEN"); screen != "" {
 		app.DebugShow(screen)
 	}
+	if mode := os.Getenv("LILT_TYPE_MODE"); mode != "" {
+		m, _ := strconv.Atoi(mode)
+		src, _ := strconv.Atoi(os.Getenv("LILT_TYPE_SOURCE"))
+		app.DebugTypeMode(m, src)
+		if s := os.Getenv("LILT_SCREEN"); s == "typing-round" || s == "typing-result" {
+			app.DebugShow(s)
+		}
+	}
 	if u := os.Getenv("LILT_UNIT"); u != "" {
 		if n, err := strconv.Atoi(u); err == nil {
 			app.DebugUnit(n)
