@@ -289,6 +289,12 @@ func debug(win *mygo.Window, app *views.App) {
 			app.DebugShow(s)
 		}
 	}
+	if typed := os.Getenv("LILT_TYPE_TYPED"); typed != "" {
+		app.DebugTypeTyped(typed)
+	}
+	if os.Getenv("LILT_TYPE_WEAK") != "" {
+		app.DebugTypeWeak()
+	}
 	if u := os.Getenv("LILT_UNIT"); u != "" {
 		if n, err := strconv.Atoi(u); err == nil {
 			app.DebugUnit(n)

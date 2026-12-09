@@ -1620,3 +1620,67 @@ func TestOnlineShelfKeepsItsWayBack(t *testing.T) {
 		t.Error("a book's word list must keep a back arrow")
 	}
 }
+
+// TestTypingRoundTakesTheKeyboard checks the word screen has no visible field
+// yet still takes every key: the word itself is the input. It also checks the
+// two keyboard shortcuts the page promises, finishing a word and Tab to skip.
+func TestTypingRoundTakesTheKeyboard(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.DebugShow("typing-round")
+	tt.Frame()
+	if a.typingView != 1 || len(a.typingQueue) == 0 {
+		t.Fatal("the typing round did not open")
+	}
+	first := a.typingQueue[0]
+	tt.Type(first.Answer)
+	tt.Frame()
+	if a.typingTyped != first.Answer {
+		t.Fatalf("typing %q left the line holding %q", first.Answer, a.typingTyped)
+	}
+	if a.typingAdvanceAt.IsZero() {
+		t.Error("a finished word did not schedule the next one")
+	}
+	// The pause after a finished word is on the wall clock, not the tester's:
+	// let the real 240ms pass before the next frame.
+	time.Sleep(260 * time.Millisecond)
+	tt.Frame()
+	if a.typingIdx != 1 {
+		t.Fatalf("after a finished word the round is at %d, want 1", a.typingIdx)
+	}
+	idx := a.typingIdx
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	if a.typingIdx != idx+1 {
+		t.Errorf("Tab left the round at %d, want %d", a.typingIdx, idx+1)
+	}
+}
+
+// TestTypingKeepsTheWordsItMissed checks the loop the typing app is built
+// around: a word written wrong becomes a word on the shelf and a button on
+// the result page, not just a lower percentage.
+func TestTypingKeepsTheWordsItMissed(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.DebugShow("typing-round")
+	tt.Frame()
+	first := a.typingQueue[0]
+	tt.Type("Ω")
+	tt.Frame()
+	tt.Key(0, ui.KeyBackspace)
+	tt.Frame()
+	tt.Type(first.Answer)
+	tt.Frame()
+	time.Sleep(260 * time.Millisecond)
+	tt.Frame()
+	a.typingFinish()
+	tt.Frame()
+	if len(a.typingRunWrong) != 1 || a.typingRunWrong[0] != first.Word {
+		t.Fatalf("the missed word is %v, want [%s]", a.typingRunWrong, first.Word)
+	}
+	weak := a.Prog.TypingWeakWords(5)
+	if len(weak) == 0 || weak[0].Word != first.Word {
+		t.Fatalf("the weak words are %v, want %s first", weak, first.Word)
+	}
+	if !tt.HasText("重练 1 个错词") {
+		t.Error("the result page does not offer the missed word back")
+	}
+}

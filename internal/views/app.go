@@ -129,10 +129,13 @@ type App struct {
 	typingSeen      string
 	typingFocus     bool
 	typingStarted   time.Time
-	typingItemAt    time.Time
 	typingAdvanceAt time.Time
-	typingPopAt     time.Time
 	typingRunKeys   map[string]domain.TypingKey
+	// typingRunWords is the same record by word, so the words that were
+	// missed can be offered again; typingRunWrong keeps this round's misses
+	// in the order they happened, for the result page.
+	typingRunWords  map[string]domain.TypingWord
+	typingRunWrong  []string
 	typingAttempts  int
 	typingCorrect   int
 	typingErrors    int
@@ -143,7 +146,6 @@ type App struct {
 	typingRunAcc    float64
 	typingRunSecs   float64
 	typingRunChars  int
-	typingShownAt   time.Time
 
 	sess   *domain.Session
 	result *Result
@@ -1331,6 +1333,12 @@ func (a *App) goTo(s Screen) {
 		a.typeCtx = false
 	}
 	a.releasePage()
+	if s == ScreenTyping && a.typingView == 1 {
+		// Returning to a round in progress must put the keyboard back in the
+		// word: the settings page took the focus away, and a typing page that
+		// no longer takes keys is a still image.
+		a.typingFocus = true
+	}
 	if s == ScreenListening {
 		a.listenView = 0
 		a.listenDir = 1
@@ -1355,6 +1363,9 @@ func (a *App) back() {
 		a.typeCtx = false
 	}
 	a.releasePage()
+	if a.screen == ScreenTyping && a.typingView == 1 {
+		a.typingFocus = true
+	}
 }
 
 // goHome is where every page's way out leads: the path, with nothing behind
@@ -1636,6 +1647,13 @@ func (a *App) DebugShow(name string) {
 			a.typingBestCombo = 37
 			a.typingStarted = time.Now().Add(-95 * time.Second)
 			a.typingFinish()
+			// The retry button needs something to offer on the debug page.
+			for i, item := range a.typingQueue {
+				if i >= 2 {
+					break
+				}
+				a.typingRunWrong = append(a.typingRunWrong, item.Word)
+			}
 		}
 	case "releases":
 		a.screen = ScreenSettings
