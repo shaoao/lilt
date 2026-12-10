@@ -1487,10 +1487,10 @@ func boolInt(b bool) int {
 // answer, what came of it.
 //
 // The two halves are deliberately not symmetrical. While answering, a choice
-// question shows nothing but a hint, because the tap is the answer; a typed or
-// assembled one shows the check button, because there is a text to finish. After
-// answering, the band does all of it: the verdict, the right answer, the two
-// ways to correct the schedule, and the way on.
+// question shows nothing, because the tap is the answer; a typed or assembled
+// one shows the check button, with the key that presses it inside the button.
+// After answering, the band does all of it: the verdict, the right answer, the
+// two ways to correct the schedule, and the way on.
 func (a *App) foot(c *ui.Context, tk design.Palette) {
 	s := a.sess
 	ex, ok := s.Current()
@@ -1502,7 +1502,6 @@ func (a *App) foot(c *ui.Context, tk design.Palette) {
 		box.Children(func() {
 			if s.Phase == domain.PhaseFeedback {
 				a.verdict(c, tk, ex)
-				keyHint(c, tk, []string{"空格"}, "继续")
 				if a.note != "" && time.Since(a.noteAt) < 2*time.Second {
 					text(c, a.note, design.SizeMicro, 400, tk.Faint)
 				}
@@ -1539,13 +1538,14 @@ func (a *App) foot(c *ui.Context, tk design.Palette) {
 				// a button here would be a control that is never
 				// pressable. The rule for it lives under the board.
 			default:
-				if _, clicked := primary(c, tk, "检查", s.CanSubmit()); clicked {
-					a.submit()
-				}
+				// The key that checks the answer is written inside the
+				// button, so the row under it is one block shorter.
+				key := spaceKey
 				if ex.Kind == domain.KindTypeEN {
-					keyHint(c, tk, []string{"回车"}, "检查")
-				} else {
-					keyHint(c, tk, []string{"空格"}, "检查")
+					key = returnKey
+				}
+				if _, clicked := primaryIconAt(c, tk, "检查", s.CanSubmit(), key, 52); clicked {
+					a.submit()
 				}
 			}
 		})
@@ -1944,7 +1944,7 @@ func (a *App) verdict(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 				}
 			})
 
-			btn, clicked := filledAt(c, tk, "继续", accent, 44)
+			btn, clicked := filledAt(c, tk, "继续", spaceKey, accent, 44)
 			btn.PaddingX(24)
 			if clicked {
 				a.advance()
@@ -1956,12 +1956,20 @@ func (a *App) verdict(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 // filledAt is a solid button in the colour of the thing it continues: the
 // verdict's way forward, green when the answer was right and red when it was
 // not, so the one control on the screen agrees with the screen.
-func filledAt(c *ui.Context, tk design.Palette, label string, bg ui.Color, height float32) (ui.Element, bool) {
+func filledAt(c *ui.Context, tk design.Palette, label string, icon *ui.SVG,
+	bg ui.Color, height float32) (ui.Element, bool) {
 	b := ui.ButtonBase(c).Height(height).Radius(min(16, height/2)).
 		Row().AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
 	pressPose(b)
 	b.Children(func() {
+		if icon != nil {
+			ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, icon).FontSize(16).TextColor(withAlpha(tk.Bg, 0.8))
+				text(c, label, design.SizeBody, 600, tk.Bg)
+			})
+			return
+		}
 		text(c, label, design.SizeBody, 600, tk.Bg)
 	})
 	return b, b.Clicked()

@@ -72,41 +72,6 @@ func tap(c *ui.Context) ui.Element {
 	return e
 }
 
-// keycap draws a key the way a keyboard draws it: a small raised cap with
-// a hairline and a shadow along its bottom edge, so a hint reads as a key
-// to press rather than as another word in the sentence.
-func keycap(c *ui.Context, tk design.Palette, key string) ui.Element {
-	bg := tk.Raised
-	if tk.Dark {
-		bg = ui.RGB(30, 30, 33)
-	} else {
-		bg = ui.RGB(255, 255, 255)
-	}
-	k := ui.Box(c).Height(20).PaddingX(6).Radius(5).Center()
-	k.Background(bg).Border(1, tk.Border)
-	if !tk.Dark {
-		k.Shadow(0, 1, 0, 0, ui.RGBA(0, 0, 0, 0.08))
-	}
-	k.Children(func() {
-		text(c, key, 10, 600, tk.Muted).LetterSpacing(0.2)
-	})
-	return k
-}
-
-// keyHint is the shortcut written under the one action on the screen: the
-// keycaps, then what they do. It is quiet enough to be read only when
-// looked for, which is what a hint should be.
-func keyHint(c *ui.Context, tk design.Palette, keys []string, label string) {
-	ui.Row(c).FillWidth().Justify(ui.Center).AlignItems(ui.Center).Gap(6).Children(func() {
-		for _, k := range keys {
-			keycap(c, tk, k)
-		}
-		if label != "" {
-			text(c, label, design.SizeMicro, 400, tk.Faint)
-		}
-	})
-}
-
 // smallTip is a tip at caption size. The theme's own tip is sized for a
 // line of prose; a one-word label should arrive in a small box, not one
 // twice its size.
@@ -146,10 +111,18 @@ func tagButton(c *ui.Context, tk design.Palette, key, label string, icon *ui.SVG
 
 // spaceKey is the keycap drawn inside a button that a space press answers:
 // a key outline with the wide bar of the space bar under it. It says the
-// shortcut without a second line of text beneath the control.
+// shortcut inside the control, so no hint line is needed beneath it.
 var spaceKey = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
 <rect x="2.4" y="4.6" width="19.2" height="14.8" rx="3.4"/>
 <path d="M7.6 12.2v2.6h8.8v-2.6"/>
+</svg>`))
+
+// returnKey is the same keycap with the return arrow, for the fields that
+// are checked with Enter.
+var returnKey = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+<rect x="2.4" y="4.6" width="19.2" height="14.8" rx="3.4"/>
+<path d="M16.6 9.4v4.2H8.6"/>
+<path d="M11.2 11.2 8.6 13.6l2.6 2.4"/>
 </svg>`))
 
 // primary is the one solid button: the accent colour, the wrong way round
