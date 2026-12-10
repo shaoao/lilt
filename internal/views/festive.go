@@ -54,16 +54,67 @@ var festiveBell = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg
 <path d="M5.7 6.2c.2-1.6 1.4-2.7 3-2.9" stroke="#FFFFFF" stroke-opacity="0.38" stroke-width="0.7" fill="none" stroke-linecap="round"/>
 </svg>`))
 
-// festiveHat is a small Santa hat for the corner of a button: crimson felt
-// bent to one side, a cream fur band, and a pompom that overhangs the tip.
-// It is drawn in its own colours so it reads at fifteen points.
-var festiveHat = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 18">
-<path d="M3.6 14.4C3.9 8.6 8.1 4 13.6 3.2c2.7-.4 4.9 1 5.6 3 .6 1.8-.4 3.6-2 4.2-1.7.6-3.5-.3-4.2-1.9-.6 2.2-.8 4.5-.4 6.1z" fill="#B23A44"/>
-<path d="M10.6 5.2c-.8 2.5-1 5.2-.7 7.7" stroke="#8B2A33" stroke-width="0.7" stroke-opacity="0.5" fill="none" stroke-linecap="round"/>
-<path d="M6.2 10c.6-1.9 1.9-3.4 3.6-4.2" stroke="#D26069" stroke-width="0.7" stroke-opacity="0.65" fill="none" stroke-linecap="round"/>
-<rect x="1.6" y="13.1" width="16.2" height="3.7" rx="1.85" fill="#FAF6EA"/>
-<path d="M2.4 15.9h14.6" stroke="#E7DECC" stroke-width="0.7" stroke-linecap="round"/>
-<circle cx="18.6" cy="4.6" r="2" fill="#FAF6EA"/>
+// festiveStocking is one knitted stocking: a cream cuff, a leg that turns
+// into a toe, and two drawn highlights. The body is currentColor, so the
+// same drawing can be berry, pine or gold depending on where it hangs.
+var festiveStocking = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 32">
+<path d="M8.4 6.2v8.2c0 4.2 3.2 7.2 7.3 7.2 3.2 0 5.7-1.9 5.7-4.5 0-1.9-1.1-3.3-3.2-4.4-1.4-.7-2.1-1.6-2.1-3V6.2z" fill="currentColor"/>
+<path d="M8.6 9.6c2.6 1.1 5.2 1.1 7.8 0" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="0.8" fill="none" stroke-linecap="round"/>
+<rect x="7.2" y="3.2" width="9.6" height="3.4" rx="1.7" fill="#FAF6EA"/>
+<path d="M15.6 21.8c1.2-.3 2.2-.9 2.8-1.7" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="0.8" fill="none" stroke-linecap="round"/>
+</svg>`))
+
+// festiveGift is a wrapped box with a cream ribbon and a pair of bows. The
+// box is currentColor; the ribbon stays paper-coloured so the parcel reads
+// at any size.
+var festiveGift = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<rect x="2.6" y="5" width="18.8" height="5.4" rx="1.8" fill="currentColor"/>
+<rect x="3.8" y="9.4" width="16.4" height="12.2" rx="2" fill="currentColor" opacity="0.92"/>
+<rect x="10.7" y="5" width="2.6" height="16.6" fill="#FFF9EC" opacity="0.82"/>
+<path d="M12 5.2C10.2 2 7.4 1.3 6.5 2.7c-1 1.5.5 2.9 5.5 2.5z" fill="#FFF9EC" opacity="0.85"/>
+<path d="M12 5.2c1.8-3.2 4.6-3.9 5.5-2.5 1 1.5-.5 2.9-5.5 2.5z" fill="#FFF9EC" opacity="0.85"/>
+</svg>`))
+
+// festiveGiftLine is the gift drawn as a line rather than a solid, for use
+// inside a button where the fill is already spoken for. It is stroked in
+// the label's own colour, so it sits with the text instead of on top of it.
+var festiveGiftLine = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+<rect x="3.4" y="9.2" width="17.2" height="12" rx="2.2"/>
+<path d="M3.4 13.6h17.2M12 9.2v12"/>
+<path d="M12 9.2C10.2 5.9 7.4 5 6.4 6.5c-1 1.5.6 2.9 5.6 2.7zM12 9.2c1.8-3.3 4.6-4.2 5.6-2.7 1 1.5-.6 2.9-5.6 2.7z"/>
+</svg>`))
+
+// festiveAntlers are a pair of reindeer antlers, drawn as one stroke each
+// and a few tines. They are stroked in currentColor, so they can be gold on
+// the wall or the avatar's own ink on its rim.
+var festiveAntlers = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 28">
+<g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+<path d="M18 27c-.6-6-2-10.4-4.8-14.2"/>
+<path d="M13.2 12.8C11.4 10.4 9.6 8.8 7.4 7.8"/>
+<path d="M13.2 12.8c-2.6-.8-5.2-.8-7.6-.2"/>
+<path d="M15.4 17.2c-2.4-2-5.2-2.8-8-2.6"/>
+<path d="M22 27c.6-6 2-10.4 4.8-14.2"/>
+<path d="M26.8 12.8c1.8-2.4 3.6-4 5.8-5"/>
+<path d="M26.8 12.8c2.6-.8 5.2-.8 7.6-.2"/>
+<path d="M24.6 17.2c2.4-2 5.2-2.8 8-2.6"/>
+</g>
+</svg>`))
+
+// festiveFireplace is the corner scene's hearth: a chimney, a mantel, an
+// arched firebox, two logs and a small fire. The stone is line art in
+// currentColor; the fire and logs are fixed, because a fire is a fire.
+var festiveFireplace = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 110">
+<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<path d="M86 2h34v34M86 2v34M80 2h40M80 2v6M120 2v6"/>
+<path d="M86 12h10M103 12h9M86 23h6M98 23h10M114 23h6" stroke-opacity="0.6"/>
+<path d="M4 40.6c22-1.1 44-.9 66-.3 22 .6 44 .5 66-.3M8 48.4c41-.6 83-.7 124-.2"/>
+<path d="M8 48.4v49.6c0 5 3 8 8 8h108c5 0 8-3 8-8V48.6"/>
+<path d="M40 106V80c0-15 13-27 30-27s30 12 30 27v26"/>
+<path d="M28 106h84" stroke-opacity="0.7"/>
+</g>
+<path d="M52 96l36-5M52 90l36 5" stroke="#8B5A2B" stroke-width="3.4" stroke-linecap="round"/>
+<path d="M70 55c6 8 11 14 11 21 0 8-5 13-11 13s-11-5-11-13c0-7 5-13 11-21z" fill="#E6B34A"/>
+<path d="M70 67c3.5 4.5 6 8 6 11 0 4-2.7 7-6 7s-6-3-6-7c0-3 2.5-6.5 6-11z" fill="#D26069"/>
 </svg>`))
 
 // festiveGlow is the soft halo around a light: a radial wash of the same
@@ -99,7 +150,7 @@ func festiveNoise(seed float64) float64 {
 // other: three shallow swags, plus a small uneven ripple so no two arcs look
 // copied from the same template.
 func festiveWave(x float64) float64 {
-	return math.Sin(x*math.Pi*3)*5.2 + math.Sin(x*math.Pi*7+0.9)*0.9
+	return math.Sin(x*math.Pi*3)*7.4 + math.Sin(x*math.Pi*7+0.9)*1.3
 }
 
 // festiveHash is a stable little sum for choosing a corner. The same button
@@ -113,42 +164,9 @@ func festiveHash(s string) int {
 	return sum
 }
 
-// festiveHatAt pins the hat inside one top corner of a button, sized from
-// the button's own height: a tall call to action gets a fuller hat, a short
-// secondary one a smaller. The corner and the tip are chosen from the key,
-// so a row of buttons looks dressed rather than stamped.
-func festiveHatAt(c *ui.Context, height float32, key string, hovered bool) {
-	h := height * 0.30
-	if h > 16 {
-		h = 16
-	}
-	if h < 11 {
-		h = 11
-	}
-	// A small, stable variation on top of the height: two buttons of the
-	// same size still wear hats that are not photocopies of each other.
-	h *= float32(0.92 + 0.18*festiveNoise(float64(festiveHash(key))*1.37))
-	right := festiveHash(key)%2 == 0
-	tilt := float32(13)
-	if right {
-		tilt = -13
-	}
-	if hovered {
-		// The hat tips a little further out of the corner, not across it.
-		tilt *= 1.35
-	}
-	hat := ui.Image(c, festiveHat).Size(h*4/3, h).IgnoreInput(true)
-	hat.Absolute().Top(2)
-	if right {
-		hat.Right(5)
-	} else {
-		hat.Left(5)
-	}
-	hat.Rotate(hat.AnimateTo("hat", tilt, design.Snap))
-}
-
-// festiveBellAt is the same idea for a button that gets a bell instead of a
-// hat: one small brass bell in a top corner, swinging on its own.
+// festiveBellAt is the idea for a button that gets a small brass bell in a
+// top corner, swinging on its own. Pressing the button does not move it;
+// only the slow clock does.
 func festiveBellAt(c *ui.Context, tk design.Palette, height float32, key string) {
 	s := height * 0.27
 	if s > 14 {
@@ -220,14 +238,49 @@ func festiveGarland(c *ui.Context, tk design.Palette, height float32) {
 				Background(withAlpha(tk.Gold, 0.5))
 			ui.Image(c, festiveGlow).Size(26, 26).Absolute().Left(x - 13).Top(y + 3).
 				TextColor(col).Opacity(0.11 + 0.17*k)
-			if i%4 == 2 {
+			// Four shapes take turns on the string: a bulb, a stocking, a
+			// bell and a parcel. The repetition is uneven, so the line reads
+			// as hung by hand rather than printed.
+			switch i % 6 {
+			case 2:
+				ui.Image(c, festiveStocking).Size(13, 17).Absolute().Left(x - 6.5).Top(y + 4).
+					TextColor(col).Opacity(0.9)
+			case 3:
 				ui.Image(c, festiveBell).Size(15, 15).Absolute().Left(x - 7.5).Top(y + 6).
 					TextColor(col).Opacity(0.82 + 0.18*k).Rotate(sway)
-			} else {
+			case 5:
+				ui.Image(c, festiveGift).Size(12, 12).Absolute().Left(x - 6).Top(y + 6).
+					TextColor(col).Opacity(0.9)
+			default:
 				ui.Image(c, festiveBulb).Size(10, 16).Absolute().Left(x - 5).Top(y + 5).
 					TextColor(col).Opacity(0.82 + 0.18*k).Rotate(sway * 0.6)
 			}
 		}
+	})
+}
+
+// festiveScene is the corner hearth drawn under the page: a fireplace with
+// a chimney, antlers on the wall, two stockings and a couple of parcels. It
+// sits at the bottom-left, beneath the content, so a card simply covers the
+// part it reaches; the page keeps a drawing in its margin rather than a
+// label on its work.
+func festiveScene(c *ui.Context, tk design.Palette) {
+	lay := ui.Box(c).Absolute().Left(12).Bottom(4).Size(170, 150).IgnoreInput(true)
+	lay.Children(func() {
+		ui.Image(c, festiveGlow).Size(70, 70).Absolute().Left(48).Top(62).
+			TextColor(tk.Gold).Opacity(0.09)
+		ui.Image(c, festiveFireplace).Size(156, 123).Absolute().Left(0).Top(22).
+			TextColor(tk.Muted).Opacity(0.5)
+		ui.Image(c, festiveAntlers).Size(34, 24).Absolute().Left(50).Top(27).
+			TextColor(tk.Gold).Opacity(0.7)
+		ui.Image(c, festiveStocking).Size(16, 21).Absolute().Left(38).Top(60).
+			TextColor(tk.Berry).Opacity(0.8)
+		ui.Image(c, festiveStocking).Size(16, 21).Absolute().Left(58).Top(62).
+			TextColor(tk.Pine).Opacity(0.8)
+		ui.Image(c, festiveGift).Size(24, 24).Absolute().Left(104).Top(118).
+			TextColor(tk.Gold).Opacity(0.85)
+		ui.Image(c, festiveGift).Size(17, 17).Absolute().Left(126).Top(125).
+			TextColor(tk.Berry).Opacity(0.8)
 	})
 }
 
@@ -252,6 +305,10 @@ func festiveSnow(c *ui.Context, tk design.Palette) {
 			Absolute().Left(winW - 176).Top(winH - 186).
 			TextColor(tk.Snow).Opacity(opacity).Rotate(turn)
 
+		// Snow starts below the bar, never on the navigation: a flake beside
+		// a tab label reads as punctuation, not weather. It fades in over
+		// the first few points so nothing appears at the bar's edge.
+		top := float64(titleBarHeight(c) + 4)
 		const flakes = 24
 		for i := 0; i < flakes; i++ {
 			seed := float64(i) + 1
@@ -260,13 +317,16 @@ func festiveSnow(c *ui.Context, tk design.Palette) {
 			phase := festiveNoise(seed * 13.37)
 			fall := t/period + phase
 			fall -= math.Floor(fall)
-			y := float32(-24 + (float64(winH)+48)*fall)
+			y := float32(top - 16 + (float64(winH)+32-top)*fall)
 			base := 12 + festiveNoise(seed*5.51)*(float64(winW)-24)
 			sway := math.Sin(t*(0.5+0.45*festiveNoise(seed*9.91))+phase*6.283) *
 				(9 + 20*festiveNoise(seed*4.41))
 			op := 0.16 + 0.22*festiveNoise(seed*11.13)
 			if tk.Dark {
 				op += 0.05
+			}
+			if float64(y) < top+20 {
+				op *= math.Max(0, (float64(y)-top+16)/36)
 			}
 			spin := float32(t*14 + 180*festiveNoise(seed*2.23))
 			ui.Image(c, festiveFlake).Size(size, size).

@@ -169,13 +169,17 @@ func primaryAt(c *ui.Context, tk design.Palette, label string, enabled bool, hei
 	}
 	pressPose(b)
 	b.Children(func() {
-		text(c, label, design.SizeBody, 600, fg)
 		if tk.Festive && enabled {
-			// A little Santa hat in a top corner, sized to the button and
-			// tipped further while the pointer is on it. It sits outside
-			// the layout, so the label stays exactly where it was.
-			festiveHatAt(c, height, label, b.Hovered())
+			// A small parcel drawn in the label's own colour, sitting before
+			// the words like an icon rather than pinned to a corner. It is
+			// still: pressing the button moves the button, never the parcel.
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Image(c, festiveGiftLine).Size(12, 12).TextColor(fg).IgnoreInput(true)
+				text(c, label, design.SizeBody, 600, fg)
+			})
+			return
 		}
+		text(c, label, design.SizeBody, 600, fg)
 	})
 	return b, b.Clicked()
 }
@@ -748,9 +752,11 @@ func shell(c *ui.Context, tk design.Palette, barContent func(), body func()) {
 		tb := c.TitleBar()
 		height := titleBarHeight(c)
 		left := max(tb.Left, 78) + 8
-		// The festival string goes down first, so the bar's controls and the
-		// page sit over it and only the ornaments' tips show.
+		// The festival layers go down first, so the bar's controls and the
+		// page sit over them: the hearth in the corner, the string under the
+		// bar, and only the ornaments' tips showing into the page.
 		if tk.Festive {
+			festiveScene(c, tk)
 			festiveGarland(c, tk, height)
 		}
 		row := ui.Row(c).Height(height).Shrink(0).Padding(0, 20, 0, left).

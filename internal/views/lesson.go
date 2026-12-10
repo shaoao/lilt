@@ -349,6 +349,7 @@ func (a *App) lesson(c *ui.Context, tk design.Palette) {
 		// here as well: the string under the bar, the snow over the page,
 		// and the sheets above both.
 		if tk.Festive {
+			festiveScene(c, tk)
 			festiveGarland(c, tk, titleBarHeight(c))
 		}
 		a.lessonBar(c, tk, s)

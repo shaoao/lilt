@@ -19,7 +19,10 @@ func (a *App) resultView(c *ui.Context, tk design.Palette) {
 	r := a.result
 	ui.Column(c).Fill().Background(tk.Bg).Children(func() {
 		if tk.Festive {
-			festiveGarland(c, tk, titleBarHeight(c))
+			// The result page begins at the very top with its own heading,
+			// so the garland would hang through the words. The hearth, the
+			// snow and the corner flake carry the season here instead.
+			festiveScene(c, tk)
 		}
 		// Every finished run earns its paper, practice and the kind bench
 		// included: finishing something is the moment worth it, whatever was
