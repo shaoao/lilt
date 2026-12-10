@@ -345,9 +345,19 @@ func (a *App) lesson(c *ui.Context, tk design.Palette) {
 		}
 	}
 	root.Children(func() {
+		// A run builds its own window, so the festival layers are put on
+		// here as well: the string under the bar, the snow over the page,
+		// and the sheets above both.
+		if tk.Festive {
+			festiveGarland(c, tk, titleBarHeight(c))
+		}
 		a.lessonBar(c, tk, s)
 		a.question(c, tk)
 		a.foot(c, tk)
+		if tk.Festive {
+			festiveSnow(c, tk)
+			festiveFrame(c)
+		}
 		a.runToast(c, tk)
 		a.exitSheet(c, tk)
 	})
@@ -357,10 +367,7 @@ func (a *App) lesson(c *ui.Context, tk design.Palette) {
 // else. A lesson is not a place to browse from.
 func (a *App) lessonBar(c *ui.Context, tk design.Palette, s *domain.Session) {
 	tb := c.TitleBar()
-	height := float32(64)
-	if tb.Height > 0 {
-		height = max(tb.Height, 52)
-	}
+	height := titleBarHeight(c)
 	ui.Row(c).Height(height).Shrink(0).Padding(0, 20, 0, max(tb.Left, 78)+4).
 		AlignItems(ui.Center).Gap(14).DragWindow().Children(func() {
 		close, clicked := iconButton(c, tk, lucide.X(), 18, 36, tk.Muted)

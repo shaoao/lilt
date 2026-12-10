@@ -2,6 +2,7 @@ package views
 
 import (
 	"context"
+	"math"
 	"sync/atomic"
 	"time"
 
@@ -1205,6 +1206,18 @@ func (a *App) avatarButton(c *ui.Context, tk design.Palette) {
 	pressPose(b)
 	b.Children(func() {
 		text(c, initial(a.Prog.Settings.Name), 12, 700, tk.AccentText)
+		if tk.Festive {
+			// The learner's own button wears the hat all page long: the one
+			// piece of chrome that never changes shape can still change
+			// season, and it puts the day in the corner of every page.
+			tilt := float32(9)
+			if !design.Still() {
+				tilt += float32(2.5 * math.Sin(festiveSeconds()*1.7))
+			}
+			hat := ui.Image(c, festiveHat).Size(16, 12).
+				Absolute().Right(-3).Top(-8).IgnoreInput(true)
+			hat.Rotate(tilt)
+		}
 	})
 	if b.Clicked() {
 		a.openShared(ScreenProfile)

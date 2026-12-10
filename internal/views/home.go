@@ -109,6 +109,9 @@ func (a *App) todayActions(c *ui.Context, tk design.Palette, nextID string, due 
 			out.Children(func() {
 				ui.Icon(c, lucide.Repeat()).FontSize(15).TextColor(tk.Text)
 				text(c, cnt, design.SizeCallout, 500, tk.Text)
+				if tk.Festive {
+					festiveBellAt(c, tk, 52, cnt)
+				}
 			})
 			if out.Clicked() {
 				a.startReview()

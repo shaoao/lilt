@@ -18,6 +18,9 @@ import (
 func (a *App) resultView(c *ui.Context, tk design.Palette) {
 	r := a.result
 	ui.Column(c).Fill().Background(tk.Bg).Children(func() {
+		if tk.Festive {
+			festiveGarland(c, tk, titleBarHeight(c))
+		}
 		// Every finished run earns its paper, practice and the kind bench
 		// included: finishing something is the moment worth it, whatever was
 		// being finished. It is drawn under the page and passes the pointer
@@ -112,6 +115,11 @@ func (a *App) resultView(c *ui.Context, tk design.Palette) {
 		// last so nothing full-width under it takes the press first, and it
 		// is only a handle — the result itself sits below its strip.
 		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Height(52).DragWindow()
+
+		if tk.Festive {
+			festiveSnow(c, tk)
+			festiveFrame(c)
+		}
 	})
 }
 

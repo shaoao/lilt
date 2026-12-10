@@ -170,6 +170,12 @@ func primaryAt(c *ui.Context, tk design.Palette, label string, enabled bool, hei
 	pressPose(b)
 	b.Children(func() {
 		text(c, label, design.SizeBody, 600, fg)
+		if tk.Festive && enabled {
+			// A little Santa hat in a top corner, sized to the button and
+			// tipped further while the pointer is on it. It sits outside
+			// the layout, so the label stays exactly where it was.
+			festiveHatAt(c, height, label, b.Hovered())
+		}
 	})
 	return b, b.Clicked()
 }
@@ -182,7 +188,20 @@ func quiet(c *ui.Context, tk design.Palette, label string) (ui.Element, bool) {
 		Row().AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 	b.Background(b.AnimateColor("bg", pick(tk.Well, hoverWash(tk), b.Hovered()), design.Cross))
 	pressPose(b)
-	b.Children(func() { text(c, label, design.SizeCallout, 500, tk.Text) })
+	b.Children(func() {
+		if tk.Festive {
+			// The second button carries a small bell instead of the hat: it
+			// swings slowly on its own, so a quiet control still feels part
+			// of the season without competing with the way forward.
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				bell := ui.Image(c, festiveBell).Size(15, 15).TextColor(tk.Gold).IgnoreInput(true)
+				bell.Rotate(float32(7 * math.Sin(festiveSeconds()*2.3)))
+				text(c, label, design.SizeCallout, 500, tk.Text)
+			})
+			return
+		}
+		text(c, label, design.SizeCallout, 500, tk.Text)
+	})
 	return b, b.Clicked()
 }
 
@@ -280,6 +299,13 @@ func choiceRow(c *ui.Context, tk design.Palette, key string, options []string, c
 				pressPose(b)
 				b.Children(func() {
 					text(c, label, design.SizeCaption, weight, b.AnimateColor("fg", fg, design.Cross))
+					if sel && tk.Festive {
+						// The chosen chip carries one small flake in its
+						// corner: the season's way of saying "this one",
+						// quieter than a second tick.
+						ui.Image(c, festiveFlake).Size(6, 6).Absolute().Right(4).Top(4).
+							TextColor(tk.AccentText).Opacity(0.7).IgnoreInput(true)
+					}
 				})
 				if b.Clicked() && !sel {
 					chosen, picked = i, true
@@ -701,6 +727,17 @@ func windowLook(c *ui.Context, tk design.Palette, panel ui.Element, k float32, c
 	})
 }
 
+// titleBarHeight is the room the window gives its own bar: as tall as the
+// room its controls need on the macOS of the day, and a usual bar when the
+// title bar is hidden in full screen and reports nothing.
+func titleBarHeight(c *ui.Context) float32 {
+	tb := c.TitleBar()
+	if tb.Height > 0 {
+		return max(tb.Height, 52)
+	}
+	return 64
+}
+
 // shell is the window's frame: the bar across the top, then the page.
 //
 // The bar is a dragging region, because the window has no title bar of its
@@ -709,17 +746,10 @@ func windowLook(c *ui.Context, tk design.Palette, panel ui.Element, k float32, c
 func shell(c *ui.Context, tk design.Palette, barContent func(), body func()) {
 	ui.Column(c).Fill().Background(tk.Bg).Children(func() {
 		tb := c.TitleBar()
-		// The bar is as tall as the room the window gives its controls, so
-		// the first control's centre sits on the traffic lights' centre on
-		// every macOS whose buttons differ in size. A hidden title bar in
-		// full screen reports nothing, and the bar stays at its usual height.
-		height := float32(64)
-		if tb.Height > 0 {
-			height = max(tb.Height, 52)
-		}
+		height := titleBarHeight(c)
 		left := max(tb.Left, 78) + 8
 		// The festival string goes down first, so the bar's controls and the
-		// page sit over it and only the bulbs' tips show.
+		// page sit over it and only the ornaments' tips show.
 		if tk.Festive {
 			festiveGarland(c, tk, height)
 		}

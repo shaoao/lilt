@@ -145,19 +145,23 @@ func Light() Palette {
 func Christmas(dark bool) Palette {
 	if dark {
 		return Palette{
-			Dark:         true,
-			Festive:      true,
-			Bg:           ui.RGB(7, 13, 10),
-			Surface:      ui.RGB(13, 21, 17),
-			Raised:       ui.RGB(23, 33, 27),
-			Well:         ui.RGB(19, 29, 24),
-			Border:       ui.RGBA(226, 238, 226, 0.08),
-			BorderStrong: ui.RGBA(226, 238, 226, 0.26),
-			Text:         ui.RGB(242, 239, 230),
-			Muted:        ui.RGB(159, 170, 156),
-			Faint:        ui.RGB(111, 122, 110),
-			Ink:          ui.RGB(236, 228, 209),
-			InkText:      ui.RGB(18, 24, 19),
+			Dark:    true,
+			Festive: true,
+			// A cool near-black night rather than a green-black one: the
+			// page is the sky, and the pine, berry and gold are the lights
+			// hanging in it. A green ground made the whole window feel like
+			// one shade of evergreen.
+			Bg:           ui.RGB(8, 10, 13),
+			Surface:      ui.RGB(15, 18, 22),
+			Raised:       ui.RGB(24, 28, 33),
+			Well:         ui.RGB(20, 24, 28),
+			Border:       ui.RGBA(226, 232, 238, 0.08),
+			BorderStrong: ui.RGBA(226, 232, 238, 0.26),
+			Text:         ui.RGB(242, 239, 232),
+			Muted:        ui.RGB(160, 167, 172),
+			Faint:        ui.RGB(112, 119, 125),
+			Ink:          ui.RGB(236, 229, 213),
+			InkText:      ui.RGB(17, 20, 24),
 			Accent:       ui.RGB(230, 201, 130),
 			AccentText:   ui.RGB(30, 24, 10),
 			Success:      ui.RGB(110, 214, 150),
@@ -172,7 +176,7 @@ func Christmas(dark bool) Palette {
 			BerryTint:    ui.RGBA(240, 138, 143, 0.14),
 			Gold:         ui.RGB(230, 201, 130),
 			GoldTint:     ui.RGBA(230, 201, 130, 0.16),
-			Snow:         ui.RGB(238, 244, 236),
+			Snow:         ui.RGB(238, 242, 246),
 		}
 	}
 	return Palette{
@@ -354,6 +358,12 @@ func For(dark bool) Palette {
 // bringing a second design language into the window.
 func (p Palette) Theme() *ui.Theme {
 	hover := p.Raised
+	focus, selection := p.Text, p.SuccessTint
+	if p.Festive {
+		// A field's focus ring and its selected text take the season's gold,
+		// so the controls MyGo draws belong to the same theme as the cards.
+		focus, selection = p.Gold, p.GoldTint
+	}
 	return &ui.Theme{
 		Dark:            p.Dark,
 		Background:      p.Bg,
@@ -370,8 +380,8 @@ func (p Palette) Theme() *ui.Theme {
 		Danger:          p.Error,
 		Warning:         p.Warm,
 		Success:         p.Success,
-		Selection:       p.SuccessTint,
-		Focus:           p.Text,
+		Selection:       selection,
+		Focus:           focus,
 		FocusRingWidth:  2,
 		FocusRingOffset: 3,
 		Scrollbar:       p.Faint,
