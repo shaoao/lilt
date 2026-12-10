@@ -19,6 +19,11 @@ import (
 type Palette struct {
 	Dark bool
 
+	// Festive marks the Christmas theme. It is the one appearance with its
+	// own decoration, so the parts of the view that draw garlands, snow and
+	// warm hairlines ask this rather than comparing a name.
+	Festive bool
+
 	// Bg is the window behind everything.
 	Bg ui.Color
 	// Surface is a card, a row, a field.
@@ -60,6 +65,21 @@ type Palette struct {
 	ErrorTint   ui.Color
 	Warm        ui.Color
 	WarmTint    ui.Color
+
+	// The three colours the Christmas theme is built on: pine for the
+	// evergreen, berry for the fruit, gold for the lights and the thread
+	// that lines every card. They are set only by Christmas; the other
+	// appearances leave them zero, and nothing that is not festive reads
+	// them.
+	Pine      ui.Color
+	PineTint  ui.Color
+	Berry     ui.Color
+	BerryTint ui.Color
+	Gold      ui.Color
+	GoldTint  ui.Color
+	// Snow is the colour a flake is drawn in: a cool grey-green on paper,
+	// a warm white at night.
+	Snow ui.Color
 }
 
 // Dark is the dark appearance: true black, so the window dissolves into an
@@ -113,6 +133,76 @@ func Light() Palette {
 		ErrorTint:    ui.RGBA(240, 68, 56, 0.10),
 		Warm:         ui.RGB(245, 165, 36),
 		WarmTint:     ui.RGBA(245, 165, 36, 0.12),
+	}
+}
+
+// Christmas is the festival appearance. By day it is a warm paper page with
+// pine ink and a pine accent; after dark it is an evergreen night lit by
+// gold. The accent is fixed — pine in daylight, gold at night — because the
+// theme's one job is to feel like the season, and the learner's usual accent
+// would break the set. Everything else keeps the discipline of the other two
+// appearances: colour still means right, wrong and a streak, and no more.
+func Christmas(dark bool) Palette {
+	if dark {
+		return Palette{
+			Dark:         true,
+			Festive:      true,
+			Bg:           ui.RGB(7, 13, 10),
+			Surface:      ui.RGB(13, 21, 17),
+			Raised:       ui.RGB(23, 33, 27),
+			Well:         ui.RGB(19, 29, 24),
+			Border:       ui.RGBA(226, 238, 226, 0.08),
+			BorderStrong: ui.RGBA(226, 238, 226, 0.26),
+			Text:         ui.RGB(242, 239, 230),
+			Muted:        ui.RGB(159, 170, 156),
+			Faint:        ui.RGB(111, 122, 110),
+			Ink:          ui.RGB(236, 228, 209),
+			InkText:      ui.RGB(18, 24, 19),
+			Accent:       ui.RGB(230, 201, 130),
+			AccentText:   ui.RGB(30, 24, 10),
+			Success:      ui.RGB(110, 214, 150),
+			SuccessTint:  ui.RGBA(110, 214, 150, 0.14),
+			Error:        ui.RGB(240, 138, 143),
+			ErrorTint:    ui.RGBA(240, 138, 143, 0.14),
+			Warm:         ui.RGB(230, 201, 130),
+			WarmTint:     ui.RGBA(230, 201, 130, 0.14),
+			Pine:         ui.RGB(127, 209, 168),
+			PineTint:     ui.RGBA(127, 209, 168, 0.14),
+			Berry:        ui.RGB(240, 138, 143),
+			BerryTint:    ui.RGBA(240, 138, 143, 0.14),
+			Gold:         ui.RGB(230, 201, 130),
+			GoldTint:     ui.RGBA(230, 201, 130, 0.16),
+			Snow:         ui.RGB(238, 244, 236),
+		}
+	}
+	return Palette{
+		Festive:      true,
+		Bg:           ui.RGB(247, 243, 235),
+		Surface:      ui.RGB(255, 253, 248),
+		Raised:       ui.RGB(255, 255, 255),
+		Well:         ui.RGB(241, 235, 225),
+		Border:       ui.RGBA(74, 58, 34, 0.10),
+		BorderStrong: ui.RGBA(31, 77, 58, 0.32),
+		Text:         ui.RGB(29, 39, 32),
+		Muted:        ui.RGB(95, 107, 96),
+		Faint:        ui.RGB(138, 146, 135),
+		Ink:          ui.RGB(30, 77, 58),
+		InkText:      ui.RGB(251, 248, 240),
+		Accent:       ui.RGB(31, 105, 74),
+		AccentText:   ui.RGB(252, 250, 243),
+		Success:      ui.RGB(24, 148, 95),
+		SuccessTint:  ui.RGBA(24, 148, 95, 0.12),
+		Error:        ui.RGB(190, 58, 68),
+		ErrorTint:    ui.RGBA(190, 58, 68, 0.12),
+		Warm:         ui.RGB(176, 128, 40),
+		WarmTint:     ui.RGBA(176, 128, 40, 0.14),
+		Pine:         ui.RGB(31, 105, 74),
+		PineTint:     ui.RGBA(31, 105, 74, 0.10),
+		Berry:        ui.RGB(190, 58, 68),
+		BerryTint:    ui.RGBA(190, 58, 68, 0.12),
+		Gold:         ui.RGB(190, 143, 54),
+		GoldTint:     ui.RGBA(190, 143, 54, 0.18),
+		Snow:         ui.RGB(110, 132, 116),
 	}
 }
 

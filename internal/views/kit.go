@@ -27,6 +27,17 @@ func text(c *ui.Context, s string, size float32, weight int, col ui.Color) ui.El
 // card is the surface most content sits on.
 func card(c *ui.Context, tk design.Palette) ui.Element {
 	e := ui.Column(c).Radius(design.RadiusCard).Background(tk.Surface).Border(1, tk.Border)
+	if tk.Festive {
+		// A gold thread along the edge is the whole of the festival card:
+		// no tinted fill, no pattern, just the one warm hairline and, on
+		// paper, a shadow the colour of candlelight rather than of ink.
+		e.Border(1, withAlpha(tk.Gold, 0.28))
+		if !tk.Dark {
+			e.Shadow(0, 1, 2, 0, ui.RGBA(122, 90, 32, 0.05)).
+				Shadow(0, 8, 24, -8, ui.RGBA(122, 90, 32, 0.12))
+		}
+		return e
+	}
 	if !tk.Dark {
 		// A white card on a grey page needs the shadow to read as lifted;
 		// on black, the hairline and the value step already do the work,
@@ -151,6 +162,11 @@ func primaryAt(c *ui.Context, tk design.Palette, label string, enabled bool, hei
 		bg, fg = tk.Well, tk.Faint
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross)).Disabled(!enabled)
+	if tk.Festive && enabled {
+		// The one solid button keeps a gold edge, so it reads as a ribbon
+		// rather than as a plain dark slab on the festival page.
+		b.Border(1, withAlpha(tk.Gold, 0.55))
+	}
 	pressPose(b)
 	b.Children(func() {
 		text(c, label, design.SizeBody, 600, fg)
@@ -174,6 +190,11 @@ func quiet(c *ui.Context, tk design.Palette, label string) (ui.Element, bool) {
 // it is the raised surface; in light that surface is the page's own white
 // and would say nothing, so the fill is a wash of ink instead.
 func hoverFill(tk design.Palette) ui.Color {
+	if tk.Festive {
+		// Every quiet control warms under the pointer instead of turning
+		// grey: the same lift, lit by the season.
+		return withAlpha(tk.Gold, 0.14)
+	}
 	if tk.Dark {
 		return tk.Raised
 	}
@@ -184,6 +205,9 @@ func hoverFill(tk design.Palette) ui.Color {
 // a little ink in light, a little light in dark. Lifting a Well to Raised
 // says nothing in dark, where the two colours are the same.
 func hoverWash(tk design.Palette) ui.Color {
+	if tk.Festive {
+		return withAlpha(tk.Gold, 0.16)
+	}
 	return withAlpha(tk.Ink, 0.07)
 }
 
@@ -262,37 +286,6 @@ func choiceRow(c *ui.Context, tk design.Palette, key string, options []string, c
 				}
 			}
 		})
-	})
-	return chosen, picked
-}
-
-// choiceRowFill is the same segmented control at full width: each option
-// takes an equal share, so a settings card ends at its own edge instead of
-// trailing off into empty space.
-func choiceRowFill(c *ui.Context, tk design.Palette, key string, options []string, current int) (int, bool) {
-	chosen, picked := current, false
-	track := ui.Row(c).FillWidth().Padding(3).Radius(13).Background(tk.Well)
-	track.Children(func() {
-		for i, label := range options {
-			sel := i == current
-			b := ui.ButtonBase(c).Key(key + label).Grow(1).Basis(0).Height(30).Radius(10).
-				Row().AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
-			b.Label(label)
-			bg, fg, weight := ui.Transparent, tk.Muted, 500
-			if sel {
-				bg, fg, weight = tk.Accent, tk.AccentText, 600
-			} else if b.Hovered() {
-				bg = tk.Raised
-			}
-			b.Background(b.AnimateColor("bg", bg, design.Cross))
-			pressPose(b)
-			b.Children(func() {
-				text(c, label, design.SizeCaption, weight, b.AnimateColor("fg", fg, design.Cross))
-			})
-			if b.Clicked() && !sel {
-				chosen, picked = i, true
-			}
-		}
 	})
 	return chosen, picked
 }
@@ -679,8 +672,12 @@ func windowSurface(c *ui.Context, tk design.Palette, panel ui.Element, k float32
 	if tk.Dark {
 		ambient, key = 0.30, 0.72
 	}
+	border := tk.Border
+	if tk.Festive {
+		border = withAlpha(tk.Gold, 0.30)
+	}
 	panel.Background(tk.Surface).
-		Border(1, tk.Border).
+		Border(1, border).
 		Shadow(0, 8, 18, -4, ui.RGBA(0, 0, 0, ambient)).
 		Shadow(0, 40, 100, -24, ui.RGBA(0, 0, 0, key)).
 		Opacity(k).
@@ -721,9 +718,20 @@ func shell(c *ui.Context, tk design.Palette, barContent func(), body func()) {
 			height = max(tb.Height, 52)
 		}
 		left := max(tb.Left, 78) + 8
+		// The festival string goes down first, so the bar's controls and the
+		// page sit over it and only the bulbs' tips show.
+		if tk.Festive {
+			festiveGarland(c, tk, height)
+		}
 		row := ui.Row(c).Height(height).Shrink(0).Padding(0, 20, 0, left).
 			AlignItems(ui.Center).Gap(12).DragWindow()
 		row.Children(barContent)
 		body()
+		// Snow is the last thing drawn and the first thing forgotten: it
+		// carries no information and takes no clicks.
+		if tk.Festive {
+			festiveSnow(c, tk)
+			festiveFrame(c)
+		}
 	})
 }

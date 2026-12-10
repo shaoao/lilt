@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.45"
+const Version = "0.1.46"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,16 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.46",
+		Date:    "2026-12-10",
+		Changes: []Change{
+			{"新功能", "外观新增「圣诞」主题：白天是松绿与暖纸，夜里是常青与金色；顶栏下沿一串手绘彩灯，窗口里落细雪，右下角一枚慢慢转动的雪花。"},
+			{"新功能", "圣诞主题给卡片、弹层和主按钮加上金色细线与暖阴影，安静控件悬停时也带一点灯光色；配色固定，不随强调色变化。"},
+			{"优化", "打字首页的「这一组」重新排版：词源改为三张带规模说明的卡片，一组多长收成右侧小胶囊，不再用铺满宽度的黑色分段条。"},
+			{"优化", "打字首页不再显示「最近」记录，首屏只留下一组、模式与这一组的选择。"},
+		},
+	},
 	{
 		Version: "0.1.45",
 		Date:    "2026-12-10",

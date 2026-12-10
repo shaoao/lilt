@@ -275,8 +275,48 @@ func TestSettingsControlsWork(t *testing.T) {
 	if a.Prog.Settings.Appearance != "light" {
 		t.Errorf("appearance %q after choosing light", a.Prog.Settings.Appearance)
 	}
+	if err := tt.Click("圣诞"); err != nil {
+		t.Fatalf("click christmas: %v", err)
+	}
+	tt.Frame()
+	if a.Prog.Settings.Appearance != "christmas" {
+		t.Errorf("appearance %q after choosing christmas", a.Prog.Settings.Appearance)
+	}
 	if !tt.HasText("卡片自动轮播") {
 		t.Error("settings has no card-carousel switch")
+	}
+}
+
+// TestChristmasThemeRenders builds the pages that carry the most chrome in
+// the festival look, by day and at night. The theme adds two absolute
+// layers, so this is the test that catches a nil or a bad geometry in the
+// decoration before a learner does.
+func TestChristmasThemeRenders(t *testing.T) {
+	a, tt := newTestApp(t)
+	for _, dark := range []bool{true, false} {
+		tt.SetDark(dark)
+		a.appearance = "christmas"
+		for _, s := range []Screen{ScreenHome, ScreenSettings, ScreenTyping,
+			ScreenReview, ScreenStats, ScreenBooks} {
+			a.screen = s
+			tt.Frame()
+			if len(tt.Texts()) == 0 {
+				t.Fatalf("screen %d in the christmas theme (dark=%v) drew no text", s, dark)
+			}
+		}
+	}
+
+	// The snow is drawn over the whole window; a click must still reach the
+	// control beneath it.
+	a.appearance = "christmas"
+	a.screen = ScreenSettings
+	tt.Frame()
+	if err := tt.Click("浅色"); err != nil {
+		t.Fatalf("click through the festival layer: %v", err)
+	}
+	tt.Frame()
+	if a.Prog.Settings.Appearance != "light" {
+		t.Errorf("appearance %q after clicking under the snow", a.Prog.Settings.Appearance)
 	}
 }
 

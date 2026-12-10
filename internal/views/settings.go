@@ -56,9 +56,11 @@ func (a *App) setAppearance(c *ui.Context, tk design.Palette) {
 			idx = 1
 		case "dark":
 			idx = 2
+		case "christmas":
+			idx = 3
 		}
 		if chosen, picked := choiceRow(c, tk, "appearance",
-			[]string{"跟随系统", "浅色", "深色"}, idx); picked {
+			[]string{"跟随系统", "浅色", "深色", "圣诞"}, idx); picked {
 			switch chosen {
 			case 0:
 				a.appearance = "system"
@@ -66,9 +68,19 @@ func (a *App) setAppearance(c *ui.Context, tk design.Palette) {
 				a.appearance = "light"
 			case 2:
 				a.appearance = "dark"
+			case 3:
+				a.appearance = "christmas"
+				// The festival palette is fixed, so a colour picker left
+				// open behind the switch has nothing left to choose.
+				a.accentPop = false
 			}
 			a.Prog.Settings.Appearance = a.appearance
 			a.save()
+		}
+		if a.appearance == "christmas" {
+			text(c, "圣诞主题跟随系统的明暗：白天是松绿与暖纸，夜里是常青与金色；配色固定，顶栏的明暗按钮会暂时收起。",
+				design.SizeMicro, 400, tk.Faint)
+			return
 		}
 		text(c, "深色用的是纯黑，不是深灰；浅色用的是浅灰纸面，不是纯白。",
 			design.SizeMicro, 400, tk.Faint)
@@ -80,6 +92,23 @@ func (a *App) setAppearance(c *ui.Context, tk design.Palette) {
 // the settings page never becomes a wall of circles.
 func (a *App) setAccent(c *ui.Context, tk design.Palette) {
 	group(c, tk, "主题强调色", func() {
+		if tk.Festive {
+			fixed := []struct {
+				name string
+				col  ui.Color
+			}{{"松绿", tk.Pine}, {"莓红", tk.Berry}, {"金色", tk.Gold}}
+			ui.Row(c).FillWidth().Gap(18).AlignItems(ui.Center).Children(func() {
+				for i := range fixed {
+					ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+						ui.Box(c).Size(14, 14).Radius(7).Background(fixed[i].col)
+						text(c, fixed[i].name, design.SizeCaption, 500, tk.Muted)
+					})
+				}
+			})
+			text(c, "圣诞主题的三色是固定的；切回其他外观后可以自选强调色。",
+				design.SizeMicro, 400, tk.Faint)
+			return
+		}
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(9).Children(func() {
 			for _, acc := range design.Accents {
 				a.accentDot(c, tk, acc.Key, acc.Name)
@@ -100,7 +129,7 @@ func (a *App) setAccent(c *ui.Context, tk design.Palette) {
 // few colours the learner picked. It opens with a short drop and leaves on
 // a copy, so it feels like a drawer rather than a page.
 func (a *App) accentPicker(c *ui.Context, tk design.Palette) {
-	if a.accentPopAt.W <= 0 {
+	if tk.Festive || a.accentPopAt.W <= 0 {
 		return
 	}
 	winW, winH := c.Size()

@@ -151,7 +151,7 @@ go run .
 - 结算页底部是**连胜阶梯**：连学 N 天、一条走到下一梯的进度、以及下一梯的名字（7 小试牛刀 / 14 一展锋芒 / 30 长风破浪 / 50 势不可挡）。刚上完一节课的人不会去打开个人页，所以这一个跨天的目标放在这里。
 - 同一块底部还有「重练 N 个错词」：这一课答错的词直接变成一场短复习，而不是让学习者把它们留到明天。
 - 今日目标不是分段控件，而是**四根柱子**：柱高按经验线性映射（9px 到 42px），四根柱底对齐站在一起，选中的那根升到墨色并带一次 `design.Thrown` 的落定——一眼看出"多花多少时间"，而不是"选了第几个字"。
-- 设置页里外观三选一是一个**分段控件**：三颗 chip 坐在一条 `Well` 底槽里，选中的那颗是反色实心。字浮在页面上会被读成文字，坐在槽里才被读成可移动的东西。
+- 设置页里外观四选一是一个**分段控件**：四颗 chip 坐在一条 `Well` 底槽里，选中的那颗是反色实心。字浮在页面上会被读成文字，坐在槽里才被读成可移动的东西。「圣诞」是其中的节日主题：配色固定为松绿、莓红与金色，跟随系统明暗，并带一层全局的灯串与细雪。
 
 ## 动效
 
@@ -241,7 +241,7 @@ LILT_SEED=1 LILT_APPEARANCE=light LILT_SCREEN=books LILT_CAPTURE=/tmp/shot.png g
 | `LILT_SIZE` | 截图窗口尺寸，例如 `1180x1700`，用来一屏看完整页 |
 | `LILT_MATCHONE` / `LILT_MATCHALL` | 配对一对 / 全部，用来看绿色成功态 |
 | `LILT_XP` | 设定总经验，用来看等级与升级播报（跨 700 即 5→6 级） |
-| `LILT_APPEARANCE` | `light` / `dark` / `system` |
+| `LILT_APPEARANCE` | `light` / `dark` / `system` / `christmas` |
 | `LILT_SCREEN` | `home` `unit` `books` `dict` `dictall` `review` `stats` `words` `profile` `settings` `lesson` `review-run` `result` `typing` `typing-round` `typing-result` |
 | `LILT_TYPE_MODE` / `LILT_TYPE_SOURCE` | 打字的模式（0 单词、1 句子、2 听写）与词源（0 本课、1 词书、2 到期），配合 `typing-round` 使用 |
 | `LILT_TYPE_TYPED` / `LILT_TYPE_WEAK` / `LILT_TYPE_AUTO` | 截图用：预填已输入的字母 / 注入常错词与趋势数据 / 自动走完一组到结果页 |

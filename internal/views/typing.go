@@ -54,6 +54,13 @@ var typingSourceNames = []string{"lesson", "book", "due"}
 // typingSourceTitles are what the chips say.
 var typingSourceTitles = []string{"本课", "当前词书", "到期复习"}
 
+// typingSourceIcons give each source its mark on the shelf tile.
+var typingSourceIcons = []*ui.SVG{
+	lucide.BookOpen(),
+	lucide.Library(),
+	lucide.CalendarClock(),
+}
+
 // typingCounts are the lengths a round offers.
 var typingCounts = []int{10, 20, 30}
 
@@ -109,7 +116,6 @@ func (a *App) typingShelf(c *ui.Context, tk design.Palette) {
 			a.typingModeRow(c, tk)
 			a.typingChoices(c, tk)
 			a.typingStatsRow(c, tk)
-			a.typingRecent(c, tk)
 			text(c, "打对的词会作为一次复习记入记忆安排；错词会回到复习里再出现。",
 				design.SizeMicro, 400, tk.Faint).AlignSelf(ui.Center)
 		})
@@ -218,46 +224,127 @@ func (a *App) typingModeCard(c *ui.Context, tk design.Palette, mode int) {
 	}
 }
 
-// typingChoices is the source and the length, as two segmented controls. The
-// same shape as a system settings pane: two rows, the chosen label raised,
-// and one quiet line saying what the choice means. Both controls take the
-// card's full width, so the settings card does not end in a field of empty
-// paper on the right.
+// typingChoices is the sitting's two choices, as a small control panel: where
+// the words come from, set as three tiles that carry the size of their pool,
+// then how long the round is, as a row of short pills. The old long segmented
+// bars made every option look equally far away; tiles let the eye pick a
+// source first and read its size in the same glance.
 func (a *App) typingChoices(c *ui.Context, tk design.Palette) {
-	box := card(c, tk).FillWidth().Padding(18).Gap(14)
+	box := card(c, tk).FillWidth().Padding(20).Gap(16)
 	design.RiseIn(c, box)
 	box.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-			text(c, "词从哪里来", design.SizeCaption, 600, tk.Muted).Width(88).Shrink(0)
-			ui.Box(c).Grow(1).Basis(0).Children(func() {
-				if i, picked := choiceRowFill(c, tk, "type-src:", typingSourceTitles, a.typingSource); picked {
-					a.typingSource = i
-					a.Prog.Settings.TypingSource = i
-					a.Prog.Settings.TypingSourceSet = true
-					a.save()
-				}
+		ui.Row(c).FillWidth().AlignItems(ui.End).Children(func() {
+			ui.Column(c).Gap(3).Children(func() {
+				text(c, "这一组", design.SizeHeadline, 650, tk.Text)
+				text(c, "先选词从哪里来，再定打多长。", design.SizeCaption, 400, tk.Faint)
 			})
 		})
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-			text(c, "一组多长", design.SizeCaption, 600, tk.Muted).Width(88).Shrink(0)
-			labels := make([]string, len(typingCounts))
-			cur := 0
-			for i, n := range typingCounts {
-				labels[i] = itoa(n) + " 个"
-				if n == a.typingCount {
-					cur = i
-				}
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Stretch).Children(func() {
+			for i := range typingSourceTitles {
+				a.typingSourceTile(c, tk, i)
 			}
-			ui.Box(c).Grow(1).Basis(0).Children(func() {
-				if i, picked := choiceRowFill(c, tk, "type-n:", labels, cur); picked {
-					a.typingCount = typingCounts[i]
-					a.Prog.Settings.TypingCount = typingCounts[i]
-					a.save()
-				}
-			})
+		})
+		ui.Box(c).Height(1).FillWidth().Background(tk.Border)
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+			text(c, "一组多长", design.SizeCaption, 600, tk.Muted)
+			ui.Spacer(c).Grow(1)
+			for i, n := range typingCounts {
+				a.typingLengthPill(c, tk, i, n)
+			}
 		})
 		text(c, a.typingSourceNote(), design.SizeMicro, 400, tk.Faint)
 	})
+}
+
+// typingSourceTile is one source: its icon, name and the size behind it. The
+// chosen tile is a quiet wash with an accent hairline, not a black bar.
+func (a *App) typingSourceTile(c *ui.Context, tk design.Palette, i int) {
+	on := a.typingSource == i
+	b := ui.ButtonBase(c).Key("type-src-" + itoa(i)).Grow(1).Basis(0).
+		Padding(13).Radius(14).Row().AlignItems(ui.Center).Gap(10).
+		Cursor(ui.CursorPointer)
+	b.Label(typingSourceTitles[i])
+	bg := tk.Well
+	if on {
+		bg = withAlpha(tk.Accent, 0.10)
+	} else if b.Hovered() {
+		bg = withAlpha(tk.Ink, 0.05)
+	}
+	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	b.Border(1, pickColor(on, withAlpha(tk.Accent, 0.45), ui.Transparent))
+	pressPose(b)
+	b.Children(func() {
+		tile := ui.Box(c).Size(32, 32).Radius(9).Center().Shrink(0).
+			Background(pickColor(on, tk.Accent, tk.Surface))
+		tile.Children(func() {
+			ui.Icon(c, typingSourceIcons[i]).FontSize(16).
+				TextColor(pickColor(on, tk.AccentText, tk.Muted))
+		})
+		ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
+			text(c, typingSourceTitles[i], design.SizeCaption, 650, tk.Text).
+				MaxLines(1).Ellipsis("…")
+			text(c, a.typingSourceMeta(i), design.SizeMicro, 400,
+				pickColor(on, tk.Accent, tk.Faint)).MaxLines(1).Ellipsis("…")
+		})
+		if on {
+			ui.Icon(c, lucide.Check()).FontSize(12).TextColor(tk.Accent).Shrink(0)
+		}
+	})
+	if b.Clicked() && !on {
+		a.typingSource = i
+		a.Prog.Settings.TypingSource = i
+		a.Prog.Settings.TypingSourceSet = true
+		a.save()
+	}
+}
+
+// typingSourceMeta says how large each source is, so a learner can tell a
+// four-word lesson from the whole book before starting.
+func (a *App) typingSourceMeta(src int) string {
+	switch src {
+	case 1:
+		if d, ok := domain.DictByID(a.typingBook()); ok {
+			return itoa(d.Words) + " 词"
+		}
+		return "整本词书"
+	case 2:
+		return "今天 " + itoa(a.Prog.DueCount(time.Now())) + " 个"
+	default:
+		if l, ok := a.typingLesson(); ok {
+			return itoa(len(l.Words)) + " 个词"
+		}
+		return "当前课"
+	}
+}
+
+// typingLengthPill is one round length. Short pills sit on the right of the
+// row where a numeric value belongs, instead of a bar that spans the card.
+func (a *App) typingLengthPill(c *ui.Context, tk design.Palette, i, n int) {
+	on := a.typingCount == n
+	b := ui.ButtonBase(c).Key("type-n-" + itoa(n)).Height(30).PaddingX(14).
+		Radius(15).Center().Cursor(ui.CursorPointer)
+	b.Label(itoa(n) + " 个")
+	bg := tk.Well
+	if on {
+		bg = tk.Accent
+	} else if b.Hovered() {
+		bg = withAlpha(tk.Ink, 0.06)
+	}
+	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	pressPose(b)
+	b.Children(func() {
+		weight := 500
+		if on {
+			weight = 650
+		}
+		text(c, itoa(n)+" 个", design.SizeCaption, weight,
+			pickColor(on, tk.AccentText, tk.Muted))
+	})
+	if b.Clicked() && !on {
+		a.typingCount = typingCounts[i]
+		a.Prog.Settings.TypingCount = typingCounts[i]
+		a.save()
+	}
 }
 
 // typingSourceNote explains the source in one quiet line, including what
@@ -366,36 +453,6 @@ func (a *App) typingSpark(c *ui.Context, tk design.Palette, runs []domain.Typing
 			}
 			ui.Box(c).Width(5).Height(h).Radius(2.5).Background(col)
 		}
-	})
-}
-
-// typingRecent lists the last few rounds, enough to remember the last sitting.
-func (a *App) typingRecent(c *ui.Context, tk design.Palette) {
-	runs := a.Prog.TypingRuns()
-	if len(runs) == 0 {
-		return
-	}
-	box := card(c, tk).FillWidth().Padding(8).Gap(0)
-	design.RiseIn(c, box)
-	box.Children(func() {
-		text(c, "最近", design.SizeMicro, 600, tk.Faint).Padding(8, 10, 4, 10)
-		start := max(0, len(runs)-5)
-		recent := runs[start:]
-		for i := len(recent) - 1; i >= 0; i-- {
-			r := recent[i]
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).
-				Padding(8, 10).Children(func() {
-				text(c, typingModeTitle(r.Mode), design.SizeCaption, 600, tk.Text).Width(40)
-				text(c, itoa(r.Items)+" 个 · "+itoa(r.Chars)+" 字符",
-					design.SizeCaption, 400, tk.Muted)
-				ui.Spacer(c).Grow(1)
-				text(c, time.Unix(r.At, 0).Format("01-02 15:04"),
-					design.SizeMicro, 400, tk.Faint)
-				chip(c, tk, itoa(int(math.Round(r.WPM)))+" WPM", nil, tk.Accent, withAlpha(tk.Accent, 0.12))
-				chip(c, tk, itoa(int(math.Round(r.Accuracy)))+"%", nil, tk.Muted, tk.Well)
-			})
-		}
-		ui.Box(c).Height(4)
 	})
 }
 
@@ -1731,16 +1788,6 @@ func (a *App) typingTodayChars() int {
 		}
 	}
 	return n
-}
-
-// typingModeTitle translates a stored mode name for the history list.
-func typingModeTitle(mode string) string {
-	for i, n := range typingModeNames {
-		if n == mode {
-			return typingModeTitles[i]
-		}
-	}
-	return mode
 }
 
 // clockSpan writes a duration as m:ss, so a four-second round does not read

@@ -872,6 +872,10 @@ func (a *App) palette(c *ui.Context) design.Palette {
 		dark = false
 	case "dark":
 		dark = true
+	case "christmas":
+		// The festival look follows the system's light or dark, but keeps
+		// its own fixed colours: a learner's accent would break the set.
+		return design.Christmas(dark)
 	}
 	return design.WithAccent(design.For(dark), a.Prog.Settings.Accent)
 }
@@ -956,8 +960,13 @@ func (a *App) topBar(c *ui.Context, tk design.Palette) {
 		if a.Prog.Streak > 0 {
 			pill(c, tk, itoa(a.Prog.Streak), lucide.Flame(), tk.Warm, tk.WarmTint)
 		}
-		if _, ok := iconButton(c, tk, appearanceIcon(tk.Dark), 16, 32, tk.Muted); ok {
-			a.flipAppearance(tk.Dark)
+		// The festival look is chosen once and lived in; a sun/moon toggle
+		// would quietly take it away, so the control is not offered while
+		// it is on. The settings page still holds the way out.
+		if !tk.Festive {
+			if _, ok := iconButton(c, tk, appearanceIcon(tk.Dark), 16, 32, tk.Muted); ok {
+				a.flipAppearance(tk.Dark)
+			}
 		}
 		a.avatarButton(c, tk)
 		a.gearButton(c, tk)
@@ -2119,7 +2128,7 @@ func (a *App) DebugXP(xp int) {
 // the theme without touching the system setting.
 func (a *App) DebugAppearance(name string) {
 	switch name {
-	case "light", "dark", "system":
+	case "light", "dark", "system", "christmas":
 		a.appearance = name
 	}
 }
