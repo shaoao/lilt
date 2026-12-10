@@ -472,6 +472,41 @@ func (s *Session) Skip(now time.Time) {
 	s.next(now)
 }
 
+// DropWord takes a word out of the rest of the sitting. When a learner says
+// they already know it, the questions still queued about it are exactly the
+// teaching they declined; what is already behind the cursor is left alone.
+func (s *Session) DropWord(id string) {
+	if id == "" || s.Phase == PhaseDone {
+		return
+	}
+	keep := s.Queue[:0]
+	for i, ex := range s.Queue {
+		if i >= s.At && ex.WordID == id {
+			s.Total--
+			continue
+		}
+		keep = append(keep, ex)
+	}
+	s.Queue = keep
+	if s.At >= len(s.Queue) {
+		s.Phase = PhaseDone
+		return
+	}
+	// The exercise under the cursor may be a different one than the last
+	// frame drew; clear the half-made answer so nothing carries over.
+	s.Picked = -1
+	s.Built = nil
+	s.Typed = ""
+	s.MatchOpen = -1
+	s.MatchOther = -1
+	s.Matched = map[int]bool{}
+	s.MatchFound = 0
+	s.MatchMiss = 0
+	s.MatchBad = -1
+	s.MatchBadSide = -1
+	s.Recorded = s.Recorded[:0]
+}
+
 // next moves to the exercise after the current one, or finishes.
 func (s *Session) next(now time.Time) {
 	s.At++

@@ -103,23 +103,6 @@ var festiveAntlers = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/
 </g>
 </svg>`))
 
-// festiveFireplace is the corner scene's hearth: a chimney, a mantel, an
-// arched firebox, two logs and a small fire. The stone is line art in
-// currentColor; the fire and logs are fixed, because a fire is a fire.
-var festiveFireplace = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 110">
-<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-<path d="M86 2h34v34M86 2v34M80 2h40M80 2v6M120 2v6"/>
-<path d="M86 12h10M103 12h9M86 23h6M98 23h10M114 23h6" stroke-opacity="0.6"/>
-<path d="M4 40.6c22-1.1 44-.9 66-.3 22 .6 44 .5 66-.3M8 48.4c41-.6 83-.7 124-.2"/>
-<path d="M8 48.4v49.6c0 5 3 8 8 8h108c5 0 8-3 8-8V48.6"/>
-<path d="M40 106V80c0-15 13-27 30-27s30 12 30 27v26"/>
-<path d="M28 106h84" stroke-opacity="0.7"/>
-</g>
-<path d="M52 96l36-5M52 90l36 5" stroke="#8B5A2B" stroke-width="3.4" stroke-linecap="round"/>
-<path d="M70 55c6 8 11 14 11 21 0 8-5 13-11 13s-11-5-11-13c0-7 5-13 11-21z" fill="#E6B34A"/>
-<path d="M70 67c3.5 4.5 6 8 6 11 0 4-2.7 7-6 7s-6-3-6-7c0-3 2.5-6.5 6-11z" fill="#D26069"/>
-</svg>`))
-
 // festiveGlow is the soft halo around a light: a radial wash of the same
 // colour, at its strongest in the middle and gone at the rim.
 var festiveGlow = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
@@ -300,30 +283,10 @@ func festiveGarland(c *ui.Context, tk design.Palette, height float32) {
 	})
 }
 
-// festiveHearth is the fireplace on the listening shelf: a line-drawn hearth
-// with a chimney, antlers above the mantel, two stockings and a pair of
-// parcels by the fire. It belongs to that page's content — centered under
-// the four covers — rather than sitting in a corner of every window, so the
-// elements are spread where they mean something instead of stamped in one
-// spot.
-func festiveHearth(c *ui.Context, tk design.Palette) {
-	ui.Box(c).Size(240, 195).Shrink(0).AlignSelf(ui.Center).IgnoreInput(true).Children(func() {
-		ui.Image(c, festiveGlow).Size(84, 84).Absolute().Left(83).Top(60).
-			TextColor(tk.Gold).Opacity(0.12)
-		ui.Image(c, festiveFireplace).Size(210, 165).Absolute().Left(15).Top(20).
-			TextColor(tk.Muted).Opacity(0.62)
-		ui.Image(c, festiveAntlers).Size(44, 31).Absolute().Left(98).Top(36).
-			TextColor(tk.Gold).Opacity(0.8)
-		ui.Image(c, festiveStocking).Size(22, 29).Absolute().Left(84).Top(75).
-			TextColor(tk.Berry).Opacity(0.9)
-		ui.Image(c, festiveStocking).Size(22, 29).Absolute().Left(108).Top(77).
-			TextColor(tk.Pine).Opacity(0.9)
-		ui.Image(c, festiveGift).Size(30, 30).Absolute().Left(172).Top(154).
-			TextColor(tk.Gold).Opacity(0.92)
-		ui.Image(c, festiveGift).Size(20, 20).Absolute().Left(200).Top(164).
-			TextColor(tk.Berry).Opacity(0.88)
-	})
-}
+// festiveHearth used to sit under the listening shelf. The shelf is a
+// reading page first, and the season is already carried by the garland,
+// the snow, the four hats and the parcels; the drawing is gone so the page
+// ends on its own words.
 
 // festiveSnow is the whole-window layer: a slow fall of flakes and one large
 // flake half out of the bottom-right corner, turning a little as it goes.

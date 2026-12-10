@@ -326,6 +326,10 @@ func (a *App) wordDetails(c *ui.Context, tk design.Palette, w domain.Word, cw do
 			if _, clicked := tagButton(c, tk, "say-"+w.EN, "朗读", lucide.Volume2()); clicked {
 				a.say(w.EN)
 			}
+			if _, clicked := tagButton(c, tk, "known-"+w.EN, "我已认识", lucide.Check()); clicked {
+				a.Prog.KnowWord(w.EN, now)
+				a.save()
+			}
 			ui.Spacer(c).Grow(1)
 			if _, clicked := tagButton(c, tk, "again-"+w.EN, "再学一次", lucide.ChevronRight()); clicked {
 				a.startPractice([]string{w.EN}, "复习单词")

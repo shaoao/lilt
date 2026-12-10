@@ -1510,6 +1510,25 @@ func (a *App) foot(c *ui.Context, tk design.Palette) {
 					a.skipIntro()
 				}
 				_ = btn
+				// The other way past an introduction: the learner already
+				// owns the word. It leaves the card settled rather than
+				// teaching a word that needs no lesson, and the words page's
+				// "再学一次" is the way back if the call was wrong.
+				ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
+					if _, known := tagButton(c, tk, "intro-known", "这个词我已经认识", lucide.Check()); known {
+						a.Prog.KnowWord(ex.WordID, time.Now())
+						a.save()
+						a.skipIntro()
+						// The rest of the sitting's questions about this word
+						// are the teaching the learner just declined.
+						a.sess.DropWord(ex.WordID)
+						if a.sess.Phase == domain.PhaseDone {
+							a.finishNext = true
+						} else {
+							a.speakQuestion()
+						}
+					}
+				})
 				keyHint(c, tk, []string{"空格"}, "继续")
 			case canPick(ex.Kind):
 				// The choice is the answer, so there is nothing to press
@@ -1840,6 +1859,16 @@ func (a *App) verdict(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 				if g := verdictGloss(ex); g != "" {
 					text(c, g, design.SizeCaption, 400, tk.Muted).SingleLine().NoWrap()
 				}
+				// When the word will come back, said at the moment the
+				// learner is thinking about it. A run that records nothing
+				// and a board that answers four words have nothing single
+				// to say, so they stay quiet.
+				if line := a.nextReviewLine(ex); line != "" {
+					ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+						ui.Icon(c, lucide.CalendarClock()).FontSize(11).TextColor(tk.Faint)
+						text(c, line, design.SizeMicro, 500, tk.Faint).SingleLine().NoWrap()
+					})
+				}
 			})
 
 			btn, clicked := filledAt(c, tk, "继续", accent, 44)
@@ -1881,6 +1910,35 @@ func verdictGloss(ex domain.Exercise) string {
 		return ""
 	}
 	return w.Gloss()
+}
+
+// nextReviewLine says when the word just answered will come back. The
+// schedule is the part of the app a learner cannot see; one quiet line at
+// the verdict is where it becomes something they can learn to trust.
+func (a *App) nextReviewLine(ex domain.Exercise) string {
+	s := a.sess
+	if s == nil || s.Test || ex.WordID == "" {
+		return ""
+	}
+	switch ex.Kind {
+	case domain.KindIntro, domain.KindMatch:
+		return ""
+	}
+	c := a.Prog.Card(ex.WordID)
+	if c.Due == 0 {
+		return ""
+	}
+	days := int(math.Ceil(time.Until(time.Unix(c.Due, 0)).Hours() / 24))
+	switch {
+	case days <= 1:
+		return "明天再见"
+	case days < 30:
+		return itoa(days) + " 天后再见"
+	case days < 365:
+		return itoa(int(math.Round(float64(days)/30))) + " 个月后再见"
+	default:
+		return "一年后再见"
+	}
 }
 
 // streakToast is the count that is worth announcing: five in a row. It is

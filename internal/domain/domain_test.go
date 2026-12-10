@@ -348,6 +348,41 @@ func TestMissRequeues(t *testing.T) {
 	}
 }
 
+// TestDroppingAKnownWordClearsTheRest checks the other way out of a new
+// word: the intro is left behind, and the questions still queued about it
+// are removed rather than asked anyway.
+func TestDroppingAKnownWordClearsTheRest(t *testing.T) {
+	now := time.Now()
+	prog := NewProgress(now)
+	l := AllLessons()[0]
+	s := NewLessonSession(l, prog, now, 3)
+	ex, ok := s.Current()
+	if !ok || ex.WordID == "" {
+		t.Fatal("the first lesson did not start with a word")
+	}
+	id := ex.WordID
+	s.Skip(now)
+	removed := 0
+	for i := s.At; i < len(s.Queue); i++ {
+		if s.Queue[i].WordID == id {
+			removed++
+		}
+	}
+	if removed == 0 {
+		t.Skip("the first word has no follow-up questions")
+	}
+	before := s.Total
+	s.DropWord(id)
+	if s.Total != before-removed {
+		t.Errorf("total %d after dropping, want %d", s.Total, before-removed)
+	}
+	for i := s.At; i < len(s.Queue); i++ {
+		if s.Queue[i].WordID == id {
+			t.Fatalf("%s is still queued after the drop", id)
+		}
+	}
+}
+
 // TestDueFollowsTheClock checks an item leaves the due list once it has
 // been answered and comes back when its interval runs out.
 func TestDueFollowsTheClock(t *testing.T) {
@@ -360,6 +395,30 @@ func TestDueFollowsTheClock(t *testing.T) {
 	}
 	if n := prog.DueCount(now.Add(48 * time.Hour)); n != 1 {
 		t.Errorf("%d due two days later, want 1", n)
+	}
+}
+
+// TestKnowWordSettlesWithoutAnAnswer pins the learner's own call. A word
+// marked known gains the state a well-reviewed word would have earned, but
+// nothing about the day changes: it is a decision, not an answer.
+func TestKnowWordSettlesWithoutAnAnswer(t *testing.T) {
+	now := time.Now()
+	prog := NewProgress(now)
+	prog.KnowWord("water", now)
+	if n := prog.DueCount(now); n != 0 {
+		t.Errorf("%d due after marking known, want 0", n)
+	}
+	if n := prog.DueCount(now.AddDate(0, 0, KnownDays-1)); n != 0 {
+		t.Errorf("%d due before the far date, want 0", n)
+	}
+	if n := prog.DueCount(now.AddDate(0, 0, KnownDays+1)); n != 1 {
+		t.Errorf("%d due after the far date, want 1", n)
+	}
+	if tier := prog.Tier("water", now); tier != 3 {
+		t.Errorf("tier %d after marking known, want 3", tier)
+	}
+	if d := prog.Days[DayKey(now)]; d.Reviews != 0 || d.New != 0 || d.XP != 0 {
+		t.Errorf("marking known counted as study: %+v", d)
 	}
 }
 

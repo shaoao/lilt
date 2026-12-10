@@ -179,13 +179,6 @@ func (a *App) listenShelf(c *ui.Context, tk design.Palette) {
 				text(c, "点开一册选课；播放页可以点任意一句从那里听，也可以在跟读模式里一句一句说。",
 					design.SizeMicro, 400, tk.Faint)
 			})
-
-			if tk.Festive {
-				// The hearth belongs to this shelf: listening is the sitting
-				// by the fire, and the drawing fills the quiet space under
-				// the four covers instead of marking a corner of every page.
-				festiveHearth(c, tk)
-			}
 		})
 	})
 }
@@ -273,15 +266,20 @@ func (a *App) listenShelfBook(c *ui.Context, tk design.Palette, b listening.Book
 			art.Children(func() {
 				a.listenCover(c, tk, b, 0, 0)
 				if tk.Festive {
-					// A Santa hat sits on the cover's top-left corner and
-					// tips with the slow clock, so the four books belong to
-					// the season without turning into four badges.
-					tilt := float32(-10)
-					if !design.Still() {
-						tilt += float32(4 * math.Sin(festiveSeconds()*1.2+float64(b.Number)*0.8))
+					// A Santa hat is perched on the cover's top-left
+					// corner, a little crooked. It tips with the slow clock,
+					// and perks up a few degrees when the pointer is on the
+					// book, so the hat reads as worn rather than stamped.
+					tilt := float32(-21)
+					if btn.Hovered() {
+						tilt += 6
 					}
-					ui.Image(c, festiveHat).Size(30, 22.5).
-						Absolute().Left(6).Top(-13).IgnoreInput(true).Rotate(tilt)
+					if !design.Still() {
+						tilt += float32(4.5 * math.Sin(festiveSeconds()*1.2+float64(b.Number)*0.8))
+					}
+					hat := ui.Image(c, festiveHat).Size(34, 25.5).
+						Absolute().Left(-1).Top(-14).IgnoreInput(true)
+					hat.Rotate(hat.AnimateTo("hat", tilt, design.Snap))
 				}
 			})
 			ui.Column(c).FillWidth().Gap(1).PaddingX(2).Children(func() {

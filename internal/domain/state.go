@@ -362,6 +362,36 @@ func (p *Progress) RecordTyping(wordID string, clean bool, now time.Time) bool {
 	return true
 }
 
+// KnownDays is how long a word the learner has declared known stays out of
+// the way: a season, long enough to be gone, short enough that the model can
+// still be wrong about it.
+const KnownDays = 90
+
+// KnowWord settles a word the learner says they already know. It is not an
+// answer, so nothing goes into the day's counts or the streak; it only gives
+// the card the state a well-known word would have earned. The word stops
+// being taught as new and stops coming up in reviews until the far due date.
+// The learner is overruling the model here, and "再学一次" is the way back.
+func (p *Progress) KnowWord(id string, now time.Time) {
+	if id == "" {
+		return
+	}
+	c := p.Card(id)
+	c.State = StateReview
+	if c.Stability < KnownDays {
+		c.Stability = KnownDays
+	}
+	if c.Difficulty <= 0 {
+		c.Difficulty = 4
+	}
+	c.Reps = max(c.Reps, 4)
+	c.Interval = KnownDays
+	c.Last = now.Unix()
+	c.Due = now.AddDate(0, 0, KnownDays).Unix()
+	p.Cards[id] = c
+	p.touch()
+}
+
 // touchStreak keeps the count of days in a row with at least one answer.
 func (p *Progress) touchStreak(now time.Time) {
 	today := DayKey(now)
