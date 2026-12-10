@@ -54,6 +54,7 @@ func (a *App) identityCard(c *ui.Context, tk design.Palette) {
 						Placeholder("你的名字")
 					input.Background(ui.Transparent).Border(0, ui.Transparent)
 					input.CaretWidth(0)
+					a.wantEnglish(input.Focused())
 					if input.Submitted() {
 						if a.Prog.Settings.Name == "" {
 							a.Prog.Settings.Name = "学习者"

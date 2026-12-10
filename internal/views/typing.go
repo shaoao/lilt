@@ -851,6 +851,7 @@ func (a *App) typingKeys(c *ui.Context, tk design.Palette, item typingItem) {
 		input.Focus()
 		a.typingFocus = false
 	}
+	a.wantEnglish(input.Focused() && !listUp)
 	a.typingFeed(item.Answer)
 }
 
