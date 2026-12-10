@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.48"
+const Version = "0.1.49"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,18 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.49",
+		Date:    "2026-12-10",
+		Changes: []Change{
+			{"修复", "头像的驯鹿角改成按钮的兄弟层：点按缩放头像时，鹿角不会再跟着错位。"},
+			{"优化", "圣诞小景不再固定在左下角：壁炉挪到听力书架正文的下方，其余挂饰散在灯串、书封与头像上，分布更均匀。"},
+			{"优化", "主按钮上的礼物改成彩色外挂挂饰：莓红包身、奶油缎带与金色挂线，悬在按钮右上角轻轻摆动，不再压在文字上。"},
+			{"优化", "顶部灯串恢复慢速呼吸摆动，彩球与铃铛的摆幅更明显、更慢；四册书封左上角的圣诞帽换成更清楚的形状，会随时间轻晃，并跟着封面一起抬起。"},
+			{"优化", "「继续收听」补上耳机图标；圣诞主题不再跟随系统明暗，按本地时间在昼夜之间自动切换。"},
+			{"优化", "顶栏去掉「听力 · 新概念英语」「打字 · 键盘上的英语」两枚胶囊，分享页不再重复应用名。"},
+		},
+	},
 	{
 		Version: "0.1.48",
 		Date:    "2026-12-10",

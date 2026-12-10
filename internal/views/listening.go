@@ -179,6 +179,13 @@ func (a *App) listenShelf(c *ui.Context, tk design.Palette) {
 				text(c, "点开一册选课；播放页可以点任意一句从那里听，也可以在跟读模式里一句一句说。",
 					design.SizeMicro, 400, tk.Faint)
 			})
+
+			if tk.Festive {
+				// The hearth belongs to this shelf: listening is the sitting
+				// by the fire, and the drawing fills the quiet space under
+				// the four covers instead of marking a corner of every page.
+				festiveHearth(c, tk)
+			}
 		})
 	})
 }
@@ -206,7 +213,10 @@ func (a *App) listenContinue(c *ui.Context, tk design.Palette) {
 			play.Label("继续")
 			pressPose(play)
 			play.Children(func() {
-				text(c, "继续收听", design.SizeCaption, 600, tk.AccentText)
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, lucide.Headphones()).FontSize(11).TextColor(tk.AccentText)
+					text(c, "继续收听", design.SizeCaption, 600, tk.AccentText)
+				})
 			})
 			if play.Clicked() {
 				a.listenOpen(b.Number, a.Prog.Settings.ListenLesson)
@@ -256,8 +266,24 @@ func (a *App) listenShelfBook(c *ui.Context, tk design.Palette, b listening.Book
 	}
 	btn.Children(func() {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
-			cover := a.listenCover(c, tk, b, 0, 0)
-			cover.Translate(0, cover.AnimateTo("lift", lift, design.Snap))
+			// The cover and its hat share one box, so the hat rises with the
+			// cover under the pointer instead of staying behind.
+			art := ui.Box(c).FillWidth().AspectRatio(158.0 / 212.0).Shrink(0)
+			art.Translate(0, art.AnimateTo("lift", lift, design.Snap))
+			art.Children(func() {
+				a.listenCover(c, tk, b, 0, 0)
+				if tk.Festive {
+					// A Santa hat sits on the cover's top-left corner and
+					// tips with the slow clock, so the four books belong to
+					// the season without turning into four badges.
+					tilt := float32(-10)
+					if !design.Still() {
+						tilt += float32(4 * math.Sin(festiveSeconds()*1.2+float64(b.Number)*0.8))
+					}
+					ui.Image(c, festiveHat).Size(30, 22.5).
+						Absolute().Left(6).Top(-13).IgnoreInput(true).Rotate(tilt)
+				}
+			})
 			ui.Column(c).FillWidth().Gap(1).PaddingX(2).Children(func() {
 				text(c, "第 "+itoa(b.Number)+" 册 · "+b.Title, design.SizeBody, 600, tk.Text).
 					MaxLines(1).Ellipsis("…")

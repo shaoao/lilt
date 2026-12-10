@@ -54,6 +54,18 @@ var festiveBell = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg
 <path d="M5.7 6.2c.2-1.6 1.4-2.7 3-2.9" stroke="#FFFFFF" stroke-opacity="0.38" stroke-width="0.7" fill="none" stroke-linecap="round"/>
 </svg>`))
 
+// festiveHat is the Santa hat for a book cover: crimson felt bent to one
+// side, a cream fur band and a pompom at the tip. It is drawn in its own
+// colours so it stays a hat at twenty points.
+var festiveHat = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 18">
+<path d="M3.8 13.4C6.2 8 11 3.8 17.2 2.6c1.9-.35 3 1.5 2.2 3-.55 1.1-1.8 1.5-2.9 1l-1.9 6.8z" fill="#BE4A55"/>
+<path d="M9.6 7.4c-.5 2-.7 4-.6 6" stroke="#96323D" stroke-width="0.7" stroke-opacity="0.45" fill="none" stroke-linecap="round"/>
+<path d="M6.2 11.2c.9-2.1 2.4-3.8 4.4-5" stroke="#D96A73" stroke-width="0.7" stroke-opacity="0.7" fill="none" stroke-linecap="round"/>
+<rect x="1.2" y="13.2" width="16.4" height="3.8" rx="1.9" fill="#FAF6EA"/>
+<path d="M2.1 16h14.6" stroke="#E7DECC" stroke-width="0.7" stroke-linecap="round"/>
+<circle cx="19.2" cy="3.4" r="2" fill="#FAF6EA"/>
+</svg>`))
+
 // festiveStocking is one knitted stocking: a cream cuff, a leg that turns
 // into a toe, and two drawn highlights. The body is currentColor, so the
 // same drawing can be berry, pine or gold depending on where it hangs.
@@ -73,15 +85,6 @@ var festiveGift = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg
 <rect x="10.7" y="5" width="2.6" height="16.6" fill="#FFF9EC" opacity="0.82"/>
 <path d="M12 5.2C10.2 2 7.4 1.3 6.5 2.7c-1 1.5.5 2.9 5.5 2.5z" fill="#FFF9EC" opacity="0.85"/>
 <path d="M12 5.2c1.8-3.2 4.6-3.9 5.5-2.5 1 1.5-.5 2.9-5.5 2.5z" fill="#FFF9EC" opacity="0.85"/>
-</svg>`))
-
-// festiveGiftLine is the gift drawn as a line rather than a solid, for use
-// inside a button where the fill is already spoken for. It is stroked in
-// the label's own colour, so it sits with the text instead of on top of it.
-var festiveGiftLine = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-<rect x="3.4" y="9.2" width="17.2" height="12" rx="2.2"/>
-<path d="M3.4 13.6h17.2M12 9.2v12"/>
-<path d="M12 9.2C10.2 5.9 7.4 5 6.4 6.5c-1 1.5.6 2.9 5.6 2.7zM12 9.2c1.8-3.3 4.6-4.2 5.6-2.7 1 1.5-.6 2.9-5.6 2.7z"/>
 </svg>`))
 
 // festiveAntlers are a pair of reindeer antlers, drawn as one stroke each
@@ -147,10 +150,12 @@ func festiveNoise(seed float64) float64 {
 }
 
 // festiveWave is the sag of the string at x, from 0 at one end to 1 at the
-// other: three shallow swags, plus a small uneven ripple so no two arcs look
-// copied from the same template.
-func festiveWave(x float64) float64 {
-	return math.Sin(x*math.Pi*3)*7.4 + math.Sin(x*math.Pi*7+0.9)*1.3
+// other: three shallow swags, a small uneven ripple, and a slow breath of
+// the whole line, so the string hangs and sways rather than sitting drawn
+// on the glass.
+func festiveWave(x, t float64) float64 {
+	return math.Sin(x*math.Pi*3)*7.4 + math.Sin(x*math.Pi*7+0.9)*1.3 +
+		math.Sin(t*0.7+x*4.1)*3.0
 }
 
 // festiveHash is a stable little sum for choosing a corner. The same button
@@ -162,6 +167,42 @@ func festiveHash(s string) int {
 		sum += int(r)
 	}
 	return sum
+}
+
+// festiveParcel is the gift tied to a primary button: a berry box, a cream
+// ribbon and bow, and a gold bead where the thread is knotted. It keeps its
+// own colours rather than taking the button's, so a present stays a present
+// against any accent the fill happens to be.
+var festiveParcel = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+<rect x="2.8" y="9.6" width="18.4" height="11.8" rx="2.1" fill="#BE4A55"/>
+<rect x="2.8" y="5.2" width="18.4" height="5.4" rx="1.8" fill="#D2606B"/>
+<rect x="10.6" y="5.2" width="2.8" height="16.2" fill="#FAF0DA"/>
+<path d="M12 5.4C10.2 2.4 7.4 1.7 6.5 3.1c-1 1.4.7 2.8 5.5 2.5z" fill="#FAF0DA"/>
+<path d="M12 5.4c1.8-3 4.6-3.7 5.5-2.3 1 1.4-.7 2.8-5.5 2.5z" fill="#FAF0DA"/>
+<circle cx="12" cy="5.3" r="1.4" fill="#E3C27E"/>
+<path d="M4.2 9.6h15.6" stroke="#A83B46" stroke-width="0.8" stroke-opacity="0.55"/>
+</svg>`))
+
+// festiveCharm ties a small parcel to the top-right corner of a primary
+// button on a point of gold thread, a few points outside the fill. It hangs
+// there on purpose: the label keeps the button's own ink, and the parcel is
+// a thing tied on rather than an icon pressed into the words. It sways on
+// the slow clock.
+func festiveCharm(c *ui.Context, tk design.Palette, key string, height float32) {
+	// Inline buttons have no room above them; the parcel is for the one tall
+	// control at the end of a page, not for every small solid button.
+	if height < 44 {
+		return
+	}
+	h := festiveHash(key)
+	const gift = float32(15)
+	const right = float32(15)
+	const thread = float32(5)
+	ui.Box(c).Width(1).Height(thread).Absolute().Top(-thread).
+		Right(right + gift/2 - 0.5).Background(withAlpha(tk.Gold, 0.75)).IgnoreInput(true)
+	parcel := ui.Image(c, festiveParcel).Size(gift, gift).Absolute().
+		Top(-thread - gift).Right(right).IgnoreInput(true)
+	parcel.Rotate(float32(5 * math.Sin(festiveSeconds()*1.1+float64(h)*0.23)))
 }
 
 // festiveBellAt is the idea for a button that gets a small brass bell in a
@@ -198,17 +239,18 @@ func festiveGarland(c *ui.Context, tk design.Palette, height float32) {
 	span := winW - left*2
 	lay := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Height(height).IgnoreInput(true)
 	lay.Children(func() {
+		t := festiveSeconds()
 		// The wire is short bars turned along the curve rather than one long
 		// straight line: at this thickness the eye reads a drawn line, and
-		// each stretch can carry its own wobble of thickness and opacity.
+		// the whole line breathes slowly as if a window were open.
 		const segs = 26
 		for i := 0; i < segs; i++ {
 			x1 := float32(i) / segs
 			x2 := float32(i+1) / segs
 			p1x := left + span*x1
-			p1y := baseY + float32(festiveWave(float64(x1)))
+			p1y := baseY + float32(festiveWave(float64(x1), t))
 			p2x := left + span*x2
-			p2y := baseY + float32(festiveWave(float64(x2)))
+			p2y := baseY + float32(festiveWave(float64(x2), t))
 			dx, dy := p2x-p1x, p2y-p1y
 			length := float32(math.Hypot(float64(dx), float64(dy)))
 			angle := float32(math.Atan2(float64(dy), float64(dx)) * 180 / math.Pi)
@@ -226,14 +268,13 @@ func festiveGarland(c *ui.Context, tk design.Palette, height float32) {
 		if n > 16 {
 			n = 16
 		}
-		t := festiveSeconds()
 		for i := 0; i < n; i++ {
 			xn := (float64(i) + 0.5) / float64(n)
 			x := left + span*float32(xn)
-			y := baseY + float32(festiveWave(xn))
+			y := baseY + float32(festiveWave(xn, t))
 			col := colours[i%3]
 			k := float32(0.5 + 0.5*math.Sin(t*1.35+float64(i)*0.85))
-			sway := float32(math.Sin(t*(0.9+0.12*float64(i%4))+float64(i)*0.7) * 5)
+			sway := float32(math.Sin(t*(0.9+0.12*float64(i%4))+float64(i)*0.7) * 8.5)
 			ui.Box(c).Width(1).Height(4).Absolute().Left(x - 0.5).Top(y).
 				Background(withAlpha(tk.Gold, 0.5))
 			ui.Image(c, festiveGlow).Size(26, 26).Absolute().Left(x - 13).Top(y + 3).
@@ -259,28 +300,28 @@ func festiveGarland(c *ui.Context, tk design.Palette, height float32) {
 	})
 }
 
-// festiveScene is the corner hearth drawn under the page: a fireplace with
-// a chimney, antlers on the wall, two stockings and a couple of parcels. It
-// sits at the bottom-left, beneath the content, so a card simply covers the
-// part it reaches; the page keeps a drawing in its margin rather than a
-// label on its work.
-func festiveScene(c *ui.Context, tk design.Palette) {
-	lay := ui.Box(c).Absolute().Left(12).Bottom(4).Size(170, 150).IgnoreInput(true)
-	lay.Children(func() {
-		ui.Image(c, festiveGlow).Size(70, 70).Absolute().Left(48).Top(62).
-			TextColor(tk.Gold).Opacity(0.09)
-		ui.Image(c, festiveFireplace).Size(156, 123).Absolute().Left(0).Top(22).
-			TextColor(tk.Muted).Opacity(0.5)
-		ui.Image(c, festiveAntlers).Size(34, 24).Absolute().Left(50).Top(27).
-			TextColor(tk.Gold).Opacity(0.7)
-		ui.Image(c, festiveStocking).Size(16, 21).Absolute().Left(38).Top(60).
-			TextColor(tk.Berry).Opacity(0.8)
-		ui.Image(c, festiveStocking).Size(16, 21).Absolute().Left(58).Top(62).
-			TextColor(tk.Pine).Opacity(0.8)
-		ui.Image(c, festiveGift).Size(24, 24).Absolute().Left(104).Top(118).
-			TextColor(tk.Gold).Opacity(0.85)
-		ui.Image(c, festiveGift).Size(17, 17).Absolute().Left(126).Top(125).
-			TextColor(tk.Berry).Opacity(0.8)
+// festiveHearth is the fireplace on the listening shelf: a line-drawn hearth
+// with a chimney, antlers above the mantel, two stockings and a pair of
+// parcels by the fire. It belongs to that page's content — centered under
+// the four covers — rather than sitting in a corner of every window, so the
+// elements are spread where they mean something instead of stamped in one
+// spot.
+func festiveHearth(c *ui.Context, tk design.Palette) {
+	ui.Box(c).Size(240, 195).Shrink(0).AlignSelf(ui.Center).IgnoreInput(true).Children(func() {
+		ui.Image(c, festiveGlow).Size(84, 84).Absolute().Left(83).Top(60).
+			TextColor(tk.Gold).Opacity(0.12)
+		ui.Image(c, festiveFireplace).Size(210, 165).Absolute().Left(15).Top(20).
+			TextColor(tk.Muted).Opacity(0.62)
+		ui.Image(c, festiveAntlers).Size(44, 31).Absolute().Left(98).Top(36).
+			TextColor(tk.Gold).Opacity(0.8)
+		ui.Image(c, festiveStocking).Size(22, 29).Absolute().Left(84).Top(75).
+			TextColor(tk.Berry).Opacity(0.9)
+		ui.Image(c, festiveStocking).Size(22, 29).Absolute().Left(108).Top(77).
+			TextColor(tk.Pine).Opacity(0.9)
+		ui.Image(c, festiveGift).Size(30, 30).Absolute().Left(172).Top(154).
+			TextColor(tk.Gold).Opacity(0.92)
+		ui.Image(c, festiveGift).Size(20, 20).Absolute().Left(200).Top(164).
+			TextColor(tk.Berry).Opacity(0.88)
 	})
 }
 

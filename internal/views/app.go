@@ -873,9 +873,11 @@ func (a *App) palette(c *ui.Context) design.Palette {
 	case "dark":
 		dark = true
 	case "christmas":
-		// The festival look follows the system's light or dark, but keeps
-		// its own fixed colours: a learner's accent would break the set.
-		return design.Christmas(dark)
+		// The festival look keeps its own clock rather than the system's:
+		// day runs from seven to six, and the window turns to the evergreen
+		// night after that, whatever the Mac's appearance is set to.
+		hour := time.Now().Hour()
+		return design.Christmas(hour < 7 || hour >= 18)
 	}
 	return design.WithAccent(design.For(dark), a.Prog.Settings.Accent)
 }
@@ -935,17 +937,8 @@ func (a *App) topBar(c *ui.Context, tk design.Palette) {
 
 	ui.Spacer(c).Grow(1)
 
-	if a.screen == ScreenListening || a.listenCtx {
-		// 听力 is a second app in the same window: its own name sits where
-		// the word-book tabs would be, and the switcher is the way back. A
-		// shared page entered from 听力 keeps that name, so the same 设置
-		// does not look like it belongs to the other app.
-		pill(c, tk, "听力 · 新概念英语", lucide.Headphones(), tk.Muted, tk.Well)
-	} else if a.typeCtx {
-		// Only shared pages keep the name: the typing page itself leaves the
-		// top row empty so the round's own track can own the information.
-		pill(c, tk, "打字 · 键盘上的英语", lucide.Keyboard(), tk.Muted, tk.Well)
-	} else if a.screen != ScreenTyping {
+	if a.screen != ScreenTyping && a.screen != ScreenListening &&
+		!a.listenCtx && !a.typeCtx {
 		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
 			a.navItem(c, tk, "学习", ScreenHome, 0)
 			a.navItem(c, tk, "词库", ScreenBooks, 0)
@@ -1194,29 +1187,31 @@ func pickIcon(off, on *ui.SVG, second bool) *ui.SVG {
 // on where the learner is.
 func (a *App) avatarButton(c *ui.Context, tk design.Palette) {
 	active := a.screen == ScreenProfile
-	b := ui.ButtonBase(c).Key("avatar").Size(28, 28).Radius(14).Center().
-		Cursor(ui.CursorPointer)
-	b.Background(tk.Accent)
-	if active {
-		b.Border(2, tk.BorderStrong)
-	}
-	b.Label("我的")
-	smallTip(c, tk, b, "我的")
-	pressPose(b)
-	b.Children(func() {
-		text(c, initial(a.Prog.Settings.Name), 12, 700, tk.AccentText)
+	// The antlers are a sibling of the button, drawn behind it, rather than
+	// a child: the button's press scale and its active ring then cannot
+	// move them off the rim.
+	ui.Box(c).Size(28, 28).Shrink(0).Children(func() {
 		if tk.Festive {
-			// Two little antlers rise from behind the rim: for the season
-			// the learner's own button becomes a reindeer. Bone against the
-			// accent fill, and perfectly still.
 			ui.Image(c, festiveAntlers).Size(32, 22.4).
 				Absolute().Left(-2).Top(-12).
 				TextColor(ui.RGB(239, 231, 214)).Opacity(0.95).IgnoreInput(true)
 		}
+		b := ui.ButtonBase(c).Key("avatar").Size(28, 28).Radius(14).Center().
+			Cursor(ui.CursorPointer)
+		b.Background(tk.Accent)
+		if active {
+			b.Border(2, tk.BorderStrong)
+		}
+		b.Label("我的")
+		smallTip(c, tk, b, "我的")
+		pressPose(b)
+		b.Children(func() {
+			text(c, initial(a.Prog.Settings.Name), 12, 700, tk.AccentText)
+		})
+		if b.Clicked() {
+			a.openShared(ScreenProfile)
+		}
 	})
-	if b.Clicked() {
-		a.openShared(ScreenProfile)
-	}
 }
 
 // gearButton is the way into settings, one step right of the profile, and

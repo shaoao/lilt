@@ -78,7 +78,7 @@ func (a *App) setAppearance(c *ui.Context, tk design.Palette) {
 			a.save()
 		}
 		if a.appearance == "christmas" {
-			text(c, "圣诞主题跟随系统的明暗：白天是松绿与暖纸，夜里是常青与金色；配色固定，顶栏的明暗按钮会暂时收起。",
+			text(c, "圣诞主题按本地时间切换昼夜：白天是松绿与暖纸，夜里是常青与金色；配色固定，顶栏的明暗按钮会暂时收起。",
 				design.SizeMicro, 400, tk.Faint)
 			return
 		}

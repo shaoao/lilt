@@ -169,17 +169,12 @@ func primaryAt(c *ui.Context, tk design.Palette, label string, enabled bool, hei
 	}
 	pressPose(b)
 	b.Children(func() {
-		if tk.Festive && enabled {
-			// A small parcel drawn in the label's own colour, sitting before
-			// the words like an icon rather than pinned to a corner. It is
-			// still: pressing the button moves the button, never the parcel.
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Image(c, festiveGiftLine).Size(12, 12).TextColor(fg).IgnoreInput(true)
-				text(c, label, design.SizeBody, 600, fg)
-			})
-			return
-		}
 		text(c, label, design.SizeBody, 600, fg)
+		if tk.Festive && enabled {
+			// A small parcel hangs off the top edge on a thread, outside the
+			// fill and in its own colour. The words are left alone.
+			festiveCharm(c, tk, label, height)
+		}
 	})
 	return b, b.Clicked()
 }
@@ -752,11 +747,9 @@ func shell(c *ui.Context, tk design.Palette, barContent func(), body func()) {
 		tb := c.TitleBar()
 		height := titleBarHeight(c)
 		left := max(tb.Left, 78) + 8
-		// The festival layers go down first, so the bar's controls and the
-		// page sit over them: the hearth in the corner, the string under the
-		// bar, and only the ornaments' tips showing into the page.
+		// The festival string goes down first, so the bar's controls and the
+		// page sit over it and only the ornaments' tips show.
 		if tk.Festive {
-			festiveScene(c, tk)
 			festiveGarland(c, tk, height)
 		}
 		row := ui.Row(c).Height(height).Shrink(0).Padding(0, 20, 0, left).
