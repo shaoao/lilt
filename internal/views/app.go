@@ -11,6 +11,7 @@ import (
 
 	"lilt/internal/design"
 	"lilt/internal/domain"
+	"lilt/internal/inputmethod"
 	"lilt/internal/listening"
 	"lilt/internal/online"
 	"lilt/internal/sfx"
@@ -116,6 +117,16 @@ type App struct {
 	// typeCtx is the same idea for 打字.
 	typeCtx bool
 
+	// IMEAuto lets a focused text field switch the system keyboard to an
+	// English layout and put the previous source back on the way out. It is
+	// off in tests and in the screenshot harness, where the window is never
+	// typed into and the machine's input source is not ours to change.
+	IMEAuto bool
+	// imeWanted is set during a frame by a focused field; imeActive says
+	// English was switched on and still has to be restored.
+	imeWanted bool
+	imeActive bool
+
 	// The typing app: its page (0 shelf, 1 round, 2 result), the choices the
 	// next round uses, and the live state of the round on screen.
 	typingView      int
@@ -170,6 +181,14 @@ type App struct {
 
 	sess   *domain.Session
 	result *Result
+
+	// knowAt is the two-beat exit for a word the learner already owns: the
+	// card settles, a check lands on it, and only then does the lesson move
+	// on. knowWord and knowHead remember what the check is about while the
+	// introduction is still under it.
+	knowAt   time.Time
+	knowWord string
+	knowHead string
 
 	homeScroll     ui.ScrollState
 	reviewScroll   ui.ScrollState
@@ -335,6 +354,12 @@ type App struct {
 	// visible result.
 	note   string
 	noteAt time.Time
+
+	// dataJob is an export or import running off the drawing thread. The
+	// native panel runs on its own goroutine; the settings page polls the
+	// channel so no frame ever waits on a modal.
+	dataKind int
+	dataCh   chan dataResult
 
 	// xpAtStart and newAtStart are what the running session found, so the
 	// result can say what it earned rather than what the total happens to
@@ -776,6 +801,11 @@ func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.S
 
 // View is the root of the window.
 func (a *App) View(c *ui.Context) {
+	// A field asks for English in the frame it is focused; a frame without
+	// one puts the source the learner was using back, even when the field
+	// disappeared with its page.
+	a.imeWanted = false
+	defer a.restoreInputMethod()
 	a.frameAt = time.Now()
 	sfx.SetEnabled(a.Prog.Settings.Sound)
 	tk := a.palette(c)
@@ -825,6 +855,39 @@ func (a *App) View(c *ui.Context) {
 	}
 	a.chrome(c, tk)
 	a.lookupLayer(c, tk)
+}
+
+// wantEnglish is called by a focused text field. The switch happens on the
+// frame the field is focused, not on every frame it stays focused, and the
+// source is remembered by the input method package.
+func (a *App) wantEnglish(on bool) {
+	if !on || !a.IMEAuto {
+		return
+	}
+	a.imeWanted = true
+	if !a.imeActive {
+		inputmethod.English()
+		a.imeActive = true
+	}
+}
+
+// restoreInputMethod puts the learner's own input source back once no field
+// in the frame asked for English.
+func (a *App) restoreInputMethod() {
+	if !a.imeActive || a.imeWanted {
+		return
+	}
+	inputmethod.Restore()
+	a.imeActive = false
+}
+
+// ReleaseInput puts the learner's own input source back when the window stops
+// being the one in front, or when the app quits with a field still focused.
+// The next frame with a focused field asks for English again.
+func (a *App) ReleaseInput() {
+	inputmethod.Restore()
+	a.imeActive = false
+	a.imeWanted = false
 }
 
 // releasePage lets go of what the page being left was holding: the rects a

@@ -27,6 +27,7 @@ go run .
 
 - 默认位置：`~/Library/Application Support/Lilt/progress.json`
 - 词书文件夹：`~/Library/Application Support/Lilt/books/`，首次启动自动建好；设置页的「词书文件夹」一行直接打开它。
+- 设置页的「数据」可以导出当前记录（另存为一份 JSON），也可以导入一份记录覆盖当前进度；导入前的旧记录仍留在 `.bak`。
 - 环境变量 `LILT_DATA=/some/dir` 可改目录（词书文件夹也跟着进去），截图与测试都靠它避免碰到真实记录。
 
 ## 结构

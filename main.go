@@ -71,9 +71,16 @@ func main() {
 
 	sp := speech.New()
 	app := views.New(prog, path, speech.Voices(), sp)
+	// A text field asks the system for an English keyboard while it has the
+	// caret. The screenshot harness never types, and must not touch the
+	// machine's input source.
+	app.IMEAuto = os.Getenv("LILT_CAPTURE") == ""
 	sfx.Start()
 
-	mygo.App.OnQuit(func() { app.Save() })
+	mygo.App.OnQuit(func() {
+		app.ReleaseInput()
+		app.Save()
+	})
 
 	mygo.App.WhenReady(func() {
 		w, h := 1180, 820
@@ -109,6 +116,9 @@ func main() {
 		opts.Width, opts.Height = w, h
 		win := mygo.NewWindow(opts)
 		rememberWindow(win)
+		// A field is only focused while the window is in front; leaving for
+		// another app must not leave the system on an English keyboard.
+		win.OnBlur(func() { app.ReleaseInput() })
 		debug(win, app)
 	})
 

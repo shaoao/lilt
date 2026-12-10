@@ -278,7 +278,7 @@ func (a *App) listenShelfBook(c *ui.Context, tk design.Palette, b listening.Book
 						tilt += float32(4.5 * math.Sin(festiveSeconds()*1.2+float64(b.Number)*0.8))
 					}
 					hat := ui.Image(c, festiveHat).Size(34, 25.5).
-						Absolute().Left(-1).Top(-14).IgnoreInput(true)
+						Absolute().Left(-10).Top(-7).IgnoreInput(true)
 					hat.Rotate(hat.AnimateTo("hat", tilt, design.Snap))
 				}
 			})

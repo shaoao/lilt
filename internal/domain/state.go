@@ -381,7 +381,9 @@ func (p *Progress) KnowWord(id string, now time.Time) {
 	if c.Stability < KnownDays {
 		c.Stability = KnownDays
 	}
-	if c.Difficulty <= 0 {
+	// A word the learner calls known is easy by definition; a difficulty
+	// left over from earlier misses would only pull the next interval back.
+	if c.Difficulty <= 0 || c.Difficulty > 4 {
 		c.Difficulty = 4
 	}
 	c.Reps = max(c.Reps, 4)

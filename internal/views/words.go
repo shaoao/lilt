@@ -329,12 +329,21 @@ func (a *App) wordDetails(c *ui.Context, tk design.Palette, w domain.Word, cw do
 			if _, clicked := tagButton(c, tk, "known-"+w.EN, "我已认识", lucide.Check()); clicked {
 				a.Prog.KnowWord(w.EN, now)
 				a.save()
+				a.noteNow("已认识 · 三个月后再见")
 			}
 			ui.Spacer(c).Grow(1)
 			if _, clicked := tagButton(c, tk, "again-"+w.EN, "再学一次", lucide.ChevronRight()); clicked {
 				a.startPractice([]string{w.EN}, "复习单词")
 			}
 		})
+		if a.note != "" && time.Since(a.noteAt) < 2200*time.Millisecond {
+			line := ui.Row(c).Gap(6).AlignItems(ui.Center)
+			design.RiseIn(c, line)
+			line.Children(func() {
+				ui.Icon(c, lucide.Check()).FontSize(12).TextColor(tk.Success)
+				text(c, a.note, design.SizeMicro, 500, tk.Success)
+			})
+		}
 	})
 }
 

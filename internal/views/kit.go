@@ -144,15 +144,31 @@ func tagButton(c *ui.Context, tk design.Palette, key, label string, icon *ui.SVG
 	return b, b.Clicked()
 }
 
+// spaceKey is the keycap drawn inside a button that a space press answers:
+// a key outline with the wide bar of the space bar under it. It says the
+// shortcut without a second line of text beneath the control.
+var spaceKey = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+<rect x="2.4" y="4.6" width="19.2" height="14.8" rx="3.4"/>
+<path d="M7.6 12.2v2.6h8.8v-2.6"/>
+</svg>`))
+
 // primary is the one solid button: the accent colour, the wrong way round
 // from the page.
 func primary(c *ui.Context, tk design.Palette, label string, enabled bool) (ui.Element, bool) {
-	return primaryAt(c, tk, label, enabled, 52)
+	return primaryIconAt(c, tk, label, enabled, nil, 52)
 }
 
 // primaryAt is the solid button at a height, for a bar that already has a
 // height of its own.
 func primaryAt(c *ui.Context, tk design.Palette, label string, enabled bool, height float32) (ui.Element, bool) {
+	return primaryIconAt(c, tk, label, enabled, nil, height)
+}
+
+// primaryIconAt is the solid button with an optional mark in front of its
+// label. The mark is the same colour as the words, because it is part of
+// the label's meaning rather than a separate object on the fill.
+func primaryIconAt(c *ui.Context, tk design.Palette, label string, enabled bool,
+	icon *ui.SVG, height float32) (ui.Element, bool) {
 	b := ui.ButtonBase(c).Height(height).PaddingX(26).Radius(min(16, height/2)).
 		Row().AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 	bg, fg := tk.Accent, tk.AccentText
@@ -169,7 +185,14 @@ func primaryAt(c *ui.Context, tk design.Palette, label string, enabled bool, hei
 	}
 	pressPose(b)
 	b.Children(func() {
-		text(c, label, design.SizeBody, 600, fg)
+		if icon != nil {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, icon).FontSize(18).TextColor(withAlpha(fg, 0.8))
+				text(c, label, design.SizeBody, 600, fg)
+			})
+		} else {
+			text(c, label, design.SizeBody, 600, fg)
+		}
 		if tk.Festive && enabled {
 			// A small parcel hangs off the top edge on a thread, outside the
 			// fill and in its own colour. The words are left alone.

@@ -295,6 +295,8 @@ func (a *App) finish() {
 	}
 	a.result = res
 	a.sess = nil
+	a.knowAt = time.Time{}
+	a.knowWord, a.knowHead = "", ""
 	a.speakAt = time.Time{}
 	a.jump = nil
 	a.exitAsk = false
@@ -328,6 +330,7 @@ func (a *App) lesson(c *ui.Context, tk design.Palette) {
 	if s == nil {
 		return
 	}
+	a.knownStep(c)
 	a.pumpSpeech(c)
 	root := ui.Column(c).Fill().Background(tk.Bg)
 	if a.exiting {
@@ -359,6 +362,7 @@ func (a *App) lesson(c *ui.Context, tk design.Palette) {
 			festiveFrame(c)
 		}
 		a.runToast(c, tk)
+		a.knownOverlay(c, tk)
 		a.exitSheet(c, tk)
 	})
 }
@@ -882,6 +886,7 @@ func (a *App) shType(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 		if a.sess.Phase != domain.PhaseAnswer {
 			input.Disabled(true)
 		}
+		a.wantEnglish(input.Focused())
 		if input.Submitted() && a.sess.CanSubmit() {
 			a.submit()
 		}
@@ -1505,7 +1510,12 @@ func (a *App) foot(c *ui.Context, tk design.Palette) {
 			}
 			switch {
 			case ex.Kind == domain.KindIntro:
-				btn, clicked := primary(c, tk, "认识它了", true)
+				if !a.knowAt.IsZero() {
+					// The check is landing; a second control would only
+					// invite a second press.
+					return
+				}
+				btn, clicked := primaryIconAt(c, tk, "认识它了", true, spaceKey, 52)
 				if clicked {
 					a.skipIntro()
 				}
@@ -1516,20 +1526,9 @@ func (a *App) foot(c *ui.Context, tk design.Palette) {
 				// "再学一次" is the way back if the call was wrong.
 				ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
 					if _, known := tagButton(c, tk, "intro-known", "这个词我已经认识", lucide.Check()); known {
-						a.Prog.KnowWord(ex.WordID, time.Now())
-						a.save()
-						a.skipIntro()
-						// The rest of the sitting's questions about this word
-						// are the teaching the learner just declined.
-						a.sess.DropWord(ex.WordID)
-						if a.sess.Phase == domain.PhaseDone {
-							a.finishNext = true
-						} else {
-							a.speakQuestion()
-						}
+						a.beginKnown(ex)
 					}
 				})
-				keyHint(c, tk, []string{"空格"}, "继续")
 			case canPick(ex.Kind):
 				// The choice is the answer, so there is nothing to press
 				// down here. The hint that used to live under the options
@@ -1653,6 +1652,8 @@ func (a *App) beginExit(c *ui.Context) {
 	a.exiting = true
 	a.exitAt = time.Now()
 	a.lookupOn = false
+	a.knowAt = time.Time{}
+	a.knowWord, a.knowHead = "", ""
 	c.Invalidate()
 	c.After(200 * time.Millisecond)
 }
@@ -1705,13 +1706,85 @@ func (a *App) skipIntro() {
 	a.speakQuestion()
 }
 
+const knownHold = 520 * time.Millisecond
+
+// beginKnown marks a word the learner already owns and starts the exit. The
+// advance waits for the check, so the action has a consequence the eye can
+// follow instead of a card that simply vanishes.
+func (a *App) beginKnown(ex domain.Exercise) {
+	if a.sess == nil || !a.knowAt.IsZero() {
+		return
+	}
+	a.knowAt = time.Now()
+	a.knowWord = ex.WordID
+	a.knowHead = ex.Head
+	a.Prog.KnowWord(ex.WordID, a.knowAt)
+	a.save()
+}
+
+// knownStep runs the second beat: once the check has landed, the intro is
+// left, and the questions still queued about the word go with it.
+func (a *App) knownStep(c *ui.Context) {
+	if a.knowAt.IsZero() {
+		return
+	}
+	if wait := knownHold - time.Since(a.knowAt); wait > 0 {
+		// Keep drawing while the check lands; the last of these wakes the
+		// frame that moves the lesson on.
+		c.After(min(wait, 16*time.Millisecond))
+		return
+	}
+	word := a.knowWord
+	a.knowAt = time.Time{}
+	a.knowWord, a.knowHead = "", ""
+	a.skipIntro()
+	if a.sess == nil {
+		return
+	}
+	a.sess.DropWord(word)
+	if a.sess.Phase == domain.PhaseDone {
+		a.finishNext = true
+	} else {
+		a.speakQuestion()
+	}
+}
+
+// knownOverlay is the check itself: the page dims, a card rises with the
+// word the learner said they knew, and a green badge springs in above it.
+func (a *App) knownOverlay(c *ui.Context, tk design.Palette) {
+	if a.knowAt.IsZero() {
+		return
+	}
+	dim := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
+		Background(ui.RGBA(0, 0, 0, 0.42))
+	design.Enter(c, dim, "knowndim", ui.Pose{Fade: 0},
+		ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut})
+	dim.Children(func() {
+		box := ui.Column(c).Padding(26, 34).Radius(24).Gap(13).AlignItems(ui.Center).
+			Background(tk.Surface).Border(1, withAlpha(tk.Success, 0.3))
+		if !tk.Dark {
+			box.Shadow(0, 20, 60, -22, ui.RGBA(0, 0, 0, 0.3))
+		}
+		design.Enter(c, box, "knownbox", ui.Pose{Y: 12, Scale: 0.9, Fade: 0}, design.Thrown)
+		box.Children(func() {
+			badge := ui.Box(c).Size(56, 56).Radius(28).Center().Background(tk.SuccessTint)
+			design.Enter(c, badge, "knownbadge", ui.Pose{Scale: 0.5, Fade: 0}, design.Thrown)
+			badge.Children(func() {
+				ui.Icon(c, lucide.Check()).FontSize(27).TextColor(tk.Success)
+			})
+			text(c, a.knowHead, design.SizeTitle, 700, tk.Text)
+			text(c, "已认识 · 三个月后再见", design.SizeCaption, 500, tk.Muted)
+		})
+	})
+}
+
 // keys is the keyboard half of a lesson: 1-4 choose, space checks and
 // continues, 1-8 on a matching board. It reads the window's shortcuts rather
 // than a focused widget's, so the keys work wherever the pointer happens to
 // be, and a text field being typed into still takes its own keys first.
 func (a *App) keys(c *ui.Context, ex domain.Exercise) {
 	s := a.sess
-	if s == nil {
+	if s == nil || !a.knowAt.IsZero() {
 		return
 	}
 	// Space and Enter both check a written answer and continue past a

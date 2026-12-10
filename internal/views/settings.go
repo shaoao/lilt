@@ -1,8 +1,10 @@
 package views
 
 import (
+	"path/filepath"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
@@ -557,11 +559,13 @@ func (a *App) setBook(c *ui.Context, tk design.Palette) {
 	})
 }
 
-// setData shows where the record lives. There is no reset here: a record
-// that can be cleared in two presses is a record a learner can lose by
-// accident, and the history is the one thing in the app that cannot be
-// rebuilt. Every save keeps the previous file as a backup.
+// setData shows where the record lives and lets it be carried elsewhere.
+// There is no reset here: a record that can be cleared in two presses is a
+// record a learner can lose by accident, and the history is the one thing in
+// the app that cannot be rebuilt. Every save keeps the previous file as a
+// backup, and importing keeps that backup too.
 func (a *App) setData(c *ui.Context, tk design.Palette) {
+	a.pollData(c)
 	group(c, tk, "数据", func() {
 		ui.Column(c).Gap(2).Children(func() {
 			text(c, "学习记录", design.SizeBody, 500, tk.Text)
@@ -570,15 +574,19 @@ func (a *App) setData(c *ui.Context, tk design.Palette) {
 		text(c, "记录只增不减，每次保存都会留一份 .bak 备份。",
 			design.SizeMicro, 400, tk.Faint)
 		if a.SavePath != "" {
-			if _, ok := tagButton(c, tk, "opendata", "打开数据文件夹", lucide.FolderOpen()); ok {
-				dir := a.SavePath
-				for i := len(dir) - 1; i >= 0; i-- {
-					if dir[i] == '/' {
-						dir = dir[:i]
-						break
-					}
+			ui.Row(c).Gap(8).Children(func() {
+				if _, ok := tagButton(c, tk, "opendata", "打开数据文件夹", lucide.FolderOpen()); ok {
+					c.OpenURL("file://" + filepath.Dir(a.SavePath))
 				}
-				c.OpenURL("file://" + dir)
+				if _, ok := tagButton(c, tk, "exportdata", "导出数据", lucide.Upload()); ok {
+					a.startExport()
+				}
+				if _, ok := tagButton(c, tk, "importdata", "导入数据", lucide.Download()); ok {
+					a.startImport()
+				}
+			})
+			if a.dataKind != dataNone {
+				text(c, "正在等待系统窗口…", design.SizeMicro, 400, tk.Faint)
 			}
 		}
 		if a.note != "" && time.Since(a.noteAt) < 3*time.Second {
@@ -588,6 +596,99 @@ func (a *App) setData(c *ui.Context, tk design.Palette) {
 			})
 		}
 	})
+}
+
+// The three states of the data panel: idle, choosing where a copy goes, and
+// choosing the file to take in.
+const (
+	dataNone = iota
+	dataExport
+	dataImport
+)
+
+type dataResult struct {
+	kind int
+	path string
+	err  error
+}
+
+// startExport copies the record to a place the learner chooses. The panel
+// runs on its own goroutine; the settings page picks the answer up next
+// frame, so a draw never waits on a modal.
+func (a *App) startExport() {
+	if a.dataKind != dataNone || a.SavePath == "" {
+		return
+	}
+	a.save()
+	ch := make(chan dataResult, 1)
+	a.dataKind, a.dataCh = dataExport, ch
+	go func() {
+		path, err := mygo.Dialog.SaveCopy(a.SavePath, "Lilt 数据 "+time.Now().Format("2006-01-02")+".json")
+		ch <- dataResult{kind: dataExport, path: path, err: err}
+	}()
+}
+
+// startImport asks for a record file to replace the one in use. The current
+// file is left as its own .bak by the save that follows, so an import is one
+// step from being undone.
+func (a *App) startImport() {
+	if a.dataKind != dataNone {
+		return
+	}
+	ch := make(chan dataResult, 1)
+	a.dataKind, a.dataCh = dataImport, ch
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Title:       "导入 Lilt 数据",
+			Message:     "选择一份 Lilt 记录文件（.json）",
+			DefaultPath: filepath.Dir(a.SavePath),
+			ButtonLabel: "导入",
+			Filters:     []mygo.FileFilter{{Name: "Lilt 记录", Extensions: []string{"json"}}},
+		})
+		var path string
+		if len(paths) > 0 {
+			path = paths[0]
+		}
+		ch <- dataResult{kind: dataImport, path: path, err: err}
+	}()
+}
+
+// pollData takes the panel's answer when it has one and keeps the page awake
+// while it waits.
+func (a *App) pollData(c *ui.Context) {
+	if a.dataKind == dataNone || a.dataCh == nil {
+		return
+	}
+	select {
+	case r := <-a.dataCh:
+		a.dataKind, a.dataCh = dataNone, nil
+		a.takeData(r)
+	default:
+		c.After(70 * time.Millisecond)
+	}
+}
+
+func (a *App) takeData(r dataResult) {
+	if r.err != nil {
+		a.noteNow("没有完成：" + r.err.Error())
+		return
+	}
+	if r.path == "" {
+		return // the panel was dismissed
+	}
+	if r.kind == dataExport {
+		a.noteNow("已导出到 " + filepath.Base(r.path))
+		return
+	}
+	prog, err := domain.Load(r.path, time.Now())
+	if err != nil {
+		a.noteNow("这份记录读不出来：" + err.Error())
+		return
+	}
+	a.Prog = prog
+	a.resetDeck()
+	a.save()
+	a.noteNow("已导入 " + filepath.Base(r.path))
 }
 
 // setAbout is the one place the app talks about itself: what it does, what it
