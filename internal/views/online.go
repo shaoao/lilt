@@ -1243,11 +1243,6 @@ func (a *App) onlinePreviewHead(c *ui.Context, tk design.Palette) {
 	ui.Column(c).Shrink(0).Padding(20, 20, 8, 20).Gap(12).Children(func() {
 		row := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10)
 		row.Children(func() {
-			back, clicked := iconButton(c, tk, lucide.ChevronLeft(), 18, 32, tk.Text)
-			back.Label("返回在线词库")
-			if clicked {
-				a.backFromPreview()
-			}
 			ui.Box(c).Size(34, 34).Radius(11).Center().Background(tk.Well).Children(func() {
 				text(c, initial(a.onlinePreviewName), 14, 700, tk.Text)
 			})
@@ -1331,10 +1326,6 @@ func (a *App) onlinePreviewBody(c *ui.Context, tk design.Palette) {
 			})
 		})
 	}).Grow(1).Basis(0).Padding(0, 12)
-	ui.Box(c).Shrink(0).Padding(8, 20, 14, 20).Background(tk.Surface).Children(func() {
-		text(c, "共 "+formatCount(len(a.onlinePreviewWord))+" 词 · 上下滚动查看全部",
-			design.SizeMicro, 400, tk.Faint)
-	})
 }
 
 // filteredPreviewWords narrows a preview by its own query.
