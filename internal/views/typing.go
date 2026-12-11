@@ -99,6 +99,9 @@ func (a *App) typingPage(c *ui.Context, tk design.Palette) {
 			a.typingShelf(c, tk)
 		}
 	})
+	if a.typingView == 1 {
+		a.typingSettings(c, tk)
+	}
 }
 
 // typingShelf is the front page: choose a mode and a source, see how the hands
@@ -471,7 +474,7 @@ func (a *App) typingRound(c *ui.Context, tk design.Palette) {
 		if now.Before(a.typingAdvanceAt) {
 			c.After(time.Until(a.typingAdvanceAt))
 		} else {
-			a.typingAdvance(c)
+			a.typingAdvance(c, false)
 			if a.typingView != 1 {
 				return
 			}
@@ -494,22 +497,25 @@ func (a *App) typingRound(c *ui.Context, tk design.Palette) {
 		PaddingX(28).PaddingTop(8).PaddingBottom(14).Children(func() {
 		// The neighbours sit in the two top corners, each one a small card of
 		// its own: the word and what it means. The middle of the band stays
-		// empty, because the word below it is the subject.
-		ui.Row(c).FillWidth().MaxWidth(900).AlignSelf(ui.Center).
-			AlignItems(ui.Start).Justify(ui.SpaceBetween).Gap(20).Children(func() {
-			left := ui.Box(c).Grow(1).Basis(0).MaxWidth(360).Shrink(1)
-			left.Children(func() {
-				if a.typingIdx > 0 {
-					a.typingNeighbour(c, tk, a.typingIdx-1, true)
-				}
+		// empty, because the word below it is the subject. The band is the
+		// learner's to hide.
+		if a.Prog.Settings.TypingNeighboursOn() {
+			ui.Row(c).FillWidth().MaxWidth(900).AlignSelf(ui.Center).
+				AlignItems(ui.Start).Justify(ui.SpaceBetween).Gap(20).Children(func() {
+				left := ui.Box(c).Grow(1).Basis(0).MaxWidth(360).Shrink(1)
+				left.Children(func() {
+					if a.typingIdx > 0 {
+						a.typingNeighbour(c, tk, a.typingIdx-1, true)
+					}
+				})
+				right := ui.Box(c).Grow(1).Basis(0).MaxWidth(360).Shrink(1)
+				right.Children(func() {
+					if a.typingIdx+1 < len(a.typingQueue) {
+						a.typingNeighbour(c, tk, a.typingIdx+1, false)
+					}
+				})
 			})
-			right := ui.Box(c).Grow(1).Basis(0).MaxWidth(360).Shrink(1)
-			right.Children(func() {
-				if a.typingIdx+1 < len(a.typingQueue) {
-					a.typingNeighbour(c, tk, a.typingIdx+1, false)
-				}
-			})
-		})
+		}
 
 		ui.Spacer(c).Grow(1)
 
@@ -526,8 +532,15 @@ func (a *App) typingRound(c *ui.Context, tk design.Palette) {
 		foot := ui.Column(c).FillWidth().MaxWidth(760).AlignSelf(ui.Center).Gap(11)
 		foot.Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-				text(c, "第 "+itoa(a.typingIdx+1)+" / "+itoa(total)+" 个",
-					design.SizeCaption, 500, tk.Faint)
+				label := "第 " + itoa(a.typingIdx+1) + " / " + itoa(total) + " 个"
+				if n := a.Prog.Settings.TypingRepeatCount(); n != 1 {
+					if n < 0 {
+						label += " · 第 " + itoa(a.typingPass) + " 遍"
+					} else {
+						label += " · 第 " + itoa(a.typingPass) + " / " + itoa(n) + " 遍"
+					}
+				}
+				text(c, label, design.SizeCaption, 500, tk.Faint)
 				ui.Spacer(c).Grow(1)
 				live := "输入即开始"
 				if a.typingAttempts > 0 {
@@ -544,9 +557,27 @@ func (a *App) typingRound(c *ui.Context, tk design.Palette) {
 				if clicked {
 					a.typingOpenList(c)
 				}
+				// Settings is a small door beside the word list, because both
+				// are about the round rather than about the word in front.
+				gear, gearClicked := iconButton(c, tk, lucide.SlidersHorizontal(), 15, 28, tk.Muted)
+				gear.Label("打字设置")
+				smallTip(c, tk, gear, "打字设置")
+				if gearClicked {
+					if a.typingSetOpen {
+						a.closeTypingSettings(c)
+					} else {
+						a.typingSetOpen = true
+						a.typingCloseList(c)
+						a.typingSetAt = time.Now()
+						c.Invalidate()
+					}
+				}
 			})
 			a.typingTrack(c, tk, total)
 			hint, hintCol := "Tab 跳过 · Enter 验证 · Esc 返回", tk.Faint
+			if a.Prog.Settings.TypingRepeatCount() < 0 && a.typingPass > 1 {
+				hint = "Enter 换词 · Tab 跳过 · Esc 返回"
+			}
 			if a.typingHint != "" && time.Since(a.typingHintAt) < 1500*time.Millisecond {
 				hint, hintCol = a.typingHint, tk.Warm
 				c.After(1500*time.Millisecond - time.Since(a.typingHintAt))
@@ -565,7 +596,11 @@ func (a *App) typingRound(c *ui.Context, tk design.Palette) {
 	// the word. Esc belongs to the panel then, and closes it rather than the
 	// round.
 	a.typingKeys(c, tk, item)
-	if a.typingListOpen || a.typingListClosing {
+	if a.typingSetOpen {
+		if c.KeyDown(ui.KeyEscape) {
+			a.closeTypingSettings(c)
+		}
+	} else if a.typingListOpen || a.typingListClosing {
 		if a.typingListOpen && !a.typingListClosing && c.KeyDown(ui.KeyEscape) {
 			a.typingCloseList(c)
 		}
@@ -612,19 +647,25 @@ func (a *App) typingStage(c *ui.Context, tk design.Palette, item typingItem) {
 		}
 		a.typingTypedLine(c, tk, 42)
 	default:
-		a.typingTarget(c, tk, item.Answer, 56)
+		if a.Prog.Settings.TypingHide > 0 {
+			a.typingMaskedTarget(c, tk, item.Answer, 56)
+		} else {
+			a.typingTarget(c, tk, item.Answer, 56)
+		}
 		ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
 			if _, clicked := speakerButton(c, tk, 26); clicked {
 				a.say(item.Say)
 				a.typingFocus = true
 				c.Invalidate()
 			}
-			if item.IPA != "" {
+			// The pronunciation spells the word; in dictation it would
+			// answer the question, so it waits until the mask is off.
+			if item.IPA != "" && a.Prog.Settings.TypingHide == 0 {
 				text(c, "AmE: ["+item.IPA+"]", design.SizeCaption, 400, tk.Faint)
 			}
 		})
-		if item.Prompt != "" {
-			text(c, item.Prompt, design.SizeCallout, 400, tk.Muted).
+		if a.Prog.Settings.TypingGlossOn() && item.Prompt != "" {
+			a.cjkText(c, item.Prompt, design.SizeCallout, 400, tk.Muted).
 				FillWidth().MaxLines(2).TextAlign(ui.Center)
 		}
 	}
@@ -654,7 +695,7 @@ func (a *App) typingTarget(c *ui.Context, tk design.Palette, answer string, size
 					col := tk.Muted
 					switch {
 					case pos < len(typed):
-						if foldTypingRune(typed[pos]) == foldTypingRune(ch) {
+						if a.typingSame(typed[pos], ch) {
 							col = tk.Success
 						} else {
 							col = tk.Error
@@ -665,7 +706,7 @@ func (a *App) typingTarget(c *ui.Context, tk design.Palette, answer string, size
 					// The hand-off from one letter to the next is a spring, not
 					// a cut: the colour snaps into place and the letter the
 					// hands are on swells a touch, then settles.
-					el := text(c, string(ch), size, 600, col)
+					el := a.latinText(c, string(ch), size, 600, col)
 					el.TextColor(el.AnimateColor("ink", col, typingSpring))
 					cur := float32(1)
 					if pos == len(typed) {
@@ -681,6 +722,99 @@ func (a *App) typingTarget(c *ui.Context, tk design.Palette, answer string, size
 	})
 }
 
+// typingMaskedTarget is the word in dictation: the letters the setting hides
+// are dots until the hand reaches them, and a written letter takes the
+// answer's place so the mask fills in as the word is written.
+func (a *App) typingMaskedTarget(c *ui.Context, tk design.Palette, answer string, size float32) {
+	typed := []rune(a.typingTyped)
+	pos := 0
+	line := ui.Row(c).FillWidth().Wrap().Justify(ui.Center).
+		AlignItems(ui.Baseline).Gap(size * 0.30)
+	line.Children(func() {
+		for _, token := range strings.Fields(answer) {
+			ui.Row(c).AlignItems(ui.Baseline).Gap(size * 0.04).Children(func() {
+				for _, ch := range token {
+					hidden := a.typingHidden(ch, pos, answer)
+					show := string(ch)
+					col := tk.Muted
+					switch {
+					case pos < len(typed):
+						if a.typingSame(typed[pos], ch) {
+							col = tk.Success
+						} else {
+							col = tk.Error
+						}
+						if hidden {
+							show = string(typed[pos])
+						}
+					case pos == len(typed):
+						col = tk.Text
+						if hidden {
+							show = "·"
+						}
+					default:
+						if hidden {
+							show = "·"
+						}
+					}
+					el := a.latinText(c, show, size, 600, col)
+					el.TextColor(el.AnimateColor("ink", col, typingSpring))
+					cur := float32(1)
+					if pos == len(typed) {
+						cur = 1.06
+					}
+					scale := el.AnimateTo("cur", cur, typingSpring)
+					el.Scale(scale, scale)
+					pos++
+				}
+			})
+			pos++
+		}
+	})
+}
+
+// typingHidden answers whether this letter is masked in the mode the learner
+// chose. The random mask is seeded by the word, so the same letters are
+// hidden on every pass rather than dancing between them.
+func (a *App) typingHidden(ch rune, pos int, word string) bool {
+	if !unicode.IsLetter(ch) {
+		return false
+	}
+	switch a.Prog.Settings.TypingHide {
+	case 1:
+		return true
+	case 2:
+		return strings.ContainsRune("aeiouAEIOU", ch)
+	case 3:
+		return !strings.ContainsRune("aeiouAEIOU", ch)
+	case 4:
+		h := 0
+		for _, r := range word {
+			h = h*31 + int(r)
+		}
+		return (h+pos*7)%2 == 0
+	}
+	return false
+}
+
+// latinText writes a word in the family the learner chose for foreign text.
+func (a *App) latinText(c *ui.Context, s string, size float32, weight int, col ui.Color) ui.Element {
+	el := text(c, s, size, weight, col)
+	if f := a.Prog.Settings.TypingFontLatin; f != "" {
+		el.Font(f)
+	}
+	return el
+}
+
+// cjkText is the same for a Chinese meaning.
+func (a *App) cjkText(c *ui.Context, s string, size float32, weight int, col ui.Color) ui.Element {
+	el := text(c, s, size, weight, col)
+	if f := a.Prog.Settings.TypingFontCJK; f != "" {
+		el.Font(f)
+	}
+	return el
+}
+
 // typingTypedLine is the dictation mirror: there is no target to colour, so
 // the page shows what the hands have written and a caret waiting for more.
 func (a *App) typingTypedLine(c *ui.Context, tk design.Palette, size float32) {
@@ -689,13 +823,13 @@ func (a *App) typingTypedLine(c *ui.Context, tk design.Palette, size float32) {
 	line.Children(func() {
 		for i, ch := range []rune(a.typingTyped) {
 			col := tk.Text
-			if i >= len(answer) || foldTypingRune(ch) != foldTypingRune(answer[i]) {
+			if i >= len(answer) || !a.typingSame(ch, answer[i]) {
 				col = tk.Error
 			}
 			if ch == ' ' {
 				ui.Box(c).Width(size * 0.28).Shrink(0)
 			} else {
-				text(c, string(ch), size, 600, col)
+				a.latinText(c, string(ch), size, 600, col)
 			}
 		}
 		ui.Box(c).Width(2).Height(size * 0.86).Radius(1).Shrink(0).
@@ -749,18 +883,21 @@ func (a *App) typingNeighbour(c *ui.Context, tk design.Palette, idx int, prev bo
 		ui.Column(c).Grow(1).Basis(0).Gap(1).AlignItems(align).Children(func() {
 			// Dictation hides the words, and its neighbours hide them too:
 			// seeing the next spelling would answer the next prompt early.
-			if a.typingMode != 2 {
+			// The same is true of a masked round.
+			if a.typingMode != 2 && a.Prog.Settings.TypingHide == 0 {
 				ui.Row(c).AlignItems(ui.Baseline).Gap(6).Children(func() {
-					text(c, item.Word, design.SizeBody, 600, tk.Muted).
+					a.latinText(c, item.Word, design.SizeBody, 600, tk.Muted).
 						MaxLines(1).Ellipsis("…")
 					if item.IPA != "" {
 						text(c, "["+item.IPA+"]", design.SizeMicro, 400, tk.Faint)
 					}
 				})
 			}
-			if zh := shortMeaning(item.Gloss); zh != "" {
-				text(c, zh, design.SizeCaption, 400, tk.Faint).
-					MaxLines(1).Ellipsis("…")
+			if a.Prog.Settings.TypingGlossOn() {
+				if zh := shortMeaning(item.Gloss); zh != "" {
+					a.cjkText(c, zh, design.SizeCaption, 400, tk.Faint).
+						MaxLines(1).Ellipsis("…")
+				}
 			}
 		})
 		if !prev {
@@ -780,6 +917,7 @@ func (a *App) typingJump(c *ui.Context, idx int) {
 		return
 	}
 	a.typingIdx = idx
+	a.typingPass = 1
 	a.typingTyped, a.typingSeen = "", ""
 	a.typingFocus = true
 	a.typingAdvanceAt = time.Time{}
@@ -822,7 +960,7 @@ func (a *App) typingTrack(c *ui.Context, tk design.Palette, total int) {
 // the tree, even while the word list is open, so the page under the panel
 // never moves: the field is only disabled, not removed.
 func (a *App) typingKeys(c *ui.Context, tk design.Palette, item typingItem) {
-	listUp := a.typingListOpen || a.typingListClosing
+	listUp := a.typingListOpen || a.typingListClosing || a.typingSetOpen
 	input := ui.TextInput(c, &a.typingTyped).Size(1, 1).Opacity(0).
 		CaretWidth(0).MaxLength(len([]rune(item.Answer))).
 		Autocorrect(false).AccessHidden(true).Label("打字输入").
@@ -831,6 +969,10 @@ func (a *App) typingKeys(c *ui.Context, tk design.Palette, item typingItem) {
 	input.OnTextKey(func(k ui.TextKey) bool {
 		switch k.Key {
 		case ui.KeyEscape:
+			if a.typingSetOpen {
+				a.closeTypingSettings(c)
+				return true
+			}
 			a.typingFinish()
 			c.Invalidate()
 			return true
@@ -1087,6 +1229,8 @@ func (a *App) typingBegin(items []typingItem) {
 	}
 	a.typingQueue = items
 	a.typingIdx = 0
+	a.typingPass = 1
+	a.typingSetOpen = false
 	a.typingTyped, a.typingSeen = "", ""
 	a.typingFocus = true
 	a.typingStarted = time.Time{}
@@ -1263,12 +1407,20 @@ func (a *App) typingVerify(c *ui.Context) {
 		return
 	}
 	item := a.typingQueue[a.typingIdx]
-	if typingAnswerMatches(a.typingTyped, item.Answer) {
+	if typingAnswerMatches(a.typingTyped, item.Answer, a.Prog.Settings.TypingCase) {
 		a.typingComplete()
 		c.Invalidate()
 		return
 	}
 	if strings.TrimSpace(a.typingTyped) == "" {
+		// An endless drill has no natural end: once a clean lap is on the
+		// board, an empty field means the learner is ready for the next word,
+		// so Return moves on instead of asking for more.
+		if a.Prog.Settings.TypingRepeatCount() < 0 && a.typingPass > 1 {
+			a.typingItemErr = false
+			a.typingAdvance(c, true)
+			return
+		}
 		a.typingHint = "先写一点，再按 Enter"
 	} else {
 		a.typingHint = "还没对上，再检查一下"
@@ -1283,11 +1435,12 @@ func (a *App) typingVerify(c *ui.Context) {
 	c.Invalidate()
 }
 
-// foldTypingRune makes the characters a keyboard substitutes comparable with
+// foldTypingPunct makes the characters a keyboard substitutes comparable with
 // the ones in the dictionary: macOS turns a typed apostrophe into ’, a dash
 // into –, and quotes into their curly pair. To a learner they are the same
-// letter, so the app should treat them that way.
-func foldTypingRune(r rune) rune {
+// letter, so the app should treat them that way. Case is left alone; whether
+// it matters is the learner's setting.
+func foldTypingPunct(r rune) rune {
 	switch r {
 	case '’', '‘', '`', '´':
 		return '\''
@@ -1296,12 +1449,29 @@ func foldTypingRune(r rune) rune {
 	case '–', '—', '−':
 		return '-'
 	}
-	return unicode.ToLower(r)
+	return r
+}
+
+// foldTypingRune is the case-blind fold the app compared with before the
+// case setting existed.
+func foldTypingRune(r rune) rune {
+	return unicode.ToLower(foldTypingPunct(r))
+}
+
+// typingSame compares one written character with one expected character.
+// Punctuation is always folded; capitals matter only when the learner asked
+// for them to.
+func (a *App) typingSame(written, want rune) bool {
+	if a.Prog.Settings.TypingCase {
+		return foldTypingPunct(written) == foldTypingPunct(want)
+	}
+	return foldTypingRune(written) == foldTypingRune(want)
 }
 
 // typingNorm is the form two answers are compared in: folded characters, one
-// space between words, no leading or trailing space, no case.
-func typingNorm(s string) string {
+// space between words, no leading or trailing space. Case is kept when the
+// learner asked capitals to matter.
+func typingNorm(s string, caseSensitive bool) string {
 	var b strings.Builder
 	space := false
 	for _, r := range strings.TrimSpace(s) {
@@ -1310,7 +1480,10 @@ func typingNorm(s string) string {
 			space = false
 			continue
 		}
-		r = foldTypingRune(r)
+		r = foldTypingPunct(r)
+		if !caseSensitive {
+			r = unicode.ToLower(r)
+		}
 		if unicode.IsSpace(r) {
 			if !space {
 				b.WriteRune(' ')
@@ -1327,9 +1500,10 @@ func typingNorm(s string) string {
 // typingAnswerMatches accepts the answer a person means, not the bytes they
 // typed. Besides folded characters and spaces, a sentence's final stop may be
 // left off: it is the one character a keyboard habitually swallows, and
-// everything before it still has to be exact.
-func typingAnswerMatches(got, want string) bool {
-	g, w := typingNorm(got), typingNorm(want)
+// everything before it still has to be exact. A capital that the setting
+// makes meaningful is not forgiven.
+func typingAnswerMatches(got, want string, caseSensitive bool) bool {
+	g, w := typingNorm(got, caseSensitive), typingNorm(want, caseSensitive)
 	if g == w {
 		return true
 	}
@@ -1350,11 +1524,14 @@ func (a *App) typingFeed(answer string) {
 	if len(newR) > len(oldR) && string(newR[:len(oldR)]) == string(oldR) {
 		a.typingHint = ""
 		for i := len(oldR); i < len(newR); i++ {
+			// The switch under the key, in the recording the learner chose.
+			// It is its own sound, so it is not tied to the answer cues.
+			sfx.Key()
 			a.typingAttempts++
 			if a.typingStarted.IsZero() {
 				a.typingStarted = time.Now()
 			}
-			if i < len(target) && foldTypingRune(newR[i]) == foldTypingRune(target[i]) {
+			if i < len(target) && a.typingSame(newR[i], target[i]) {
 				a.typingCorrect++
 				a.typingCombo++
 				if a.typingCombo > a.typingBestCombo {
@@ -1377,15 +1554,18 @@ func (a *App) typingFeed(answer string) {
 				k := strings.ToLower(string(target[i]))
 				st := a.typingRunKeys[k]
 				st.Attempts++
-				if foldTypingRune(newR[i]) != foldTypingRune(target[i]) {
+				if !a.typingSame(newR[i], target[i]) {
 					st.Errors++
 				}
 				a.typingRunKeys[k] = st
 			}
 		}
+	} else if len(newR) < len(oldR) {
+		// A backspace is a key too, but it is not judged.
+		sfx.Key()
 	}
 	a.typingSeen = a.typingTyped
-	if !a.typingStarted.IsZero() && typingAnswerMatches(a.typingTyped, answer) {
+	if !a.typingStarted.IsZero() && typingAnswerMatches(a.typingTyped, answer, a.Prog.Settings.TypingCase) {
 		a.typingComplete()
 	}
 }
@@ -1407,8 +1587,9 @@ func (a *App) typingComplete() {
 
 // typingAdvance moves to the next item, or closes the round. The word it
 // leaves behind is written into the round's per-word record first, which is
-// what the shelf and the result page use to offer the misses again.
-func (a *App) typingAdvance(c *ui.Context) {
+// what the shelf and the result page use to offer the misses again. force
+// leaves the word even when the repeat setting would ask for another lap.
+func (a *App) typingAdvance(c *ui.Context, force bool) {
 	if a.typingIdx < len(a.typingQueue) {
 		item := a.typingQueue[a.typingIdx]
 		if a.typingRunWords == nil {
@@ -1425,7 +1606,7 @@ func (a *App) typingAdvance(c *ui.Context) {
 		a.typingRunWords[item.Word] = st
 		// A word that ended up written is also written into the schedule, so
 		// the next review sitting sees what the keyboard has taught.
-		if typingAnswerMatches(a.typingTyped, item.Answer) {
+		if typingAnswerMatches(a.typingTyped, item.Answer, a.Prog.Settings.TypingCase) {
 			if a.typingReviewed == nil {
 				a.typingReviewed = map[string]bool{}
 			}
@@ -1436,7 +1617,24 @@ func (a *App) typingAdvance(c *ui.Context) {
 			}
 		}
 	}
+	// A word can be asked for more than once. A clean pass takes another lap
+	// when the setting asks for one, and the same word is written again
+	// without the prompt moving: this is a drill, not a new question. A pass
+	// with a mistake goes on, because the mistake is what needs attention.
+	if !a.typingItemErr && !force {
+		if n := a.Prog.Settings.TypingRepeatCount(); n < 0 || a.typingPass < n {
+			a.typingPass++
+			a.typingTyped, a.typingSeen = "", ""
+			a.typingFocus = true
+			a.typingAdvanceAt = time.Time{}
+			a.typingItemErr = false
+			a.typingHint = ""
+			c.Invalidate()
+			return
+		}
+	}
 	a.typingIdx++
+	a.typingPass = 1
 	a.typingTyped, a.typingSeen = "", ""
 	a.typingFocus = true
 	a.typingAdvanceAt = time.Time{}
@@ -1463,7 +1661,7 @@ func (a *App) typingSkip(c *ui.Context) {
 		return
 	}
 	a.typingItemErr = true
-	a.typingAdvance(c)
+	a.typingAdvance(c, true)
 }
 
 // typingFinish banks the round and shows its result. A round left before a
@@ -1804,4 +2002,181 @@ func pickColor(on bool, yes, no ui.Color) ui.Color {
 		return yes
 	}
 	return no
+}
+
+// The two short lists the typing page offers instead of a font browser. The
+// first entry is the app's own font; the rest are families macOS ships with
+// and keeps installed, so a choice does not turn into a missing face.
+var typingLatinFonts = []string{
+	"", "Georgia", "Times New Roman", "Avenir Next",
+	"Helvetica Neue", "Menlo", "Courier New", "Palatino",
+}
+
+var typingCJKFonts = []string{
+	"", "PingFang SC", "Songti SC", "Kaiti SC",
+	"Hiragino Sans GB", "STSong", "STFangsong",
+}
+
+// typingSettings is the small panel behind the sliders button: the few
+// choices that change how a round feels, in one place, saved as they are
+// made. It opens above the button that owns it and leaves on a copy, so the
+// eye never has to find a new corner of the window.
+func (a *App) typingSettings(c *ui.Context, tk design.Palette) {
+	if !a.typingSetOpen {
+		return
+	}
+	ui.Overlay(c, func() {
+		if !a.typingSetOpen {
+			return
+		}
+		// A quiet scrim, not a modal wall: the word stays readable behind
+		// the panel, and a click anywhere else closes it.
+		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
+		back.OnClick(func() { a.closeTypingSettings(c) })
+	})
+	ui.Overlay(c, func() {
+		if !a.typingSetOpen {
+			return
+		}
+		k := windowIn(a.typingSetAt, time.Time{}, false)
+		panel := ui.Column(c).Absolute().Right(26).Bottom(64).Width(360).
+			Radius(18).Modal()
+		panel.OnClick(func() {})
+		panel.Transition(design.ExitTransition(design.CardPose))
+		windowSurface(c, tk, panel, k)
+		panel.Children(func() {
+			inner := ui.Column(c).FillWidth().Padding(16).Gap(10)
+			inner.Children(func() {
+				a.typingSettingsBody(c, tk)
+			})
+		})
+	})
+}
+
+// closeTypingSettings puts the panel away and gives the keyboard back to the
+// word, so a learner who changed a switch can keep typing without a click.
+func (a *App) closeTypingSettings(c *ui.Context) {
+	a.typingSetOpen = false
+	a.typingFocus = true
+	c.Invalidate()
+}
+
+func (a *App) typingSettingsBody(c *ui.Context, tk design.Palette) {
+	s := &a.Prog.Settings
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+		text(c, "打字设置", design.SizeBody, 700, tk.Text)
+		ui.Spacer(c).Grow(1)
+		if _, clicked := iconButton(c, tk, lucide.X(), 14, 26, tk.Muted); clicked {
+			a.closeTypingSettings(c)
+		}
+	})
+	ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+
+	a.typingToggle(c, tk, "tskey", "按键音", s.TypingKeyOn(), func(v bool) {
+		s.TypingKeySound = &v
+		a.save()
+		c.Invalidate()
+	})
+	if s.TypingKeyOn() {
+		if v, ok := choiceRow(c, tk, "tswitch",
+			[]string{"青轴", "茶轴", "静电容", "红轴"}, s.TypingKey); ok {
+			s.TypingKey = v
+			a.save()
+		}
+	}
+	a.typingToggle(c, tk, "tsgloss", "释义", s.TypingGlossOn(), func(v bool) {
+		s.TypingGloss = &v
+		a.save()
+		c.Invalidate()
+	})
+	a.typingToggle(c, tk, "tsnear", "上一个 / 下一个", s.TypingNeighboursOn(), func(v bool) {
+		s.TypingNeighbours = &v
+		a.save()
+		c.Invalidate()
+	})
+	a.typingToggle(c, tk, "tscase", "区分大小写", s.TypingCase, func(v bool) {
+		s.TypingCase = v
+		a.save()
+		c.Invalidate()
+	})
+
+	ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+	text(c, "单个词循环", design.SizeMicro, 500, tk.Faint)
+	if v, ok := choiceRow(c, tk, "tsloop",
+		[]string{"1 遍", "3 遍", "5 遍", "无限"}, s.TypingRepeat); ok {
+		s.TypingRepeat = v
+		a.save()
+	}
+
+	a.typingToggle(c, tk, "tshideon", "默写模式", s.TypingHide > 0, func(v bool) {
+		if v {
+			s.TypingHide = 1
+		} else {
+			s.TypingHide = 0
+		}
+		a.save()
+		c.Invalidate()
+	})
+	if s.TypingHide > 0 {
+		if v, ok := choiceRow(c, tk, "tshide",
+			[]string{"全部隐藏", "隐藏元音", "隐藏辅音", "随机隐藏"}, s.TypingHide-1); ok {
+			s.TypingHide = v + 1
+			a.save()
+		}
+	}
+
+	ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+	a.typingFontRow(c, tk, "外语字体", &s.TypingFontLatin, typingLatinFonts)
+	a.typingFontRow(c, tk, "中文字体", &s.TypingFontCJK, typingCJKFonts)
+}
+
+// typingToggle is one row of the panel: a label, and the two-state control
+// the rest of the app already uses for a switch. Its keys are namespaced by
+// the row so two switches never share a hit target.
+func (a *App) typingToggle(c *ui.Context, tk design.Palette, key, label string,
+	on bool, pick func(bool)) {
+	ui.Row(c).FillWidth().Height(30).AlignItems(ui.Center).Children(func() {
+		text(c, label, design.SizeCallout, 500, tk.Text)
+		ui.Spacer(c).Grow(1)
+		track := ui.Row(c).Shrink(0).Height(28).Padding(3).Gap(2).Radius(9).
+			Background(tk.Well)
+		track.Children(func() {
+			a.segment(c, tk, key, "关", !on, func() { pick(false) })
+			a.segment(c, tk, key, "开", on, func() { pick(true) })
+		})
+	})
+}
+
+// typingFontRow is the font choice without a browser: the two arrows step
+// through a short list, and the name in the middle is the current one.
+func (a *App) typingFontRow(c *ui.Context, tk design.Palette, label string,
+	value *string, choices []string) {
+	idx := 0
+	for i, f := range choices {
+		if f == *value {
+			idx = i
+			break
+		}
+	}
+	name := *value
+	if name == "" {
+		name = "系统默认"
+	}
+	ui.Row(c).FillWidth().Height(30).AlignItems(ui.Center).Gap(5).Children(func() {
+		text(c, label, design.SizeCallout, 500, tk.Text)
+		ui.Spacer(c).Grow(1)
+		if _, clicked := iconButton(c, tk, lucide.ChevronLeft(), 13, 24, tk.Muted); clicked {
+			*value = choices[(idx-1+len(choices))%len(choices)]
+			a.save()
+			c.Invalidate()
+		}
+		ui.Box(c).Width(108).Height(24).Center().Children(func() {
+			text(c, name, design.SizeCaption, 500, tk.Muted).MaxLines(1).Ellipsis("…")
+		})
+		if _, clicked := iconButton(c, tk, lucide.ChevronRight(), 13, 24, tk.Muted); clicked {
+			*value = choices[(idx+1)%len(choices)]
+			a.save()
+			c.Invalidate()
+		}
+	})
 }

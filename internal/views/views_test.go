@@ -1770,10 +1770,18 @@ func TestTypingAnswersAreComparedAsWritten(t *testing.T) {
 		{"", "Hello.", false},
 	}
 	for _, c := range cases {
-		if got := typingAnswerMatches(c.got, c.want); got != c.ok {
+		if got := typingAnswerMatches(c.got, c.want, false); got != c.ok {
 			t.Errorf("typingAnswerMatches(%q, %q) = %v, want %v",
 				c.got, c.want, got, c.ok)
 		}
+	}
+	// With capitals made meaningful, the same letters in another case are
+	// not the word that was asked for.
+	if typingAnswerMatches("hello", "Hello", true) {
+		t.Error("a lower-case hello matched a capital Hello while case mattered")
+	}
+	if !typingAnswerMatches("Hello!", "Hello", true) {
+		t.Error("the final stop stopped matching while case mattered")
 	}
 }
 

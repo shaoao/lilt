@@ -1,14 +1,21 @@
-// Package sfx is the small sound layer: a right answer, a wrong one, and the
-// chime that ends a run. The sounds are synthesised once at start, so the
-// app carries no audio files and never reads the disk to make a noise.
+// Package sfx is the small sound layer: a right answer, a wrong one, the
+// chime that ends a run, and the switch under a typing key. The cues are
+// synthesised once at start; the key sounds are four short recordings of a
+// real switch, carried in the binary so the app never reads the disk to make
+// a noise.
 package sfx
 
 import (
+	"embed"
 	"math"
 	"sync"
 
 	"github.com/egoist/mygo/audio"
+	_ "github.com/egoist/mygo/audio/mp3"
 )
+
+//go:embed keys/*.mp3
+var keyFiles embed.FS
 
 const rate = 44100
 
@@ -16,13 +23,17 @@ type kit struct {
 	correct *audio.Sound
 	wrong   *audio.Sound
 	done    *audio.Sound
+	keys    []*audio.Sound
 }
 
 var (
-	once    sync.Once
-	sounds  kit
-	active  bool
-	enabled = true
+	once      sync.Once
+	sounds    kit
+	active    bool
+	enabled   = true
+	keyOn     = true
+	keyChoice int
+	keySeq    int
 )
 
 // Start builds the sounds and allows playback. Tests and headless runs never
@@ -39,12 +50,47 @@ func Start() {
 				{freq: 1046.5, at: .22, dur: .26, vol: .16},
 			}),
 		}
+		// Key switches, in the order the settings offer them: clicky,
+		// tactile, topre, linear. A file that fails to decode simply drops
+		// out, and the key falls silent rather than the app failing to open.
+		for _, name := range []string{"clicky", "tactile", "topre", "linear"} {
+			data, err := keyFiles.ReadFile("keys/" + name + ".mp3")
+			if err != nil {
+				continue
+			}
+			s, err := audio.DecodeSound(data)
+			if err != nil {
+				continue
+			}
+			sounds.keys = append(sounds.keys, s)
+		}
 	})
 	active = true
 }
 
 // SetEnabled is the settings switch. It is safe to call at any time.
 func SetEnabled(v bool) { enabled = v }
+
+// SetKeyEnabled is the typing page's own switch for the switch sound.
+func SetKeyEnabled(v bool) { keyOn = v }
+
+// SetKeyChoice picks which recording the key uses.
+func SetKeyChoice(i int) { keyChoice = i }
+
+// Key is one switch under one key. It is quieter than the answer cues and
+// varies a hair in pitch, because a key press that sounds identical every
+// time reads as a machine rather than a keyboard.
+func Key() {
+	if !active || !enabled || !keyOn || len(sounds.keys) == 0 {
+		return
+	}
+	keySeq++
+	s := sounds.keys[(keyChoice+keySeq)%len(sounds.keys)]
+	if p := s.Play(); p != nil {
+		p.SetVolume(.17)
+		p.SetSpeed(.97 + float64(keySeq%3)*.02)
+	}
+}
 
 // Correct is the two-step rise under a right answer.
 func Correct() { play(sounds.correct, 1) }

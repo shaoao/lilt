@@ -129,15 +129,21 @@ type App struct {
 
 	// The typing app: its page (0 shelf, 1 round, 2 result), the choices the
 	// next round uses, and the live state of the round on screen.
-	typingView      int
-	typingMode      int
-	typingSource    int
-	typingCount     int
-	typingScroll    ui.ScrollState
-	typingQueue     []typingItem
-	typingIdx       int
-	typingTyped     string
-	typingSeen      string
+	typingView   int
+	typingMode   int
+	typingSource int
+	typingCount  int
+	typingScroll ui.ScrollState
+	typingQueue  []typingItem
+	typingIdx    int
+	typingTyped  string
+	typingSeen   string
+	// typingPass is which repetition of the current word is being written;
+	// the settings can ask for a word three times, five times, or forever.
+	typingPass int
+	// typingSetOpen is the small settings popover on the typing page.
+	typingSetOpen   bool
+	typingSetAt     time.Time
 	typingFocus     bool
 	typingStarted   time.Time
 	typingAdvanceAt time.Time
@@ -808,6 +814,8 @@ func (a *App) View(c *ui.Context) {
 	defer a.restoreInputMethod()
 	a.frameAt = time.Now()
 	sfx.SetEnabled(a.Prog.Settings.Sound)
+	sfx.SetKeyEnabled(a.Prog.Settings.TypingKeyOn())
+	sfx.SetKeyChoice(a.Prog.Settings.TypingKey)
 	tk := a.palette(c)
 	c.SetTheme(tk.Theme())
 

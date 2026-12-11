@@ -97,6 +97,29 @@ type Settings struct {
 	TypingSourceSet bool `json:"typing_source_set,omitempty"`
 	// TypingCount is how many items one round holds.
 	TypingCount int `json:"typing_count,omitempty"`
+	// TypingKeySound plays a switch under each key. It is a pointer so a
+	// record written before the setting existed still reads as on.
+	TypingKeySound *bool `json:"typing_key_sound,omitempty"`
+	// TypingKey is which switch the sound is: 0 clicky, 1 tactile, 2 topre,
+	// 3 linear.
+	TypingKey int `json:"typing_key,omitempty"`
+	// TypingRepeat is how many times one word is written before the round
+	// moves on: 0 once, 1 three times, 2 five times, 3 without end.
+	TypingRepeat int `json:"typing_repeat,omitempty"`
+	// TypingHide is the dictation mask on a word: 0 off, 1 every letter, 2
+	// the vowels, 3 the consonants, 4 a stable random half.
+	TypingHide int `json:"typing_hide,omitempty"`
+	// TypingGloss shows the Chinese meaning under the word.
+	TypingGloss *bool `json:"typing_gloss,omitempty"`
+	// TypingNeighbours shows the words on either side of the round.
+	TypingNeighbours *bool `json:"typing_neighbours,omitempty"`
+	// TypingCase makes capitals matter: a word with a capital has to be
+	// written with that capital. Off, case is ignored as it always was.
+	TypingCase bool `json:"typing_case,omitempty"`
+	// TypingFontLatin and TypingFontCJK are the families the typing page
+	// writes its words and meanings in. Empty is the app's own font.
+	TypingFontLatin string `json:"typing_font_latin,omitempty"`
+	TypingFontCJK   string `json:"typing_font_cjk,omitempty"`
 	// LastScreen is the app the learner was in, not the page: "listening"
 	// opens 听力's shelf, anything else opens 学习. Each app has one first
 	// page, so there is nothing else to remember.
@@ -108,14 +131,44 @@ func (s Settings) DeckAutoOn() bool {
 	return s.DeckAuto == nil || *s.DeckAuto
 }
 
+// TypingKeyOn reports whether a switch sounds under each key.
+func (s Settings) TypingKeyOn() bool { return s.TypingKeySound == nil || *s.TypingKeySound }
+
+// TypingGlossOn reports whether a word's meaning is shown under it.
+func (s Settings) TypingGlossOn() bool { return s.TypingGloss == nil || *s.TypingGloss }
+
+// TypingNeighboursOn reports whether the words on either side are shown.
+func (s Settings) TypingNeighboursOn() bool {
+	return s.TypingNeighbours == nil || *s.TypingNeighbours
+}
+
+// TypingRepeatCount is how many times one word is written; -1 is without
+// end.
+func (s Settings) TypingRepeatCount() int {
+	switch s.TypingRepeat {
+	case 1:
+		return 3
+	case 2:
+		return 5
+	case 3:
+		return -1
+	}
+	return 1
+}
+
 // DefaultSettings is what a new learner starts with.
 func DefaultSettings() Settings {
 	hover := true
 	deckAuto := true
+	keySound := true
+	typingGloss := true
+	neighbours := true
 	return Settings{
 		Appearance: "system", Rate: 150, SpeakOnOpen: true, Sound: true,
 		HoverSpeak: &hover, DeckAuto: &deckAuto,
-		Goal: 20, Name: "学习者", Book: BookIntro,
+		TypingKeySound: &keySound, TypingGloss: &typingGloss,
+		TypingNeighbours: &neighbours,
+		Goal:             20, Name: "学习者", Book: BookIntro,
 		Accent: "ink", ReviewBatch: 20, DailyWords: 20, TypingCount: 10,
 	}
 }
@@ -158,6 +211,24 @@ func (s *Settings) fillDefaults() {
 	}
 	if s.TypingCount <= 0 {
 		s.TypingCount = d.TypingCount
+	}
+	if s.TypingKeySound == nil {
+		s.TypingKeySound = d.TypingKeySound
+	}
+	if s.TypingGloss == nil {
+		s.TypingGloss = d.TypingGloss
+	}
+	if s.TypingNeighbours == nil {
+		s.TypingNeighbours = d.TypingNeighbours
+	}
+	if s.TypingKey < 0 || s.TypingKey > 3 {
+		s.TypingKey = 0
+	}
+	if s.TypingRepeat < 0 || s.TypingRepeat > 3 {
+		s.TypingRepeat = 0
+	}
+	if s.TypingHide < 0 || s.TypingHide > 4 {
+		s.TypingHide = 0
 	}
 	// Sound and SpeakOnOpen default to on, and a stored false is a choice;
 	// only a record that predates them is missing them entirely.

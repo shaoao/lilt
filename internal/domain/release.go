@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.52"
+const Version = "0.1.53"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,17 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.53",
+		Date:    "2026-12-12",
+		Changes: []Change{
+			{"新功能", "打字页右下多了一枚滑杆按钮，点开是一块小面板：按键音与四种轴体、单个词循环 1 / 3 / 5 / 无限、默写模式（全部隐藏 / 隐藏元音 / 隐藏辅音 / 随机隐藏）、释义、上一个与下一个词、区分大小写、外语与中文字体，改完即存，关掉就能接着打。"},
+			{"新功能", "落键有了声音：四段机械轴录音取自 qwerty.kaiyi.cool，每敲一个字符响一次，退格也算，关掉开关就安静。"},
+			{"新功能", "「区分大小写」开着时，带大写的词必须同样大写才算对；关着与以前一样只比字母。"},
+			{"优化", "面板从按钮上方升起、按卡片的方式退场，点击别处或按 Esc 收起，焦点自动回到正在打的词。"},
+			{"优化", "底部进度旁会写明同一个词正在写第几遍：循环 3 遍时写「第 2 / 3 遍」，无限循环只写「第 2 遍」，无限时按 Enter 换下一个词。"},
+		},
+	},
 	{
 		Version: "0.1.52",
 		Date:    "2026-12-11",
