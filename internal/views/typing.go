@@ -102,6 +102,9 @@ func (a *App) typingPage(c *ui.Context, tk design.Palette) {
 	if a.typingView == 1 {
 		a.typingSettings(c, tk)
 	}
+	if a.typingView == 2 {
+		a.typingTicket(c)
+	}
 }
 
 // typingShelf is the front page: choose a mode and a source, see how the hands
@@ -540,6 +543,12 @@ func (a *App) typingRound(c *ui.Context, tk design.Palette) {
 						label += " · 第 " + itoa(a.typingPass) + " / " + itoa(n) + " 遍"
 					}
 				}
+				// What the schedule already knows about this word is a note
+				// about the round, so it rides with the progress rather than
+				// standing under the word.
+				if st := a.Prog.Card(item.Word).State; st != domain.StateNew {
+					label += " · " + typingStateLabel(st)
+				}
 				text(c, label, design.SizeCaption, 500, tk.Faint)
 				ui.Spacer(c).Grow(1)
 				live := "输入即开始"
@@ -648,9 +657,19 @@ func (a *App) typingStage(c *ui.Context, tk design.Palette, item typingItem) {
 		a.typingTypedLine(c, tk, 42)
 	default:
 		if a.Prog.Settings.TypingHide > 0 {
-			a.typingMaskedTarget(c, tk, item.Answer, 56)
+			size := a.typingWordSize()
+			// A masked word is also the hint: resting the pointer on it shows
+			// the whole answer, and the mask comes back the moment it leaves.
+			box := ui.Box(c).PaddingX(22).PaddingY(2)
+			box.Children(func() {
+				if a.Prog.Settings.TypingPeekOn() && box.Hovered() {
+					a.typingTarget(c, tk, item.Answer, size)
+				} else {
+					a.typingMaskedTarget(c, tk, item.Answer, size)
+				}
+			})
 		} else {
-			a.typingTarget(c, tk, item.Answer, 56)
+			a.typingTarget(c, tk, item.Answer, a.typingWordSize())
 		}
 		ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
 			if _, clicked := speakerButton(c, tk, 26); clicked {
@@ -665,18 +684,13 @@ func (a *App) typingStage(c *ui.Context, tk design.Palette, item typingItem) {
 			}
 		})
 		if a.Prog.Settings.TypingGlossOn() && item.Prompt != "" {
-			a.cjkText(c, item.Prompt, design.SizeCallout, 400, tk.Muted).
+			a.cjkText(c, item.Prompt, a.typingGlossSize(), 400, tk.Muted).
 				FillWidth().MaxLines(2).TextAlign(ui.Center)
 		}
 	}
-	// A word the schedule already knows is marked here too, so the keyboard
-	// app shows its place in the learner's history instead of acting as a
-	// separate island.
-	if item.Word != "" {
-		if st := a.Prog.Card(item.Word).State; st != domain.StateNew {
-			text(c, typingStateLabel(st), design.SizeMicro, 500, tk.Faint)
-		}
-	}
+	// Where the word stands in the schedule is a note about the round rather
+	// than about the word: it sits with the progress line at the bottom, so
+	// the middle of the page belongs to the word alone.
 }
 
 // typingTarget is the word or sentence as the hands are writing it. Every
@@ -723,7 +737,7 @@ func (a *App) typingTarget(c *ui.Context, tk design.Palette, answer string, size
 }
 
 // typingMaskedTarget is the word in dictation: the letters the setting hides
-// are dots until the hand reaches them, and a written letter takes the
+// are underlines until the hand reaches them, and a written letter takes the
 // answer's place so the mask fills in as the word is written.
 func (a *App) typingMaskedTarget(c *ui.Context, tk design.Palette, answer string, size float32) {
 	typed := []rune(a.typingTyped)
@@ -750,11 +764,11 @@ func (a *App) typingMaskedTarget(c *ui.Context, tk design.Palette, answer string
 					case pos == len(typed):
 						col = tk.Text
 						if hidden {
-							show = "·"
+							show = "_"
 						}
 					default:
 						if hidden {
-							show = "·"
+							show = "_"
 						}
 					}
 					el := a.latinText(c, show, size, 600, col)
@@ -795,6 +809,23 @@ func (a *App) typingHidden(ch rune, pos int, word string) bool {
 		return (h+pos*7)%2 == 0
 	}
 	return false
+}
+
+// typingWordSize is the size the word is drawn at; a record from before the
+// size existed, or a zero left by a test, gets the page's own.
+func (a *App) typingWordSize() float32 {
+	if n := a.Prog.Settings.TypingWordSize; n > 0 {
+		return float32(n)
+	}
+	return 56
+}
+
+// typingGlossSize is the same for the Chinese meaning.
+func (a *App) typingGlossSize() float32 {
+	if n := a.Prog.Settings.TypingGlossSize; n > 0 {
+		return float32(n)
+	}
+	return design.SizeCallout
 }
 
 // latinText writes a word in the family the learner chose for foreign text.
@@ -1046,6 +1077,12 @@ func (a *App) typingResult(c *ui.Context, tk design.Palette) {
 						a.typingStartWords(a.typingRunWrong, a.typingMode)
 					}
 				}
+				if _, clicked := tagButton(c, tk, "type-share",
+					"分享卡", lucide.Ticket()); clicked {
+					a.typingCardAt = time.Now()
+					a.typingCardOpen = true
+					c.Invalidate()
+				}
 				if _, clicked := tagButton(c, tk, "type-home", "回到打字", lucide.ChevronLeft()); clicked {
 					a.typingView = 0
 				}
@@ -1062,6 +1099,140 @@ func (a *App) typingResultStat(c *ui.Context, tk design.Palette, label, value st
 	box.Children(func() {
 		text(c, label, design.SizeMicro, 500, tk.Faint)
 		text(c, value, design.SizeBody, 650, tk.Text)
+	})
+}
+
+// The share card is printed on one cream, in both appearances: a ticket is an
+// object a learner keeps, not a panel that follows the theme.
+var (
+	ticketPaper = ui.RGB(0xF7, 0xEF, 0xDF)
+	ticketInk   = ui.RGB(0x2C, 0x25, 0x1B)
+	ticketMuted = ui.RGB(0x8B, 0x7B, 0x62)
+	ticketLine  = ui.RGB(0xDB, 0xCA, 0xA7)
+	ticketStamp = ui.RGB(0xB4, 0x46, 0x2F)
+)
+
+// typingTicket raises the round's share card: a paper ticket with the speed
+// as its fare, a perforated tear line, a dotted edge and a stamp. It is a
+// still, not a screenshot; a learner reads it the way they read a receipt.
+func (a *App) typingTicket(c *ui.Context) {
+	ui.DialogBase(c, &a.typingCardOpen, func(back, panel ui.Element) {
+		back.Background(ui.RGBA(0, 0, 0, .42))
+		k := windowIn(a.typingCardAt, time.Time{}, false)
+		panel.Width(512).Radius(18).
+			Background(ticketPaper).
+			Border(1, ticketLine).
+			Shadow(0, 30, 80, -20, ui.RGBA(0, 0, 0, .45)).
+			Opacity(k).
+			Translate(0, 20*(1-k)).
+			Scale(.97+.03*k, .97+.03*k)
+		panel.Transition(design.ExitTransition(design.CardPose))
+		if k < 1 {
+			c.Invalidate()
+		}
+		panel.Children(func() {
+			a.typingTicketBody(c)
+		})
+	})
+}
+
+// typingTicketBody is the printed side of the card: a dotted edge, a printed
+// frame, the fare in big figures, and the stamp pressed over the corner.
+func (a *App) typingTicketBody(c *ui.Context) {
+	serial := len(a.Prog.TypingRuns())
+	spent := time.Duration(a.typingRunSecs * float64(time.Second))
+	ui.Column(c).FillWidth().Padding(16).Gap(10).Children(func() {
+		ticketDots(c, 34)
+		frame := ui.Column(c).FillWidth().Radius(10).
+			Border(1, withAlpha(ticketLine, .8)).
+			Padding(16, 18, 14, 18).Gap(12)
+		frame.Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				text(c, "L I L T", 11, 700, ticketInk)
+				text(c, " · 打 字 票", 11, 500, ticketMuted)
+				ui.Spacer(c).Grow(1)
+				text(c, "NO. "+fmt.Sprintf("%04d", serial), 11, 500, ticketMuted)
+			})
+			ticketRule(c)
+			ui.Row(c).FillWidth().AlignItems(ui.End).Gap(18).Children(func() {
+				ui.Column(c).Gap(2).Children(func() {
+					text(c, itoa(int(math.Round(a.typingRunWPM))), 64, 700, ticketInk).
+						Font("Georgia")
+					text(c, "WPM · 每分钟词数", 10, 500, ticketMuted)
+				})
+				ui.Spacer(c).Grow(1)
+				ticketTear(c)
+				ui.Column(c).Width(196).Gap(7).Children(func() {
+					ticketStat(c, "首次正确率", itoa(int(math.Round(a.typingRunAcc)))+"%")
+					ticketStat(c, "字符", itoa(a.typingRunChars))
+					ticketStat(c, "词数", itoa(a.typingIdx))
+					ticketStat(c, "用时", clockSpan(spent))
+				})
+			})
+			ticketRule(c)
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Gap(3).Children(func() {
+					text(c, time.Now().Format("2006.01.02  15:04"), 11, 500, ticketMuted)
+					text(c, typingModeTitles[a.typingMode]+" · "+typingSourceTitles[a.typingSource],
+						11, 500, ticketMuted)
+					text(c, "凭此票，向明天的自己兑换更快的十指。", 10, 400, ticketMuted).
+						Font("Georgia")
+				})
+				ui.Spacer(c).Grow(1)
+				ticketMark(c)
+			})
+		})
+		ticketDots(c, 34)
+	})
+}
+
+// ticketRule is the dashed helping the eye across the paper.
+func ticketRule(c *ui.Context) {
+	ui.Row(c).FillWidth().Gap(4).Children(func() {
+		for i := 0; i < 40; i++ {
+			ui.Box(c).Height(1).Grow(1).Basis(0).Background(ticketLine)
+		}
+	})
+}
+
+// ticketDots is the printed edge of the ticket.
+func ticketDots(c *ui.Context, n int) {
+	ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Children(func() {
+		for i := 0; i < n; i++ {
+			ui.Box(c).Size(3, 3).Radius(1.5).Background(ticketLine)
+		}
+	})
+}
+
+// ticketTear is the perforation the ticket is meant to be torn along.
+func ticketTear(c *ui.Context) {
+	ui.Column(c).Gap(4).Children(func() {
+		for i := 0; i < 9; i++ {
+			ui.Box(c).Width(1).Height(4).Background(ticketLine)
+		}
+	})
+}
+
+// ticketStat is one line of small print on the card.
+func ticketStat(c *ui.Context, label, value string) {
+	ui.Row(c).FillWidth().AlignItems(ui.End).Children(func() {
+		text(c, label, 10, 500, ticketMuted)
+		ui.Spacer(c).Grow(1)
+		text(c, value, 14, 600, ticketInk).Font("Georgia")
+	})
+}
+
+// ticketMark is the stamp in the corner: round, a little off the square and
+// hanging over the printed frame, the way a mark pressed by hand lands.
+func ticketMark(c *ui.Context) {
+	ring := ui.Box(c).Size(64, 64).Radius(32).Center().Shrink(0).
+		Border(1.5, withAlpha(ticketStamp, .8)).Rotate(-11).Translate(6, 7)
+	ring.Children(func() {
+		ui.Column(c).AlignItems(ui.Center).Gap(2).Children(func() {
+			text(c, "LILT", 10, 700, ticketStamp)
+			ui.Box(c).Width(24).Height(1).Background(withAlpha(ticketStamp, .6))
+			text(c, "已 练", 9, 500, ticketStamp)
+		})
 	})
 }
 
@@ -1177,6 +1348,7 @@ func (a *App) DebugTypeAuto() {
 
 // typingStart builds a round from the current choices and opens it.
 func (a *App) typingStart() {
+	a.typingCardOpen = false
 	a.typingBegin(a.typingItems())
 }
 
@@ -1708,6 +1880,7 @@ func (a *App) typingFinish() {
 // saved: a half-typed sentence is not a sitting worth keeping.
 func (a *App) typingBack() {
 	a.typingListOpen, a.typingListClosing = false, false
+	a.typingCardOpen = false
 	if a.typingView != 0 {
 		a.typingView = 0
 		a.typingAdvanceAt = time.Time{}
@@ -2123,11 +2296,20 @@ func (a *App) typingSettingsBody(c *ui.Context, tk design.Palette) {
 			s.TypingHide = v + 1
 			a.save()
 		}
+		// The hint belongs to the drill it softens, so it only appears while
+		// a mask is on.
+		a.typingToggle(c, tk, "tspeek", "悬浮看答案", s.TypingPeekOn(), func(v bool) {
+			s.TypingPeek = &v
+			a.save()
+			c.Invalidate()
+		})
 	}
 
 	ui.Box(c).FillWidth().Height(1).Background(tk.Border)
-	a.typingFontRow(c, tk, "外语字体", &s.TypingFontLatin, typingLatinFonts)
-	a.typingFontRow(c, tk, "中文字体", &s.TypingFontCJK, typingCJKFonts)
+	a.typingFontRow(c, tk, "外语字体", &s.TypingFontLatin, typingLatinFonts,
+		&s.TypingWordSize, 30, 96)
+	a.typingFontRow(c, tk, "中文字体", &s.TypingFontCJK, typingCJKFonts,
+		&s.TypingGlossSize, 10, 26)
 }
 
 // typingToggle is one row of the panel: a label, and the two-state control
@@ -2147,10 +2329,13 @@ func (a *App) typingToggle(c *ui.Context, tk design.Palette, key, label string,
 	})
 }
 
-// typingFontRow is the font choice without a browser: the two arrows step
-// through a short list, and the name in the middle is the current one.
+// typingFontRow is the font choice without a browser: a slider for the size
+// at a glance, then the two arrows that step through a short list of faces
+// the system keeps installed. The size and the face share the row, because
+// neither means much without the other and two rows would read as two
+// unrelated settings.
 func (a *App) typingFontRow(c *ui.Context, tk design.Palette, label string,
-	value *string, choices []string) {
+	value *string, choices []string, size *int, lo, hi int) {
 	idx := 0
 	for i, f := range choices {
 		if f == *value {
@@ -2163,14 +2348,25 @@ func (a *App) typingFontRow(c *ui.Context, tk design.Palette, label string,
 		name = "系统默认"
 	}
 	ui.Row(c).FillWidth().Height(30).AlignItems(ui.Center).Gap(5).Children(func() {
-		text(c, label, design.SizeCallout, 500, tk.Text)
-		ui.Spacer(c).Grow(1)
+		text(c, label, design.SizeCallout, 500, tk.Text).Width(60).Shrink(0)
+		px := float64(*size)
+		ui.Slider(c, &px, float64(lo), float64(hi)).Grow(1).Basis(0)
+		if n := int(math.Round(px)); n != *size {
+			*size = n
+			// A drag changes the value on every frame, and every write
+			// marshals the whole record: the size is kept in memory at once
+			// and written when the hand has stopped moving.
+			a.saveSoon(c)
+			c.Invalidate()
+		}
+		text(c, itoa(*size), design.SizeMicro, 500, tk.Faint).Width(20).
+			TextAlign(ui.End)
 		if _, clicked := iconButton(c, tk, lucide.ChevronLeft(), 13, 24, tk.Muted); clicked {
 			*value = choices[(idx-1+len(choices))%len(choices)]
 			a.save()
 			c.Invalidate()
 		}
-		ui.Box(c).Width(108).Height(24).Center().Children(func() {
+		ui.Box(c).Width(74).Height(24).Center().Children(func() {
 			text(c, name, design.SizeCaption, 500, tk.Muted).MaxLines(1).Ellipsis("…")
 		})
 		if _, clicked := iconButton(c, tk, lucide.ChevronRight(), 13, 24, tk.Muted); clicked {

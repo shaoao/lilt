@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.53"
+const Version = "0.1.54"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,18 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.54",
+		Date:    "2026-12-12",
+		Changes: []Change{
+			{"修复", "按键音之前几乎听不见：四段录音本身很轻，播放时又被压低，两下叠加就成了静音。现在每段都先归一到同一响度再播，敲一个字符响一下。"},
+			{"新功能", "字体行改成「字号滑杆 + 字体切换」同在一行：外语字体 56、中文字体 15 各自可调，拖动即时生效，松手才写盘。"},
+			{"新功能", "默写模式默认关闭；开启后隐藏的字母改用下划线 `_` 表示，比圆点更像空格子。"},
+			{"新功能", "默写开启时多一个「悬浮看答案」：鼠标停在单词上显示完整答案，移开立刻恢复遮挡，卡住时不必关掉整个模式。"},
+			{"优化", "「学习中 / 复习中」不再挂在单词下面，而是跟着底部进度行走，页面中央只留单词本身。"},
+			{"新功能", "结果页多了一张「分享卡」：奶油纸质、点状印花边、印刷内框、虚线撕裂线、手落印章与编号，把这一组的速度、正确率、字符与用时印成一张票。"},
+		},
+	},
 	{
 		Version: "0.1.53",
 		Date:    "2026-12-12",

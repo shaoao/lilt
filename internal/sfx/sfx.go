@@ -6,7 +6,9 @@
 package sfx
 
 import (
+	"bytes"
 	"embed"
+	"io"
 	"math"
 	"sync"
 
@@ -58,7 +60,7 @@ func Start() {
 			if err != nil {
 				continue
 			}
-			s, err := audio.DecodeSound(data)
+			s, err := loadKey(data)
 			if err != nil {
 				continue
 			}
@@ -77,6 +79,69 @@ func SetKeyEnabled(v bool) { keyOn = v }
 // SetKeyChoice picks which recording the key uses.
 func SetKeyChoice(i int) { keyChoice = i }
 
+// loadKey decodes one switch recording and brings it up to a usable level.
+// The files are recorded quietly — a peak around 0.1 — so at the volume a
+// key should play, they were inaudible; normalising puts every switch on the
+// same footing instead of making the choice a choice of loudness.
+func loadKey(data []byte) (*audio.Sound, error) {
+	samples, channels, rate, err := keySamples(data)
+	if err != nil {
+		return nil, err
+	}
+	return audio.NewSound(rate, channels, samples), nil
+}
+
+// keySamples decodes a recording, normalised to a peak of .9.
+func keySamples(data []byte) ([]float32, int, int, error) {
+	d, _, err := audio.NewDecoder(bytes.NewReader(data))
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	channels := min(d.Channels(), 2)
+	if channels < 1 || d.SampleRate() <= 0 {
+		return nil, 0, 0, audio.ErrFormat
+	}
+	var samples []float32
+	buf := make([]float32, 4096/channels*channels)
+	for {
+		n, err := d.Read(buf)
+		n -= n % channels
+		samples = append(samples, buf[:n]...)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, 0, 0, err
+		}
+		if n == 0 {
+			return nil, 0, 0, io.ErrNoProgress
+		}
+	}
+	normalize(samples, .9)
+	return samples, channels, d.SampleRate(), nil
+}
+
+// normalize scales samples so their loudest moment is target.
+func normalize(samples []float32, target float32) {
+	if peak := peakOf(samples); peak > 0 {
+		scale := target / peak
+		for i := range samples {
+			samples[i] *= scale
+		}
+	}
+}
+
+// peakOf is the largest absolute sample.
+func peakOf(samples []float32) float32 {
+	peak := float32(0)
+	for _, v := range samples {
+		if a := float32(math.Abs(float64(v))); a > peak {
+			peak = a
+		}
+	}
+	return peak
+}
+
 // Key is one switch under one key. It is quieter than the answer cues and
 // varies a hair in pitch, because a key press that sounds identical every
 // time reads as a machine rather than a keyboard.
@@ -87,7 +152,7 @@ func Key() {
 	keySeq++
 	s := sounds.keys[(keyChoice+keySeq)%len(sounds.keys)]
 	if p := s.Play(); p != nil {
-		p.SetVolume(.17)
+		p.SetVolume(.55)
 		p.SetSpeed(.97 + float64(keySeq%3)*.02)
 	}
 }

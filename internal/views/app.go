@@ -142,8 +142,12 @@ type App struct {
 	// the settings can ask for a word three times, five times, or forever.
 	typingPass int
 	// typingSetOpen is the small settings popover on the typing page.
-	typingSetOpen   bool
-	typingSetAt     time.Time
+	typingSetOpen bool
+	typingSetAt   time.Time
+	// typingCardOpen is the result's share card: a ticket of the round,
+	// raised over the page.
+	typingCardOpen  bool
+	typingCardAt    time.Time
 	typingFocus     bool
 	typingStarted   time.Time
 	typingAdvanceAt time.Time

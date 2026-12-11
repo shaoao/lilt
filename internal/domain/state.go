@@ -120,6 +120,13 @@ type Settings struct {
 	// writes its words and meanings in. Empty is the app's own font.
 	TypingFontLatin string `json:"typing_font_latin,omitempty"`
 	TypingFontCJK   string `json:"typing_font_cjk,omitempty"`
+	// TypingWordSize and TypingGlossSize are the sizes the word and its
+	// meaning are drawn at. Zero is the page's own default.
+	TypingWordSize  int `json:"typing_word_size,omitempty"`
+	TypingGlossSize int `json:"typing_gloss_size,omitempty"`
+	// TypingPeek shows the whole answer while the pointer rests on a masked
+	// word, which is the hint a learner who is stuck wants.
+	TypingPeek *bool `json:"typing_peek,omitempty"`
 	// LastScreen is the app the learner was in, not the page: "listening"
 	// opens 听力's shelf, anything else opens 学习. Each app has one first
 	// page, so there is nothing else to remember.
@@ -142,6 +149,9 @@ func (s Settings) TypingNeighboursOn() bool {
 	return s.TypingNeighbours == nil || *s.TypingNeighbours
 }
 
+// TypingPeekOn reports whether resting on a masked word shows the answer.
+func (s Settings) TypingPeekOn() bool { return s.TypingPeek != nil && *s.TypingPeek }
+
 // TypingRepeatCount is how many times one word is written; -1 is without
 // end.
 func (s Settings) TypingRepeatCount() int {
@@ -163,12 +173,14 @@ func DefaultSettings() Settings {
 	keySound := true
 	typingGloss := true
 	neighbours := true
+	peek := false
 	return Settings{
 		Appearance: "system", Rate: 150, SpeakOnOpen: true, Sound: true,
 		HoverSpeak: &hover, DeckAuto: &deckAuto,
 		TypingKeySound: &keySound, TypingGloss: &typingGloss,
-		TypingNeighbours: &neighbours,
-		Goal:             20, Name: "学习者", Book: BookIntro,
+		TypingNeighbours: &neighbours, TypingPeek: &peek,
+		TypingWordSize: 56, TypingGlossSize: 15,
+		Goal: 20, Name: "学习者", Book: BookIntro,
 		Accent: "ink", ReviewBatch: 20, DailyWords: 20, TypingCount: 10,
 	}
 }
@@ -220,6 +232,23 @@ func (s *Settings) fillDefaults() {
 	}
 	if s.TypingNeighbours == nil {
 		s.TypingNeighbours = d.TypingNeighbours
+	}
+	if s.TypingPeek == nil {
+		// The hint is off until asked for: a word that reveals itself on the
+		// way past the mouse would make the drill pointless.
+		s.TypingPeek = d.TypingPeek
+	}
+	if s.TypingWordSize == 0 {
+		s.TypingWordSize = d.TypingWordSize
+	}
+	if s.TypingGlossSize == 0 {
+		s.TypingGlossSize = d.TypingGlossSize
+	}
+	if s.TypingWordSize < 30 || s.TypingWordSize > 96 {
+		s.TypingWordSize = d.TypingWordSize
+	}
+	if s.TypingGlossSize < 10 || s.TypingGlossSize > 26 {
+		s.TypingGlossSize = d.TypingGlossSize
 	}
 	if s.TypingKey < 0 || s.TypingKey > 3 {
 		s.TypingKey = 0
