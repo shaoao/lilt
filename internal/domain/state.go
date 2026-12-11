@@ -133,6 +133,10 @@ type Settings struct {
 	LastScreen string `json:"last_screen,omitempty"`
 }
 
+// typingKeyCount mirrors the switch recordings internal/sfx carries; a
+// stored index outside it is from a build with a shorter list.
+const typingKeyCount = 14
+
 // DeckAutoOn reports whether the review deck turns itself.
 func (s Settings) DeckAutoOn() bool {
 	return s.DeckAuto == nil || *s.DeckAuto
@@ -250,7 +254,7 @@ func (s *Settings) fillDefaults() {
 	if s.TypingGlossSize < 10 || s.TypingGlossSize > 26 {
 		s.TypingGlossSize = d.TypingGlossSize
 	}
-	if s.TypingKey < 0 || s.TypingKey > 3 {
+	if s.TypingKey < 0 || s.TypingKey >= typingKeyCount {
 		s.TypingKey = 0
 	}
 	if s.TypingRepeat < 0 || s.TypingRepeat > 3 {

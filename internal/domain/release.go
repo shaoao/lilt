@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.54"
+const Version = "0.1.55"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,16 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.55",
+		Date:    "2026-12-12",
+		Changes: []Change{
+			{"修复", "按键音整套重做：从 qwerty.kaiyi.cool 取来全部 14 段真实轴体录音（Default、Alpacas、Buckling Spring、Cherry MX Blacks / Blues / Browns、Gateron、Holy Pandas、Kailh Box Navies、NovelKeys Creams、SKCM Blue Alps、Topre、Turquoise Tealios），统一归一化响度后内嵌；只播你选中的那一段，并多了一枚「试听」，不再受全局音效开关牵连。"},
+			{"优化", "默写时没写到的字母画成一条条等高的横线，笔直对齐、间距一致，当前要写的那格更亮；写完一个字母，横线就换成那个字母。"},
+			{"优化", "打错一个字母不再让整行停在红色：单词短促抖一下，随即清空，从第一个字母重新写；底部提示「打错一个字母，从第一个字母重新写」。"},
+			{"优化", "「本组词」打开时自动滚到正在打的这个词，并把它的行居中，不用再从第一个往下找。"},
+		},
+	},
 	{
 		Version: "0.1.54",
 		Date:    "2026-12-12",

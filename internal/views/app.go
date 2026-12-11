@@ -146,8 +146,13 @@ type App struct {
 	typingSetAt   time.Time
 	// typingCardOpen is the result's share card: a ticket of the round,
 	// raised over the page.
-	typingCardOpen  bool
-	typingCardAt    time.Time
+	typingCardOpen bool
+	typingCardAt   time.Time
+	// typingShakeAt and typingClearAt are one mistake's two beats: the word
+	// gives a short shake, then the line is emptied so it can be written
+	// again from its first letter.
+	typingShakeAt   time.Time
+	typingClearAt   time.Time
 	typingFocus     bool
 	typingStarted   time.Time
 	typingAdvanceAt time.Time
@@ -160,8 +165,11 @@ type App struct {
 	// on screen for its own duration, so the close is a motion, not a cut.
 	typingListOpen    bool
 	typingListClosing bool
-	typingListAt      time.Time
-	typingListCloseAt time.Time
+	// typingListScrolled says the list has already found the current word;
+	// it is set on the first frame the sheet draws.
+	typingListScrolled bool
+	typingListAt       time.Time
+	typingListCloseAt  time.Time
 	// typingListFrames counts the frames the retreat has been drawn for. A
 	// frame that takes longer than the retreat itself must not skip it.
 	typingListFrames int

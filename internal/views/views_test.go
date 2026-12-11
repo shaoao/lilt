@@ -1706,8 +1706,13 @@ func TestTypingKeepsTheWordsItMissed(t *testing.T) {
 	first := a.typingQueue[0]
 	tt.Type("Ω")
 	tt.Frame()
-	tt.Key(0, ui.KeyBackspace)
+	// A wrong letter shakes the word and then empties the line, so the word
+	// has to be written again from its first letter.
+	time.Sleep(typingMissBeat + 40*time.Millisecond)
 	tt.Frame()
+	if a.typingTyped != "" {
+		t.Fatalf("the line still holds %q after a mistake", a.typingTyped)
+	}
 	tt.Type(first.Answer)
 	tt.Frame()
 	time.Sleep(260 * time.Millisecond)

@@ -488,6 +488,15 @@ func (a *App) typingRound(c *ui.Context, tk design.Palette) {
 		c.Invalidate()
 		return
 	}
+	if !a.typingClearAt.IsZero() && now.After(a.typingClearAt) {
+		// The shake has played: start the word over from an empty line.
+		a.typingTyped, a.typingSeen = "", ""
+		a.typingShakeAt, a.typingClearAt = time.Time{}, time.Time{}
+		a.typingFocus = true
+		a.typingHint = "打错一个字母，从第一个字母重新写"
+		a.typingHintAt = now
+		c.Invalidate()
+	}
 	item := a.typingQueue[a.typingIdx]
 	total := len(a.typingQueue)
 	if a.typingAuto && a.typingAdvanceAt.IsZero() {
@@ -656,21 +665,33 @@ func (a *App) typingStage(c *ui.Context, tk design.Palette, item typingItem) {
 		}
 		a.typingTypedLine(c, tk, 42)
 	default:
-		if a.Prog.Settings.TypingHide > 0 {
-			size := a.typingWordSize()
-			// A masked word is also the hint: resting the pointer on it shows
-			// the whole answer, and the mask comes back the moment it leaves.
-			box := ui.Box(c).PaddingX(22).PaddingY(2)
-			box.Children(func() {
-				if a.Prog.Settings.TypingPeekOn() && box.Hovered() {
-					a.typingTarget(c, tk, item.Answer, size)
-				} else {
-					a.typingMaskedTarget(c, tk, item.Answer, size)
-				}
-			})
-		} else {
-			a.typingTarget(c, tk, item.Answer, a.typingWordSize())
+		word := ui.Box(c)
+		// A mistake shakes the word itself, decaying over the beat before
+		// the line is cleared: the eye is told what happened, and the hand
+		// is given its place back.
+		if !a.typingShakeAt.IsZero() {
+			if t := float32(time.Since(a.typingShakeAt)) / float32(typingMissBeat); t < 1 {
+				word.Translate(float32(math.Sin(float64(t)*26))*6*(1-t), 0)
+				c.Invalidate()
+			} else {
+				a.typingShakeAt = time.Time{}
+			}
 		}
+		word.Children(func() {
+			if a.Prog.Settings.TypingHide > 0 {
+				size := a.typingWordSize()
+				box := ui.Box(c).PaddingX(22).PaddingY(2)
+				box.Children(func() {
+					if a.Prog.Settings.TypingPeekOn() && box.Hovered() {
+						a.typingTarget(c, tk, item.Answer, size)
+					} else {
+						a.typingMaskedTarget(c, tk, item.Answer, size)
+					}
+				})
+			} else {
+				a.typingTarget(c, tk, item.Answer, a.typingWordSize())
+			}
+		})
 		ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
 			if _, clicked := speakerButton(c, tk, 26); clicked {
 				a.say(item.Say)
@@ -749,7 +770,25 @@ func (a *App) typingMaskedTarget(c *ui.Context, tk design.Palette, answer string
 			ui.Row(c).AlignItems(ui.Baseline).Gap(size * 0.04).Children(func() {
 				for _, ch := range token {
 					hidden := a.typingHidden(ch, pos, answer)
-					show := string(ch)
+					if hidden && pos >= len(typed) {
+						// A hidden letter nothing has reached yet is a bar on
+						// the baseline, not an underscore glyph: glyphs sit at
+						// different heights in a proportional font, while bars
+						// make one straight line.
+						bar := withAlpha(tk.Muted, .45)
+						if pos == len(typed) {
+							bar = tk.Text
+						}
+						slot := ui.Box(c).Width(size * .60).Height(size * .96).
+							Row().AlignItems(ui.End).Justify(ui.Center).Shrink(0)
+						slot.Children(func() {
+							ui.Box(c).Width(size * .52).Height(size * .055).
+								Radius(size * .03).Background(bar).
+								MarginBottom(size * .16)
+						})
+						pos++
+						continue
+					}
 					col := tk.Muted
 					switch {
 					case pos < len(typed):
@@ -758,18 +797,12 @@ func (a *App) typingMaskedTarget(c *ui.Context, tk design.Palette, answer string
 						} else {
 							col = tk.Error
 						}
-						if hidden {
-							show = string(typed[pos])
-						}
 					case pos == len(typed):
 						col = tk.Text
-						if hidden {
-							show = "_"
-						}
-					default:
-						if hidden {
-							show = "_"
-						}
+					}
+					show := string(ch)
+					if hidden {
+						show = string(typed[pos])
 					}
 					el := a.latinText(c, show, size, 600, col)
 					el.TextColor(el.AnimateColor("ink", col, typingSpring))
@@ -878,6 +911,11 @@ var typingSpring = ui.Animation{Spring: ui.SpringOptions{
 // typingFade is the motion between prompts: a soft, fully eased dissolve.
 // Nothing travels, so the eye is never asked to track a word across the page.
 var typingFade = ui.Animation{Duration: 260 * time.Millisecond}
+
+// typingMissBeat is how long one mistake is shown: the word shakes for it,
+// then the line empties. Long enough to read, short enough that the retry
+// does not feel like a wait.
+const typingMissBeat = 420 * time.Millisecond
 
 // typingNeighbour is one side of the top band. It is a small card rather than
 // a bare word: the word itself and what it means, with the arrow on the
@@ -1404,6 +1442,7 @@ func (a *App) typingBegin(items []typingItem) {
 	a.typingPass = 1
 	a.typingSetOpen = false
 	a.typingTyped, a.typingSeen = "", ""
+	a.typingShakeAt, a.typingClearAt = time.Time{}, time.Time{}
 	a.typingFocus = true
 	a.typingStarted = time.Time{}
 	a.typingAdvanceAt = time.Time{}
@@ -1690,6 +1729,12 @@ func (a *App) typingFeed(answer string) {
 	if a.typingTyped == a.typingSeen {
 		return
 	}
+	if !a.typingClearAt.IsZero() {
+		// A mistake is being shown: the line is about to be emptied, so
+		// anything typed during the shake is not judged as a new attempt.
+		a.typingSeen = a.typingTyped
+		return
+	}
 	oldR := []rune(a.typingSeen)
 	newR := []rune(a.typingTyped)
 	target := []rune(answer)
@@ -1717,6 +1762,13 @@ func (a *App) typingFeed(answer string) {
 					if a.Prog.Settings.Sound {
 						sfx.Wrong()
 					}
+				}
+				// One wrong letter ends the attempt: the word gives a short
+				// shake, then the line is emptied for a fresh try rather
+				// than letting the rest of the word be typed over it.
+				if a.typingClearAt.IsZero() {
+					a.typingShakeAt = time.Now()
+					a.typingClearAt = time.Now().Add(typingMissBeat)
 				}
 			}
 			if a.typingRunKeys == nil {
@@ -1797,6 +1849,7 @@ func (a *App) typingAdvance(c *ui.Context, force bool) {
 		if n := a.Prog.Settings.TypingRepeatCount(); n < 0 || a.typingPass < n {
 			a.typingPass++
 			a.typingTyped, a.typingSeen = "", ""
+			a.typingShakeAt, a.typingClearAt = time.Time{}, time.Time{}
 			a.typingFocus = true
 			a.typingAdvanceAt = time.Time{}
 			a.typingItemErr = false
@@ -1810,6 +1863,7 @@ func (a *App) typingAdvance(c *ui.Context, force bool) {
 	a.typingTyped, a.typingSeen = "", ""
 	a.typingFocus = true
 	a.typingAdvanceAt = time.Time{}
+	a.typingShakeAt, a.typingClearAt = time.Time{}, time.Time{}
 	a.typingItemErr = false
 	a.typingHint = ""
 	if a.typingIdx >= len(a.typingQueue) {
@@ -1897,6 +1951,7 @@ func (a *App) typingOpenList(c *ui.Context) {
 	a.typingListClosing = false
 	a.typingListAt = time.Now()
 	a.typingListFrames = 0
+	a.typingListScrolled = false
 	a.typingListScroll.Y = 0
 	c.Invalidate()
 }
@@ -2036,6 +2091,14 @@ func (a *App) typingWordsRow(c *ui.Context, tk design.Palette, i int, item typin
 	}
 	row.Background(row.AnimateColor("bg", bg, design.Cross))
 	pressPose(row)
+	// The sheet opens on the word being typed rather than at the top of the
+	// sitting: the current row is the only one a learner is looking for.
+	if cur && !a.typingListScrolled {
+		row.ScrollIntoView(ui.ScrollIntoViewOptions{
+			Block: ui.ScrollCenter, Animation: &ui.Smooth,
+		})
+		a.typingListScrolled = true
+	}
 	typingRowIn(c, row, a.typingListAt, i, a.typingListClosing)
 	if row.Clicked() {
 		a.say(item.Say)
@@ -2251,11 +2314,34 @@ func (a *App) typingSettingsBody(c *ui.Context, tk design.Palette) {
 		c.Invalidate()
 	})
 	if s.TypingKeyOn() {
-		if v, ok := choiceRow(c, tk, "tswitch",
-			[]string{"青轴", "茶轴", "静电容", "红轴"}, s.TypingKey); ok {
-			s.TypingKey = v
-			a.save()
+		names := sfx.KeyNames()
+		chosen := s.TypingKey
+		if chosen < 0 || chosen >= len(names) {
+			chosen = 0
 		}
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			picked := names[chosen]
+			ui.Select(c, &picked, names).Grow(1).Basis(0)
+			if picked != names[chosen] {
+				next := 0
+				for i, n := range names {
+					if n == picked {
+						next = i
+						break
+					}
+				}
+				s.TypingKey = next
+				a.save()
+				// Picking a switch plays it once, so the choice is heard
+				// rather than read.
+				sfx.SetKeyChoice(next)
+				sfx.Preview()
+			}
+			if _, clicked := tagButton(c, tk, "tskeypreview", "试听", lucide.Volume2()); clicked {
+				sfx.SetKeyChoice(s.TypingKey)
+				sfx.Preview()
+			}
+		})
 	}
 	a.typingToggle(c, tk, "tsgloss", "释义", s.TypingGlossOn(), func(v bool) {
 		s.TypingGloss = &v

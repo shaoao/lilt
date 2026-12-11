@@ -149,13 +149,13 @@ go run .
 
 第三个应用：把认识的词用键盘写出来，练的是手速与拼写，不参与 FSRS 判分（写对的词只记一次复习）。三种模式——看中文打英文、照着句子打、听一个词再写下来；词来自本课、当前词书或到期复习。
 
-右下角的滑杆按钮打开一块小面板，改完立刻生效、关掉就能接着打：按键音（青轴 / 茶轴 / 静电容 / 红轴，也可以整个关掉）、单个词循环 1 / 3 / 5 / 无限、默写模式（全部隐藏 / 隐藏元音 / 隐藏辅音 / 随机隐藏，默认关闭）、释义、上一个与下一个词、区分大小写（开着时大写必须同样大写）、外语与中文字体及其字号——字号滑杆与字体切换同在一行。
+右下角的滑杆按钮打开一块小面板，改完立刻生效、关掉就能接着打：按键音（14 种真实轴体录音，下拉选择，旁边可试听，也可以整个关掉）、单个词循环 1 / 3 / 5 / 无限、默写模式（全部隐藏 / 隐藏元音 / 隐藏辅音 / 随机隐藏，默认关闭）、释义、上一个与下一个词、区分大小写（开着时大写必须同样大写）、外语与中文字体及其字号——字号滑杆与字体切换同在一行。
 
-默写时藏起来的字母写成 `_`，写对一个补出一个；开启「悬浮看答案」后，鼠标停在单词上会显示完整答案，移开即恢复遮挡。单词属于哪个阶段（学习中 / 复习中）写在底部进度行，页面中央只留单词。
+默写时藏起来的字母画成等高的横线，写对一个补出一个；开启「悬浮看答案」后，鼠标停在单词上会显示完整答案，移开即恢复遮挡。单词属于哪个阶段（学习中 / 复习中）写在底部进度行，页面中央只留单词。打错一个字母，单词短促抖一下、整行清空，从第一个字母重写。
 
 一组打完，结果页的「分享卡」把这一组印成一张纸质票：奶油纸、点状印花边、印刷内框、虚线撕裂线、手落印章与编号，WPM 用衬线数字当票价，正确率、字符、词数与用时印在右侧。
 
-按键音是四段机械轴录音，取自 [qwerty.kaiyi.cool](https://qwerty.kaiyi.cool/) 的 `sounds/key-sound/`，内嵌在 `internal/sfx/keys/` 里，每敲一个字符响一次，退格也算。
+按键音是 14 段真实轴体录音，取自 [qwerty.kaiyi.cool](https://qwerty.kaiyi.cool/) 的 `sounds/key-sound/`（Default、Alpacas、Buckling Spring、Cherry MX、Gateron、Holy Pandas、Kailh Box Navies、NovelKeys Creams、SKCM Blue Alps、Topre、Turquoise Tealios），内嵌在 `internal/sfx/keys/` 里；解码后统一归一到同一响度，每敲一个字符响一次，退格也算，选哪一段就只响哪一段。
 
 ## 等级、目标与成就
 
@@ -271,4 +271,4 @@ LILT_SEED=1 LILT_APPEARANCE=light LILT_SCREEN=books LILT_CAPTURE=/tmp/shot.png g
 - 应用代码：MIT。
 - 词书数据来自 [TypeWords](https://typewords.cc)，MIT 许可，版权归原作者 zyronon 所有；`internal/domain/books/*.json` 与 `scripts/vocab/books.py` 是该数据集的衍生，保留同样的许可与署名。
 - 起步那本书是手写的 120 个词（`scripts/vocab/intro_words.json`），它的音标与例句取自 [ECDICT](https://github.com/skywind3000/ECDICT)（MIT）与 [Tatoeba](https://tatoeba.org)（CC-BY 2.0 FR）。
-- 打字的四段按键音来自 [qwerty.kaiyi.cool](https://qwerty.kaiyi.cool/)，版权归原作者所有，在这里只作为打字练习的音效使用。
+- 打字的 14 段按键音来自 [qwerty.kaiyi.cool](https://qwerty.kaiyi.cool/)，版权归原作者所有，在这里只作为打字练习的音效使用。

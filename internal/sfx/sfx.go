@@ -16,16 +16,41 @@ import (
 	_ "github.com/egoist/mygo/audio/mp3"
 )
 
-//go:embed keys/*.mp3
+//go:embed keys/*
 var keyFiles embed.FS
 
+// keySwitches are the recordings, in the order the settings offer them, as
+// qwerty.kaiyi.cool lists them. A file that fails to decode simply drops out.
+var keySwitches = []struct{ name, file string }{
+	{"Default", "default.wav"},
+	{"Alpacas", "alpacas.mp3"},
+	{"Buckling Spring", "buckling-spring.mp3"},
+	{"Cherry MX Blacks", "cherry-mx-blacks.mp3"},
+	{"Cherry MX Blues", "cherry-mx-blues.mp3"},
+	{"Cherry MX Browns", "cherry-mx-browns.mp3"},
+	{"Gateron Black Inks", "gateron-black-inks.mp3"},
+	{"Gateron Red Inks", "gateron-red-inks.mp3"},
+	{"Holy Pandas", "holy-pandas.mp3"},
+	{"Kailh Box Navies", "kailh-box-navies.mp3"},
+	{"NovelKeys Creams", "novelkeys-creams.mp3"},
+	{"SKCM Blue Alps", "skcm-blue-alps.mp3"},
+	{"Topre", "topre.mp3"},
+	{"Turquoise Tealios", "turquoise-tealios.mp3"},
+}
+
 const rate = 44100
+
+// keySwitch is one recording the page can play under a key.
+type keySwitch struct {
+	name  string
+	sound *audio.Sound
+}
 
 type kit struct {
 	correct *audio.Sound
 	wrong   *audio.Sound
 	done    *audio.Sound
-	keys    []*audio.Sound
+	keys    []keySwitch
 }
 
 var (
@@ -52,11 +77,11 @@ func Start() {
 				{freq: 1046.5, at: .22, dur: .26, vol: .16},
 			}),
 		}
-		// Key switches, in the order the settings offer them: clicky,
-		// tactile, topre, linear. A file that fails to decode simply drops
-		// out, and the key falls silent rather than the app failing to open.
-		for _, name := range []string{"clicky", "tactile", "topre", "linear"} {
-			data, err := keyFiles.ReadFile("keys/" + name + ".mp3")
+		// Key switches, in the order the settings offer them. A file that
+		// fails to decode simply drops out, and the key falls silent rather
+		// than the app failing to open.
+		for _, sw := range keySwitches {
+			data, err := keyFiles.ReadFile("keys/" + sw.file)
 			if err != nil {
 				continue
 			}
@@ -64,7 +89,7 @@ func Start() {
 			if err != nil {
 				continue
 			}
-			sounds.keys = append(sounds.keys, s)
+			sounds.keys = append(sounds.keys, keySwitch{name: sw.name, sound: s})
 		}
 	})
 	active = true
@@ -142,17 +167,52 @@ func peakOf(samples []float32) float32 {
 	return peak
 }
 
+// KeyNames lists the switches the settings offer, in setting order.
+func KeyNames() []string {
+	names := make([]string, 0, len(keySwitches))
+	for _, sw := range keySwitches {
+		names = append(names, sw.name)
+	}
+	return names
+}
+
 // Key is one switch under one key. It is quieter than the answer cues and
 // varies a hair in pitch, because a key press that sounds identical every
 // time reads as a machine rather than a keyboard.
 func Key() {
-	if !active || !enabled || !keyOn || len(sounds.keys) == 0 {
+	if !active || !keyOn || len(sounds.keys) == 0 {
 		return
 	}
 	keySeq++
-	s := sounds.keys[(keyChoice+keySeq)%len(sounds.keys)]
+	playKey(sounds.keys[keyIndex()].sound)
+}
+
+// Preview plays the chosen switch once, whether or not the page's own
+// switch is on: it is what the settings panel uses to let a learner hear
+// what they just picked.
+func Preview() {
+	if len(sounds.keys) == 0 {
+		return
+	}
+	keySeq++
+	playKey(sounds.keys[keyIndex()].sound)
+}
+
+// keyIndex is the chosen switch, kept inside the recordings that decoded.
+func keyIndex() int {
+	if keyChoice < 0 || keyChoice >= len(sounds.keys) {
+		return 0
+	}
+	return keyChoice
+}
+
+// playKey starts one switch at the level keys are played at.
+func playKey(s *audio.Sound) {
+	if s == nil {
+		return
+	}
 	if p := s.Play(); p != nil {
-		p.SetVolume(.55)
+		p.SetVolume(.75)
 		p.SetSpeed(.97 + float64(keySeq%3)*.02)
 	}
 }
