@@ -385,7 +385,7 @@ func (p Palette) Theme() *ui.Theme {
 		FocusRingWidth:  2,
 		FocusRingOffset: 3,
 		Scrollbar:       p.Faint,
-		ScrollbarWidth:  6,
+		ScrollbarWidth:  4,
 		Radius:          12,
 		Spacing:         4,
 		FontSize:        15,

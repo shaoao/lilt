@@ -105,6 +105,9 @@ func (a *App) typingPage(c *ui.Context, tk design.Palette) {
 	if a.typingView == 2 {
 		a.typingTicket(c)
 	}
+	if a.typingView == 0 {
+		a.typingBookPanel(c, tk)
+	}
 }
 
 // typingShelf is the front page: choose a mode and a source, see how the hands
@@ -250,6 +253,9 @@ func (a *App) typingChoices(c *ui.Context, tk design.Palette) {
 				a.typingSourceTile(c, tk, i)
 			}
 		})
+		if a.typingSource != 2 {
+			a.typingBookRow(c, tk)
+		}
 		ui.Box(c).Height(1).FillWidth().Background(tk.Border)
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 			text(c, "一组多长", design.SizeCaption, 600, tk.Muted)
@@ -302,6 +308,138 @@ func (a *App) typingSourceTile(c *ui.Context, tk design.Palette, i int) {
 		a.Prog.Settings.TypingSourceSet = true
 		a.save()
 	}
+}
+
+// typingBookRow is the typing app's own book, separate from the path's: the
+// hands may practise a list the lessons have already left.
+func (a *App) typingBookRow(c *ui.Context, tk design.Palette) {
+	d, ok := domain.DictByID(a.typingBook())
+	title := "入门词表"
+	count := ""
+	if ok {
+		title, count = d.Title, itoa(d.Words)+" 词"
+	}
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Icon(c, lucide.BookOpen()).FontSize(14).TextColor(tk.Faint)
+		text(c, "打字词库", design.SizeMicro, 600, tk.Faint)
+		text(c, title, design.SizeCaption, 600, tk.Text).SingleLine().MaxLines(1).
+			Ellipsis("…")
+		if count != "" {
+			text(c, count, design.SizeMicro, 400, tk.Faint)
+		}
+		ui.Spacer(c).Grow(1)
+		if _, clicked := tagButton(c, tk, "type-book", "更换", lucide.ChevronRight()); clicked {
+			a.openTypingBooks()
+		}
+	})
+}
+
+// typingBookPanel is the book shelf of the typing app: a small page of the
+// lists, searchable, with the one in use marked.
+func (a *App) typingBookPanel(c *ui.Context, tk design.Palette) {
+	if !a.typingBookOpen {
+		return
+	}
+	if c.KeyDown(ui.KeyEscape) && !a.findOpen {
+		a.typingBookOpen = false
+		return
+	}
+	ui.Overlay(c, func() {
+		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
+		back.OnClick(func() { a.closeTypingBooks(c) })
+	})
+	ui.Overlay(c, func() {
+		winW, winH := c.Size()
+		w := min(440, winW-32)
+		h := min(560, winH-96)
+		x := (winW - w) / 2
+		y := max(48, (winH-h)/2-10)
+		k := windowIn(a.typingBookAt, time.Time{}, false)
+		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(w).Height(h).
+			Radius(20).Modal()
+		panel.OnClick(func() {})
+		panel.Transition(design.ExitTransition(design.CardPose))
+		windowSurface(c, tk, panel, k)
+		panel.Children(func() {
+			ui.Column(c).FillWidth().FillHeight().Padding(16, 18, 18, 18).Gap(12).
+				Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+						text(c, "选择打字词库", design.SizeBody, 700, tk.Text)
+						ui.Spacer(c).Grow(1)
+						if _, clicked := iconButton(c, tk, lucide.X(), 14, 26, tk.Muted); clicked {
+							a.closeTypingBooks(c)
+						}
+					})
+					ui.SearchField(c, &a.typingBookQuery).FillWidth().Height(38).
+						Placeholder("搜索词库").Label("搜索词库")
+					ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
+						TrackScroll(&a.typingBookScroll).Children(func() {
+						ui.Column(c).FillWidth().Gap(4).Children(func() {
+							a.typingBookList(c, tk)
+						})
+					})
+				})
+		})
+	})
+}
+
+// typingBookList is every word book, narrowed by the query, in the shelf's
+// order.
+func (a *App) typingBookList(c *ui.Context, tk design.Palette) {
+	q := strings.ToLower(strings.TrimSpace(a.typingBookQuery))
+	shown := 0
+	for _, d := range domain.Dicts() {
+		if q != "" && !strings.Contains(strings.ToLower(d.Title+" "+d.Sub+" "+d.Group), q) {
+			continue
+		}
+		on := d.ID == a.typingBook()
+		row := ui.ButtonBase(c).Key("tbook:"+d.ID).FillWidth().Padding(10, 12).
+			Radius(12).Row().AlignItems(ui.Center).Gap(10).
+			Cursor(ui.CursorPointer)
+		bg := ui.Transparent
+		if on {
+			bg = withAlpha(tk.Accent, 0.10)
+		} else if row.Hovered() {
+			bg = tk.Well
+		}
+		row.Background(row.AnimateColor("bg", bg, design.Cross))
+		pressPose(row)
+		row.Children(func() {
+			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
+				text(c, d.Title, design.SizeBody, 600, tk.Text).SingleLine().MaxLines(1).
+					Ellipsis("…")
+				text(c, d.Group+" · "+itoa(d.Words)+" 词 "+itoa(d.Lessons)+" 课",
+					design.SizeMicro, 400, tk.Faint)
+			})
+			if on {
+				ui.Icon(c, lucide.Check()).FontSize(14).TextColor(tk.Accent)
+			}
+		})
+		if row.Clicked() {
+			a.Prog.Settings.TypingBook = d.ID
+			a.save()
+			a.closeTypingBooks(c)
+		}
+		shown++
+	}
+	if shown == 0 {
+		text(c, "没有匹配的词库", design.SizeCaption, 400, tk.Faint).Padding(16)
+	}
+}
+
+// openTypingBooks shows the typing app's book shelf.
+func (a *App) openTypingBooks() {
+	a.typingBookOpen = true
+	a.typingBookAt = time.Now()
+	a.typingBookQuery = ""
+	a.typingBookScroll = ui.ScrollState{}
+}
+
+// closeTypingBooks puts the shelf away and gives the keyboard back.
+func (a *App) closeTypingBooks(c *ui.Context) {
+	a.typingBookOpen = false
+	a.typingFocus = true
+	c.Invalidate()
 }
 
 // typingSourceMeta says how large each source is, so a learner can tell a
@@ -614,7 +752,9 @@ func (a *App) typingRound(c *ui.Context, tk design.Palette) {
 	// the word. Esc belongs to the panel then, and closes it rather than the
 	// round.
 	a.typingKeys(c, tk, item)
-	if a.typingSetOpen {
+	if a.findOpen {
+		// The lookup window owns the keyboard while it is up.
+	} else if a.typingSetOpen {
 		if c.KeyDown(ui.KeyEscape) {
 			a.closeTypingSettings(c)
 		}
@@ -1029,7 +1169,7 @@ func (a *App) typingTrack(c *ui.Context, tk design.Palette, total int) {
 // the tree, even while the word list is open, so the page under the panel
 // never moves: the field is only disabled, not removed.
 func (a *App) typingKeys(c *ui.Context, tk design.Palette, item typingItem) {
-	listUp := a.typingListOpen || a.typingListClosing || a.typingSetOpen
+	listUp := a.typingListOpen || a.typingListClosing || a.typingSetOpen || a.findOpen
 	input := ui.TextInput(c, &a.typingTyped).Size(1, 1).Opacity(0).
 		CaretWidth(0).MaxLength(len([]rune(item.Answer))).
 		Autocorrect(false).AccessHidden(true).Label("打字输入").
@@ -1339,6 +1479,14 @@ func (a *App) DebugTypeMode(mode, source int) {
 	}
 }
 
+// DebugTypingBooks opens the typing app's book shelf, for the screenshot
+// harness.
+func (a *App) DebugTypingBooks() {
+	a.screen = ScreenTyping
+	a.typingView = 0
+	a.openTypingBooks()
+}
+
 // DebugTypeTyped writes a prefix into the live field, for the screenshot
 // harness: it shows the per-character feedback without a keyboard.
 func (a *App) DebugTypeTyped(s string) {
@@ -1586,8 +1734,15 @@ func (a *App) typingPool() []domain.Word {
 	return out
 }
 
-// typingBook is the word list the typing app draws from.
+// typingBook is the word list the typing app draws from. It can be a
+// different book from the one the path is studying: the hands may want an
+// old list for speed while the path moves on.
 func (a *App) typingBook() string {
+	if id := a.Prog.Settings.TypingBook; id != "" {
+		if _, ok := domain.DictByID(id); ok {
+			return id
+		}
+	}
 	if a.Prog.Settings.Book != "" {
 		return a.Prog.Settings.Book
 	}
@@ -1923,6 +2078,9 @@ func (a *App) typingFinish() {
 		WPM: wpm, Accuracy: acc,
 	}
 	a.Prog.AddTypingRun(run, a.typingRunKeys, a.typingRunWords, secs)
+	// A finished typing set is a full sitting: it lights the flame the same
+	// way a finished lesson does.
+	a.Prog.CompleteDay(time.Now())
 	a.save()
 	a.typingView = 2
 	if a.Prog.Settings.Sound {

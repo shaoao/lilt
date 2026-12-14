@@ -774,7 +774,13 @@ func blank(sentence, term string) (string, bool) {
 	for i, f := range fields {
 		if strings.EqualFold(strings.Trim(f, ".,?!;:"), term) {
 			fields[i] = "▁▁▁▁"
-			return strings.Join(fields, " "), true
+			out := strings.Join(fields, " ")
+			// The pieces carry no punctuation, so the sentence's own full
+			// stop is put back where it belongs: at the end of the line.
+			if r := []rune(sentence); len(r) > 0 && strings.ContainsRune(".!?", r[len(r)-1]) {
+				out += string(r[len(r)-1])
+			}
+			return out, true
 		}
 	}
 	return "", false

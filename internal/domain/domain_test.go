@@ -451,24 +451,48 @@ func TestDueOrderIsStable(t *testing.T) {
 }
 
 // TestStreakCountsDaysInARow checks the streak survives a day boundary and
-// resets after a gap.
+// resets after a gap. Only a full sitting counts, so the test completes a day
+// rather than answering one question.
 func TestStreakCountsDaysInARow(t *testing.T) {
 	day := time.Date(2026, 12, 6, 9, 0, 0, 0, time.Local)
 	prog := NewProgress(day)
-	a := Answer{WordID: "water", Rating: Good, Correct: true, FirstTry: true}
 
 	for i := 0; i < 3; i++ {
-		a.At = day
-		prog.RecordAnswer(a, day)
+		prog.CompleteDay(day)
 		day = day.AddDate(0, 0, 1)
 	}
 	if prog.Streak != 3 {
 		t.Errorf("streak %d after three days, want 3", prog.Streak)
 	}
-	a.At = day.AddDate(0, 0, 3)
-	prog.RecordAnswer(a, a.At)
+	prog.CompleteDay(day.AddDate(0, 0, 3))
 	if prog.Streak != 1 {
 		t.Errorf("streak %d after a gap, want 1", prog.Streak)
+	}
+}
+
+// TestBrokenStreakCanBeRestored checks the way back: a missed day puts the
+// flame out, and three full sittings put it back.
+func TestBrokenStreakCanBeRestored(t *testing.T) {
+	day := time.Date(2026, 12, 6, 9, 0, 0, 0, time.Local)
+	prog := NewProgress(day)
+	prog.CompleteDay(day)
+	prog.CompleteDay(day.AddDate(0, 0, 1))
+	if prog.Streak != 2 {
+		t.Fatalf("streak %d before the miss, want 2", prog.Streak)
+	}
+	if lost := prog.CheckStreak(day.AddDate(0, 0, 4)); lost != 2 {
+		t.Fatalf("lost %d, want 2", lost)
+	}
+	if prog.Streak != 0 || prog.LostStreak != 2 {
+		t.Fatalf("after the miss streak=%d lost=%d, want 0 and 2", prog.Streak, prog.LostStreak)
+	}
+	back := day.AddDate(0, 0, 4)
+	for i := 0; i < RestoreSessions; i++ {
+		prog.CompleteDay(back)
+	}
+	if prog.Streak != 2 || prog.LostStreak != 0 || prog.RestoreCount != 0 {
+		t.Errorf("after restoring streak=%d lost=%d count=%d, want 2, 0, 0",
+			prog.Streak, prog.LostStreak, prog.RestoreCount)
 	}
 }
 
@@ -945,5 +969,70 @@ func TestExampleFitsRejectsAnIdiom(t *testing.T) {
 		Example: "He booked a table.", ExampleZH: "他订了一张桌子。"}
 	if ExampleFits(mis) {
 		t.Error("a sentence that only contains 'book' inside 'booked' was accepted")
+	}
+}
+
+// TestLookupFoldsPossessivesAndCurlyApostrophes pins the two forms a book's
+// sentence is full of but a lookup used to miss.
+func TestLookupFoldsPossessivesAndCurlyApostrophes(t *testing.T) {
+	for _, tok := range []string{"women’s", "women's"} {
+		hit, ok := Resolve(tok)
+		if !ok || hit.Word.EN != "woman" {
+			t.Errorf("%q resolved to %q, want woman", tok, hit.Word.EN)
+		}
+	}
+	if hit, ok := Resolve("don’t"); !ok || hit.Base != "do" {
+		t.Errorf("don’t resolved to %q, want do", hit.Base)
+	}
+	if hit, ok := Resolve("torn"); !ok || hit.Word.EN != "tear" {
+		t.Errorf("torn resolved to %q, want tear", hit.Word.EN)
+	}
+}
+
+// TestTokensDropSentencePunctuation pins the piece rule: a piece of a
+// sentence is a word, and a full stop on one piece gives the ending away.
+func TestTokensDropSentencePunctuation(t *testing.T) {
+	got := Tokens("It's similar to a tomato.")
+	want := []string{"It's", "similar", "to", "a", "tomato"}
+	if len(got) != len(want) {
+		t.Fatalf("tokens %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("tokens %v, want %v", got, want)
+		}
+	}
+}
+
+// TestFindSearchesBothSides checks the lookup window's two directions: a
+// spelling finds its entry, and a Chinese meaning finds the words carrying
+// it.
+func TestFindSearchesBothSides(t *testing.T) {
+	if hits := Find("fragile", 5); len(hits) == 0 || hits[0].EN != "fragile" {
+		t.Fatalf("English search did not put fragile first: %v", hits)
+	}
+	found := false
+	for _, w := range Find("易碎", 12) {
+		if w.EN == "fragile" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("Chinese search did not find fragile")
+	}
+}
+
+// TestAnAnswerDoesNotLightTheFlame pins the rule: one answer is not a day,
+// and only a finished sitting moves the streak.
+func TestAnAnswerDoesNotLightTheFlame(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.Local)
+	p := NewProgress(now)
+	p.RecordAnswer(Answer{WordID: "water", Rating: Good, Correct: true, FirstTry: true, At: now}, now)
+	if p.Streak != 0 {
+		t.Errorf("one answer lit the flame: streak %d, want 0", p.Streak)
+	}
+	p.CompleteDay(now)
+	if p.Streak != 1 {
+		t.Errorf("a finished sitting left streak %d, want 1", p.Streak)
 	}
 }

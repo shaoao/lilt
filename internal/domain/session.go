@@ -188,6 +188,20 @@ func (s *Session) ToggleToken(i int) {
 // Appended reports whether a bank token has been placed.
 func (s *Session) Appended(i int) bool { return slices.Contains(s.Built, i) }
 
+// InsertToken places a bank token at a slot in the line. A tap appends; a
+// piece dragged straight from the bank lands where it was let go instead.
+func (s *Session) InsertToken(i, at int) {
+	ex, ok := s.Current()
+	if !ok || s.Phase != PhaseAnswer || ex.Kind != KindBuild {
+		return
+	}
+	if i < 0 || i >= len(ex.Tokens) || slices.Contains(s.Built, i) {
+		return
+	}
+	at = max(0, min(at, len(s.Built)))
+	s.Built = slices.Insert(s.Built, at, i)
+}
+
 // BuiltSentence is the sentence as it reads so far.
 func (s *Session) BuiltSentence() string {
 	ex, ok := s.Current()

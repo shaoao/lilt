@@ -99,7 +99,7 @@ func (a *App) mineSection(c *ui.Context, tk design.Palette, current string) {
 	}
 	run := uint64(1)
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		a.sectionHead(c, tk, "我的", lampMine(tk), itoa(len(mine))+" 本")
+		a.sectionHead(c, tk, "已下载", lampMine(tk), itoa(len(mine))+" 本")
 		for i, d := range mine {
 			row := a.bookRow(c, tk, d, "mine")
 			stagger(row, run, i)

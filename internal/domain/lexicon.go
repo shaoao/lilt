@@ -1,6 +1,10 @@
 package domain
 
-import "strings"
+import (
+	"sort"
+	"strings"
+	"unicode"
+)
 
 // The shelf is a vocabulary, not a dictionary: it holds the words a course
 // teaches, and a sentence always carries a few words the course has not
@@ -28,56 +32,96 @@ type Hit struct {
 }
 
 // CleanToken trims the punctuation a sentence attaches to a word and folds
-// it to the spelling a lookup uses.
+// it to the spelling a lookup uses. A curly apostrophe is the same mark as a
+// straight one: a sentence set in a book is full of them, and a lookup that
+// only knows the keyboard's version quietly misses half the contractions.
 func CleanToken(token string) string {
 	s := strings.ToLower(strings.TrimSpace(token))
 	s = strings.Trim(s, ".,!?;:\"'“”‘’()[]{}-—…/")
+	s = strings.NewReplacer("’", "'", "‘", "'").Replace(s)
 	return s
 }
 
-// Resolve looks a single token up: as written, as a contraction, as a
-// regular or irregular inflection, and finally as one of the common words
-// the shelf does not teach.
+// Resolve looks a single token up: as written, as a possessive, as a
+// contraction, as a regular or irregular inflection, and finally as one of
+// the common words the shelf does not teach.
 func Resolve(token string) (Hit, bool) {
 	term := CleanToken(token)
 	if term == "" {
 		return Hit{}, false
 	}
+	// A possessive names the thing it belongs to: women's is woman, and
+	// today's is today. The card still calls it what the sentence says.
+	if base := possessiveBase(term); base != "" {
+		if hit, ok := resolvePlain(base); ok {
+			hit.Display = term
+			return hit, true
+		}
+	}
+	return resolvePlain(term)
+}
+
+// possessiveBase cuts the 's or s' off a possessive.
+func possessiveBase(term string) string {
+	switch {
+	case strings.HasSuffix(term, "'s") && len(term) > 2:
+		return strings.TrimSuffix(term, "'s")
+	case strings.HasSuffix(term, "s'") && len(term) > 2:
+		return term[:len(term)-1]
+	}
+	return ""
+}
+
+// resolvePlain is the rest of a lookup, once the token is clean. The shelf's
+// own entry is checked first; the floor under it — the hand-written extras
+// and the grammar table — is checked after the forms that fold one word into
+// another, so "was" still answers with the word it comes from.
+func resolvePlain(term string) (Hit, bool) {
 	if w, ok := Lookup(term); ok {
 		return Hit{Word: w, Display: term, Base: w.EN}, true
 	}
 	// A contraction says its stem: it's is it, don't is do, we're is we.
 	if base, ok := contraction(term); ok {
-		if w, ok := Lookup(base); ok {
-			return Hit{Word: w, Display: term, Base: w.EN}, true
-		}
-		if w, ok := commonWords[base]; ok {
+		if w, ok := lookupAny(base); ok {
 			return Hit{Word: w, Display: term, Base: base}, true
 		}
 	}
 	// An irregular form has a base that no rule would find.
 	if base, ok := irregular[term]; ok {
-		if w, ok := Lookup(base); ok {
-			return Hit{Word: w, Display: term, Base: w.EN}, true
-		}
-		if w, ok := commonWords[base]; ok {
+		if w, ok := lookupAny(base); ok {
 			return Hit{Word: w, Display: term, Base: base}, true
 		}
 	}
 	// A regular ending leaves a handful of possible stems; the first one
 	// the shelf knows is the answer.
 	for _, base := range lemmaCandidates(term) {
-		if w, ok := Lookup(base); ok {
+		if w, ok := lookupAny(base); ok {
 			return Hit{Word: w, Display: term, Base: w.EN}, true
 		}
-		if w, ok := commonWords[base]; ok {
-			return Hit{Word: w, Display: term, Base: base}, true
-		}
 	}
-	if w, ok := commonWords[term]; ok {
+	if w, ok := lookupFloor(term); ok {
 		return Hit{Word: w, Display: term, Base: term}, true
 	}
 	return Hit{}, false
+}
+
+// lookupAny is a word from any of the dictionary's three tables.
+func lookupAny(term string) (Word, bool) {
+	if w, ok := Lookup(term); ok {
+		return w, true
+	}
+	return lookupFloor(term)
+}
+
+// lookupFloor checks the hand-written additions and the small grammar table.
+func lookupFloor(term string) (Word, bool) {
+	if w, ok := extraWords[term]; ok {
+		return w, true
+	}
+	if w, ok := commonWords[term]; ok {
+		return w, true
+	}
+	return Word{}, false
 }
 
 // ResolvePhrase tries the two to four words starting a sentence at a phrase
@@ -128,11 +172,14 @@ func lemmaOf(term string) string {
 	if term == "" {
 		return ""
 	}
-	if w, ok := Lookup(term); ok {
+	if base := possessiveBase(term); base != "" {
+		term = base
+	}
+	if w, ok := lookupAny(term); ok {
 		return w.EN
 	}
 	if base, ok := contraction(term); ok {
-		if _, ok := Lookup(base); ok {
+		if _, ok := lookupAny(base); ok {
 			return base
 		}
 	}
@@ -140,7 +187,7 @@ func lemmaOf(term string) string {
 		return base
 	}
 	for _, base := range lemmaCandidates(term) {
-		if _, ok := Lookup(base); ok {
+		if _, ok := lookupAny(base); ok {
 			return base
 		}
 	}
@@ -278,9 +325,36 @@ var irregular = map[string]string{
 	"swam": "swim", "swum": "swim",
 	"better": "good", "best": "good", "worse": "bad", "worst": "bad",
 	"more": "many", "most": "many", "less": "little", "least": "little",
+	"further": "far", "furthest": "far", "farther": "far", "farthest": "far",
+	"elder": "old", "eldest": "old",
 	"children": "child", "men": "man", "women": "woman", "feet": "foot",
 	"teeth": "tooth", "mice": "mouse", "lives": "life", "knives": "knife",
 	"wives": "wife", "leaves": "leaf",
+	// The rest of the irregular verbs a reader meets in a plain sentence.
+	"arose": "arise", "arisen": "arise", "awoke": "awake", "awoken": "awake",
+	"bore": "bear", "born": "bear", "borne": "bear",
+	"beaten": "beat", "bent": "bend", "bound": "bind", "bit": "bite",
+	"bitten": "bite", "bled": "bleed", "bred": "breed", "blew": "blow",
+	"blown": "blow", "burnt": "burn", "crept": "creep", "dug": "dig",
+	"dwelt": "dwell", "fled": "flee", "forbade": "forbid", "forbidden": "forbid",
+	"froze": "freeze", "frozen": "freeze", "ground": "grind", "hung": "hang",
+	"hid": "hide", "hidden": "hide", "knelt": "kneel", "laid": "lay",
+	"leant": "lean", "leapt": "leap", "learnt": "learn", "lent": "lend",
+	"lit": "light", "mistook": "mistake", "mistaken": "mistake",
+	"mowed": "mow", "mown": "mow", "overcame": "overcome", "proven": "prove",
+	"rang": "ring", "rung": "ring", "rode": "ride", "ridden": "ride",
+	"sank": "sink", "sunk": "sink", "shook": "shake", "shaken": "shake",
+	"shone": "shine", "shot": "shoot", "shrank": "shrink", "shrunk": "shrink",
+	"slew": "slay", "slain": "slay", "slid": "slide", "spun": "spin",
+	"spat": "spit", "sped": "speed", "spelt": "spell", "spilt": "spill",
+	"sprang": "spring", "sprung": "spring", "stank": "stink", "stung": "sting",
+	"stole": "steal", "stolen": "steal", "struck": "strike", "strove": "strive",
+	"striven": "strive", "swore": "swear", "sworn": "swear", "swept": "sweep",
+	"swelled": "swell", "swollen": "swell", "swung": "swing", "tore": "tear",
+	"torn": "tear", "trod": "tread", "trodden": "tread", "undertook": "undertake",
+	"undertaken": "undertake", "woke": "wake", "woken": "wake", "wept": "weep",
+	"wove": "weave", "woven": "weave", "wound": "wind", "withstood": "withstand",
+	"stuck": "stick",
 }
 
 // contractions is the short forms a spoken sentence is full of.
@@ -475,6 +549,65 @@ var commonWords = map[string]Word{
 	"night":   {EN: "night", POS: "n.", ZH: "夜晚"},
 }
 
+// extraWords are the words a reader is likely to point at that no word book
+// on the shelf happens to list: the everyday derivatives and the plainer
+// nouns a story uses. The shelf's own entry always wins, so an extra here is
+// only a floor under a lookup, never a replacement for a taught word.
+var extraWords = map[string]Word{
+	"investigation":  {EN: "investigation", POS: "n.", ZH: "调查；研究"},
+	"allegation":     {EN: "allegation", POS: "n.", ZH: "指控；说法"},
+	"liar":           {EN: "liar", POS: "n.", ZH: "说谎的人"},
+	"flattery":       {EN: "flattery", POS: "n.", ZH: "奉承；恭维话"},
+	"elegance":       {EN: "elegance", POS: "n.", ZH: "优雅；简洁"},
+	"presidential":   {EN: "presidential", POS: "adj.", ZH: "总统的；总统选举的"},
+	"unemployed":     {EN: "unemployed", POS: "adj.", ZH: "失业的；没有工作的"},
+	"voter":          {EN: "voter", POS: "n.", ZH: "选民；投票人"},
+	"opposition":     {EN: "opposition", POS: "n.", ZH: "反对；对立面"},
+	"closure":        {EN: "closure", POS: "n.", ZH: "关闭；结束"},
+	"insecurity":     {EN: "insecurity", POS: "n.", ZH: "不安全感；不安全"},
+	"greed":          {EN: "greed", POS: "n.", ZH: "贪婪"},
+	"campaigner":     {EN: "campaigner", POS: "n.", ZH: "运动参与者；活动家"},
+	"injustice":      {EN: "injustice", POS: "n.", ZH: "不公正；非正义"},
+	"supporter":      {EN: "supporter", POS: "n.", ZH: "支持者；拥护者"},
+	"acceleration":   {EN: "acceleration", POS: "n.", ZH: "加速；加速度"},
+	"gunman":         {EN: "gunman", POS: "n.", ZH: "持枪歹徒"},
+	"cardboard":      {EN: "cardboard", POS: "n.", ZH: "硬纸板"},
+	"vegetarianism":  {EN: "vegetarianism", POS: "n.", ZH: "素食主义"},
+	"personify":      {EN: "personify", POS: "v.", ZH: "把……拟人化；是……的化身"},
+	"algorithm":      {EN: "algorithm", POS: "n.", ZH: "算法"},
+	"functional":     {EN: "functional", POS: "adj.", ZH: "功能的；实用的"},
+	"baleful":        {EN: "baleful", POS: "adj.", ZH: "恶意的；有害的"},
+	"hermit":         {EN: "hermit", POS: "n.", ZH: "隐士"},
+	"saliva":         {EN: "saliva", POS: "n.", ZH: "唾液"},
+	"disobedience":   {EN: "disobedience", POS: "n.", ZH: "不服从；违抗"},
+	"undemocratic":   {EN: "undemocratic", POS: "adj.", ZH: "不民主的"},
+	"honeycomb":      {EN: "honeycomb", POS: "n.", ZH: "蜂巢；蜂窝"},
+	"oceanic":        {EN: "oceanic", POS: "adj.", ZH: "海洋的"},
+	"duly":           {EN: "duly", POS: "adv.", ZH: "按时地；适当地"},
+	"speedy":         {EN: "speedy", POS: "adj.", ZH: "快速的"},
+	"lifesaver":      {EN: "lifesaver", POS: "n.", ZH: "救星；救命的东西"},
+	"taint":          {EN: "taint", POS: "v.", ZH: "玷污；使腐坏"},
+	"tulip":          {EN: "tulip", POS: "n.", ZH: "郁金香"},
+	"moonlight":      {EN: "moonlight", POS: "n.", ZH: "月光"},
+	"tidings":        {EN: "tidings", POS: "n.", ZH: "消息；音信"},
+	"uninhabited":    {EN: "uninhabited", POS: "adj.", ZH: "无人居住的"},
+	"evolutionary":   {EN: "evolutionary", POS: "adj.", ZH: "进化的；演变的"},
+	"paternalist":    {EN: "paternalist", POS: "adj.", ZH: "家长式的"},
+	"scientifically": {EN: "scientifically", POS: "adv.", ZH: "科学地"},
+	"bearish":        {EN: "bearish", POS: "adj.", ZH: "看跌的；悲观的"},
+	"colourful":      {EN: "colourful", POS: "adj.", ZH: "色彩丰富的；生动的"},
+	"diabetic":       {EN: "diabetic", POS: "n.", ZH: "糖尿病患者"},
+	"gush":           {EN: "gush", POS: "v.", ZH: "涌出；滔滔不绝地说"},
+	"impregnate":     {EN: "impregnate", POS: "v.", ZH: "使怀孕；使浸透"},
+	"concretion":     {EN: "concretion", POS: "n.", ZH: "凝结物；具体化"},
+	"tryptophan":     {EN: "tryptophan", POS: "n.", ZH: "色氨酸"},
+	"mid-life":       {EN: "mid-life", POS: "n.", ZH: "中年"},
+	"low-income":     {EN: "low-income", POS: "adj.", ZH: "低收入的"},
+	"soft-spoken":    {EN: "soft-spoken", POS: "adj.", ZH: "说话温柔的"},
+	"epoch-making":   {EN: "epoch-making", POS: "adj.", ZH: "划时代的"},
+	"dig":            {EN: "dig", POS: "v.", ZH: "挖；掘"},
+}
+
 // phrases are the everyday combinations a word-by-word reading misses. Each
 // one is a single thing to look up, which is the difference between knowing
 // "look" and knowing "look after".
@@ -577,4 +710,137 @@ var phrases = map[string]Word{
 	"for free":         {EN: "for free", POS: "短语", ZH: "免费"},
 	"at home":          {EN: "at home", POS: "短语", ZH: "在家"},
 	"on foot":          {EN: "on foot", POS: "短语", ZH: "步行"},
+}
+
+// Find returns the entries a lookup window should show for a query. A query
+// in Chinese finds words by their meaning; anything else finds them by
+// spelling, with the exact headword first, then the forms that start with it,
+// then the words that merely contain it. A reader who types "went" also sees
+// the word it comes from, because that is the entry the card can explain.
+func Find(query string, limit int) []Word {
+	q := strings.TrimSpace(query)
+	if q == "" || limit <= 0 {
+		return nil
+	}
+	scored := make([]scoredWord, 0, 32)
+	seen := make(map[string]bool, 32)
+	add := func(w Word, score int) {
+		if w.EN == "" || seen[w.EN] {
+			return
+		}
+		seen[w.EN] = true
+		scored = append(scored, scoredWord{w: w, score: score})
+	}
+
+	if hasHan(q) {
+		for i := range words {
+			if s, ok := zhScore(words[i].ZH, q); ok {
+				add(words[i], s)
+			}
+		}
+		for _, w := range extraWords {
+			if s, ok := zhScore(w.ZH, q); ok {
+				add(w, s)
+			}
+		}
+		for _, w := range commonWords {
+			if s, ok := zhScore(w.ZH, q); ok {
+				add(w, s)
+			}
+		}
+	} else {
+		lower := strings.ToLower(q)
+		if hit, ok := Resolve(lower); ok {
+			add(hit.Word, -1)
+		}
+		eachWord(func(w Word) {
+			if s, ok := enScore(w.EN, lower); ok {
+				add(w, s)
+			}
+		})
+	}
+
+	sort.SliceStable(scored, func(i, j int) bool {
+		if scored[i].score != scored[j].score {
+			return scored[i].score < scored[j].score
+		}
+		if len(scored[i].w.EN) != len(scored[j].w.EN) {
+			return len(scored[i].w.EN) < len(scored[j].w.EN)
+		}
+		return scored[i].w.EN < scored[j].w.EN
+	})
+	if len(scored) > limit {
+		scored = scored[:limit]
+	}
+	out := make([]Word, 0, len(scored))
+	for _, s := range scored {
+		out = append(out, s.w)
+	}
+	return out
+}
+
+// scoredWord is one search result and how well it matched.
+type scoredWord struct {
+	w     Word
+	score int
+}
+
+// eachWord walks every entry the dictionary floor holds, once.
+func eachWord(fn func(Word)) {
+	for i := range words {
+		fn(words[i])
+	}
+	for _, w := range extraWords {
+		fn(w)
+	}
+	for _, w := range commonWords {
+		fn(w)
+	}
+	for _, w := range phrases {
+		fn(w)
+	}
+}
+
+// enScore ranks a headword against a typed spelling.
+func enScore(en, q string) (int, bool) {
+	switch {
+	case en == q:
+		return 0, true
+	case strings.HasPrefix(en, q):
+		return 1, true
+	case strings.Contains(en, q):
+		return 2, true
+	}
+	return 0, false
+}
+
+// zhScore ranks a meaning against a typed Chinese query. A word whose first
+// sense is the query is the best answer; one that only mentions it later is
+// still worth showing.
+func zhScore(zh, q string) (int, bool) {
+	if !strings.Contains(zh, q) {
+		return 0, false
+	}
+	if strings.HasPrefix(zh, q) {
+		return 0, true
+	}
+	for _, part := range strings.FieldsFunc(zh, func(r rune) bool {
+		return strings.ContainsRune("；;，,、/／", r)
+	}) {
+		if strings.TrimSpace(part) == q {
+			return 1, true
+		}
+	}
+	return 2, true
+}
+
+// hasHan reports whether a query is Chinese, which decides which side of the
+// dictionary it is searched from.
+func hasHan(s string) bool {
+	for _, r := range s {
+		if unicode.Is(unicode.Han, r) {
+			return true
+		}
+	}
+	return false
 }

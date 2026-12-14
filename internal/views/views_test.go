@@ -359,6 +359,7 @@ func TestProgressSurvivesARestart(t *testing.T) {
 
 	p := domain.NewProgress(now)
 	p.RecordAnswer(domain.Answer{WordID: "water", Rating: domain.Good, Correct: true, FirstTry: true, At: now}, now)
+	p.CompleteDay(now)
 	p.XP += 40
 	if err := p.Save(path); err != nil {
 		t.Fatalf("save: %v", err)
@@ -472,7 +473,7 @@ func TestResultBackToPathIsSafe(t *testing.T) {
 	a, tt := newTestApp(t)
 	a.DebugShow("result")
 	tt.Frame()
-	if err := tt.Click("回到路径"); err != nil {
+	if err := tt.Click("回到首页"); err != nil {
 		t.Fatalf("click back: %v", err)
 	}
 	tt.Frame()
@@ -1353,6 +1354,292 @@ func TestBuiltChipsCanBeDragged(t *testing.T) {
 	}
 }
 
+// TestBankPieceDragsStraightIntoTheLine checks a word can be pulled from the
+// bank without a tap first, and that it lands where it was dropped.
+func TestBankPieceDragsStraightIntoTheLine(t *testing.T) {
+	a, tt := newTestApp(t)
+	toks := []string{"one", "two", "three"}
+	a.sess = buildTestSession(toks)
+	tt.Frame()
+	two, ok := tt.Find("two")
+	if !ok {
+		t.Skip("the bank piece is not on screen")
+	}
+	line := a.lineRect
+	if line.W <= 0 {
+		t.Skip("the line has no rect")
+	}
+	sx, sy := two.X+two.W/2, two.Y+two.H/2
+	tx, ty := line.X+line.W/2, line.Y+line.H/2
+	tt.Move(sx, sy)
+	tt.Frame()
+	tt.Press(sx, sy)
+	tt.Frame()
+	for i := 1; i <= 6; i++ {
+		tt.Move(sx+(tx-sx)*float32(i)/6, sy+(ty-sy)*float32(i)/6)
+		tt.Frame()
+	}
+	tt.Release(tx, ty)
+	tt.Frame()
+	if len(a.sess.Built) != 1 || a.sess.Built[0] != 1 {
+		t.Fatalf("dragging two into the line left %v, want [1]", a.sess.Built)
+	}
+}
+
+// TestNumberKeyPlacesABankPiece checks the number under a piece is the key
+// that places it.
+func TestNumberKeyPlacesABankPiece(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.sess = buildTestSession([]string{"one", "two", "three"})
+	tt.Frame()
+	tt.Key(0, ui.Key2)
+	tt.Frame()
+	if len(a.sess.Built) != 1 || a.sess.Built[0] != 1 {
+		t.Fatalf("key 2 left %v in the line, want [1]", a.sess.Built)
+	}
+}
+
+// buildTestSession is one sentence-assembly question with an empty line.
+func buildTestSession(toks []string) *domain.Session {
+	now := time.Now()
+	return &domain.Session{
+		ID: "t", LessonID: "review", Title: "t", Review: true,
+		Queue: []domain.Exercise{{
+			ID: "b", Kind: domain.KindBuild, WordID: "hello",
+			Head: "你好", Say: "hello", Tokens: toks, Solution: toks,
+		}},
+		Total: 1, Started: now, ShownAt: now, Phase: domain.PhaseAnswer,
+		Picked: -1,
+	}
+}
+
+// TestRemovingAPieceMovesTheRestOver checks the distance the pieces after a
+// removed one travel: the width of the piece that left plus the line's gap.
+// A wrapped row is left alone, because the move is no longer horizontal.
+func TestRemovingAPieceMovesTheRestOver(t *testing.T) {
+	a, _ := newTestApp(t)
+	a.sess = buildTestSession([]string{"one", "two", "three"})
+	a.sess.Built = []int{0, 1, 2}
+	a.reflow = map[int]*chipMove{}
+	a.reflowNext = map[int]*chipMove{}
+	a.dragRects = []ui.Rect{
+		{X: 10, Y: 10, W: 60, H: 40},
+		{X: 78, Y: 10, W: 60, H: 40},
+		{X: 146, Y: 10, W: 60, H: 40},
+	}
+	a.shiftAfter(0, a.dragRects[0])
+	if len(a.reflowNext) != 2 {
+		t.Fatalf("moves queued for %d pieces, want 2", len(a.reflowNext))
+	}
+	if mv := a.reflowNext[1]; mv == nil || mv.dx != 68 || mv.dy != 0 {
+		t.Errorf("the piece after the gap moves %v, want 68 to the right", mv)
+	}
+	if mv := a.reflowNext[2]; mv == nil || mv.dx != 68 {
+		t.Errorf("the last piece moves %v, want 68 to the right", mv)
+	}
+
+	a.reflowNext = map[int]*chipMove{}
+	a.dragRects[2].Y = 60
+	a.shiftAfter(0, a.dragRects[0])
+	if len(a.reflowNext) != 0 {
+		t.Errorf("a wrapped row queued %d moves, want none", len(a.reflowNext))
+	}
+}
+
+// TestADraggedPieceGoesBackAndUpAgain walks the sequence a learner hit: drag
+// a piece, tap it back into the bank, tap it up again. The drag must not also
+// count as a tap, and the second tap must fly the piece up rather than place
+// it at rest — a drop that is never forgotten used to eat that flight.
+func TestADraggedPieceGoesBackAndUpAgain(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.sess = buildTestSession([]string{"one", "two", "three"})
+	a.sess.Built = []int{0, 1, 2}
+	tt.Frame()
+
+	one, ok1 := tt.Find("one")
+	three, ok3 := tt.Find("three")
+	if !ok1 || !ok3 {
+		t.Skip("pieces are not on screen")
+	}
+	sx, sy := one.X+one.W/2, one.Y+one.H/2
+	ex, ey := three.X+three.W/2, three.Y+three.H/2
+	tt.Move(sx, sy)
+	tt.Frame()
+	tt.Press(sx, sy)
+	tt.Frame()
+	for i := 1; i <= 6; i++ {
+		tt.Move(sx+(ex-sx)*float32(i)/6, sy+(ey-sy)*float32(i)/6)
+		tt.Frame()
+	}
+	tt.Release(ex, ey)
+	// The release frame, plus a frame or two for the click that follows it:
+	// a drag is one gesture, and its click must not take the piece out.
+	tt.Frame()
+	time.Sleep(40 * time.Millisecond)
+	tt.Frame()
+	if len(a.sess.Built) != 3 {
+		t.Fatalf("the drag also counted as a tap: the line holds %v", a.sess.Built)
+	}
+
+	// The landing is a short animation; once it is over the piece must not
+	// still be held as "just dropped". The tester keeps its own clock, so the
+	// animation is moved on rather than waited for.
+	tt.Advance(320 * time.Millisecond)
+	tt.Frame()
+	if a.landToken != -1 {
+		t.Errorf("a piece finished landing but is still marked as landing: %d", a.landToken)
+	}
+
+	// Tap the piece back into the bank, then tap it up again.
+	if err := tt.Click("one"); err != nil {
+		t.Fatalf("the placed piece is not clickable: %v", err)
+	}
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	if len(a.sess.Built) != 2 {
+		t.Fatalf("tapping the piece left %d in the line, want 2", len(a.sess.Built))
+	}
+	if err := tt.Click("one"); err != nil {
+		t.Fatalf("the bank piece is not clickable: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if len(a.sess.Built) != 3 {
+		t.Fatalf("tapping the bank piece left %d in the line, want 3", len(a.sess.Built))
+	}
+	f := a.flying[0]
+	if f == nil {
+		t.Fatal("the piece was put back in the line without a flight")
+	}
+	if f.src.Y <= f.dst.Y {
+		t.Errorf("the piece did not fly up from the bank: from %v to %v", f.src, f.dst)
+	}
+}
+
+// TestABankDragDoesNotTapThePieceOut checks the release of a bank drag is the
+// end of the drag, not a second gesture: the piece that was just pulled in
+// must stay in, not fly back out on the click that follows the release.
+func TestABankDragDoesNotTapThePieceOut(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.sess = buildTestSession([]string{"one", "two", "three"})
+	tt.Frame()
+	two, ok := tt.Find("two")
+	if !ok {
+		t.Skip("the bank piece is not on screen")
+	}
+	line := a.lineRect
+	if line.W <= 0 {
+		t.Skip("the line has no rect")
+	}
+	sx, sy := two.X+two.W/2, two.Y+two.H/2
+	tx, ty := line.X+line.W/2, line.Y+line.H/2
+	tt.Move(sx, sy)
+	tt.Frame()
+	tt.Press(sx, sy)
+	tt.Frame()
+	for i := 1; i <= 6; i++ {
+		tt.Move(sx+(tx-sx)*float32(i)/6, sy+(ty-sy)*float32(i)/6)
+		tt.Frame()
+	}
+	tt.Release(tx, ty)
+	tt.Frame()
+	time.Sleep(60 * time.Millisecond)
+	tt.Frame()
+	tt.Frame()
+	if len(a.sess.Built) != 1 || a.sess.Built[0] != 1 {
+		t.Fatalf("the bank drag was undone by its own click: %v", a.sess.Built)
+	}
+}
+
+// TestALineIsReadWordByWord checks a looked-up sentence is broken at the
+// collocations the shelf knows, so "look forward to" is one meaning rather
+// than three.
+func TestALineIsReadWordByWord(t *testing.T) {
+	words := sentenceMeanings("I look forward to meeting you")
+	if len(words) == 0 {
+		t.Fatal("the line was read as no words at all")
+	}
+	phrase := false
+	for _, w := range words {
+		if w.EN == "look forward to" {
+			phrase = true
+		}
+		if w.EN == "forward" {
+			t.Errorf("the collocation was split into single words: %v", words)
+		}
+	}
+	if !phrase {
+		t.Errorf("the collocation is missing from %v", words)
+	}
+	if got := firstGloss("期待；期望"); got != "期待" {
+		t.Errorf("the leading sense is %q, want 期待", got)
+	}
+	if got := firstGloss("名词 n. 鸟"); got != "鸟" {
+		t.Errorf("the part of speech was kept as the meaning: %q", got)
+	}
+}
+
+// TestAShortDragKeepsThePiece checks the jitter of a deliberate tap: a hand
+// that moves a few pixels and lets go has tapped, and the piece stays where it
+// was instead of being pulled back into the bank.
+func TestAShortDragKeepsThePiece(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.sess = buildTestSession([]string{"one", "two", "three"})
+	a.sess.Built = []int{0, 1, 2}
+	tt.Frame()
+	two, ok := tt.Find("two")
+	if !ok {
+		t.Skip("pieces are not on screen")
+	}
+	x, y := two.X+two.W/2, two.Y+two.H/2
+	tt.Move(x, y)
+	tt.Frame()
+	tt.Press(x, y)
+	tt.Frame()
+	// Four pixels: within the slop, so this is still a press.
+	tt.Move(x+4, y)
+	tt.Frame()
+	tt.Release(x+4, y)
+	tt.Frame()
+	tt.Frame()
+	if len(a.sess.Built) != 3 {
+		t.Fatalf("a four-pixel shake emptied a piece out of the line: %v", a.sess.Built)
+	}
+	if a.sess.Built[0] != 0 || a.sess.Built[1] != 1 || a.sess.Built[2] != 2 {
+		t.Errorf("a four-pixel shake reordered the line: %v", a.sess.Built)
+	}
+}
+
+// TestABankDragLetGoBelowTheLineIsCancelled checks a piece dropped back onto
+// the bank never joined the line: the bank is where the piece already is.
+func TestABankDragLetGoBelowTheLineIsCancelled(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.sess = buildTestSession([]string{"one", "two", "three"})
+	tt.Frame()
+	two, ok := tt.Find("two")
+	if !ok {
+		t.Skip("the bank piece is not on screen")
+	}
+	line := a.lineRect
+	if line.W <= 0 {
+		t.Skip("the line has no rect")
+	}
+	sx, sy := two.X+two.W/2, two.Y+two.H/2
+	// Straight down, well clear of the line, then let go.
+	tt.Move(sx, sy)
+	tt.Frame()
+	tt.Press(sx, sy)
+	tt.Frame()
+	tt.Move(sx, sy+60)
+	tt.Frame()
+	tt.Release(sx, sy+60)
+	tt.Frame()
+	tt.Frame()
+	if len(a.sess.Built) != 0 {
+		t.Fatalf("a piece let go on the bank joined the line: %v", a.sess.Built)
+	}
+}
+
 func TestSpaceStillContinuesAfterAClick(t *testing.T) {
 	a, tt := newTestApp(t)
 	a.DebugShow("lesson")
@@ -1381,7 +1668,7 @@ func TestSpaceStillContinuesAfterAClick(t *testing.T) {
 }
 
 // TestPracticeResultHasOneWayOut checks the result of a review run. It used
-// to offer 回到路径 twice — a quiet copy and the large button — so a learner
+// to offer 回到首页 twice — a quiet copy and the large button — so a learner
 // had to compare two controls that did the same thing.
 func TestPracticeResultHasOneWayOut(t *testing.T) {
 	a, tt := newTestApp(t)
@@ -1396,8 +1683,8 @@ func TestPracticeResultHasOneWayOut(t *testing.T) {
 		At:       time.Now(),
 	}
 	tt.Frame()
-	if count := strings.Count(strings.Join(tt.Texts(), "\n"), "回到路径"); count > 0 {
-		t.Errorf("a practice result still offers 回到路径 %d times", count)
+	if count := strings.Count(strings.Join(tt.Texts(), "\n"), "回到首页"); count > 0 {
+		t.Errorf("a practice result still offers 回到首页 %d times", count)
 	}
 	if !tt.HasText("回到复习") {
 		t.Error("a practice result has no way back to the queue")

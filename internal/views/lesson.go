@@ -114,6 +114,8 @@ func (a *App) sessionStarted(now time.Time) {
 	a.buildKey = ""
 	a.pendingToggle = -1
 	a.dragActive = false
+	a.bankPress, a.bankActive, a.bankMoved = false, false, false
+	a.bankKey, a.bankDrop = -1, -1
 	a.advanceHeld = false
 	a.studyMark = now
 	a.studySpent = 0
@@ -261,6 +263,11 @@ func (a *App) finish() {
 	// The rank is read after this run's experience is banked, so the screen
 	// can announce a level the learner has just reached rather than the one
 	// they were already standing on.
+	if !s.Test {
+		// A finished run is what lights the flame: one answer is not a day,
+		// and a typing set counts here too.
+		a.Prog.CompleteDay(now)
+	}
 	level, into, need := domain.LevelForXP(a.Prog.XP)
 	// Time at the desk, banked when the sitting ends: the profile's minutes
 	// are minutes in a lesson, not minutes with the window open.
@@ -548,7 +555,7 @@ func (a *App) hoverHit(c *ui.Context, tk design.Palette, hit domain.Hit, key str
 	// Lookups belong to a lesson, to the whole word list, and to the
 	// listening player while its subtitles are readable. A blurred line is
 	// practice at hearing, not reading, so it is not a target.
-	if a.sess == nil && !a.dictAll {
+	if a.sess == nil && !a.dictAll && !a.findOpen {
 		if a.screen != ScreenListening || !a.Prog.Settings.ListenLookup ||
 			a.listenText == listenTextBlur {
 			return e
@@ -601,7 +608,7 @@ func (a *App) lookupLayer(c *ui.Context, tk design.Palette) {
 		if !a.lookupOn || a.lookupHit.Word.EN == "" {
 			return
 		}
-		if a.sess == nil && !a.dictAll && a.screen != ScreenListening {
+		if a.sess == nil && !a.dictAll && !a.findOpen && a.screen != ScreenListening {
 			a.lookupOn = false
 			a.hoverKey, a.hoverSaid = "", ""
 			return
@@ -944,6 +951,14 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 		a.flying = map[int]*flight{}
 		a.landToken = -1
 		a.bankRects = make([]ui.Rect, len(ex.Tokens))
+		a.bankPress, a.bankActive, a.bankMoved = false, false, false
+		a.bankKey, a.bankDrop = -1, -1
+		a.bankDX, a.bankDY = 0, 0
+		a.bankPaintX, a.bankPaintY = 0, 0
+		a.dragMoved = false
+		a.lineRect = ui.Rect{}
+		a.reflow = map[int]*chipMove{}
+		a.reflowNext = map[int]*chipMove{}
 	}
 
 	text(c, ex.Head, design.SizeTitle, 700, tk.Text).LineHeight(1.28)
@@ -969,20 +984,31 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 			tc.HandleInput(func(ev ui.InputEvent) bool {
 				return a.chipInput(ev, k, i)
 			})
-			if f := a.flying[i]; f != nil {
+			if mv := a.reflow[i]; mv != nil && time.Since(mv.start) >= mv.dur {
+				delete(a.reflow, i)
+			}
+			if _, pending := a.flyFrom[i]; pending {
+				// A piece on its way into the line. A flight it may still be
+				// in belongs to an older intent — the reader has already
+				// asked for the next place — so the new one starts here.
+				a.chipFly(c, tc, i, bounds)
+			} else if f := a.flying[i]; f != nil {
 				// A piece in the air is drawn by the frame that follows it,
 				// not once by the frame that started it: the layout put it
 				// at its destination, and every frame of the flight paints
 				// it back along the way it came.
 				a.flyPose(c, tc, i, f)
-			} else if a.dragActive && a.dragKey != i && a.dropAt != a.dragIndex {
+			} else if a.dragActive && a.dragKey != i {
 				// The pieces between the one in hand and the slot it is over
 				// step aside, so the line shows the order the drop would
 				// make before the hand lets go. Each of them is one slot
 				// wide, and the move is a spring rather than a jump, so the
 				// row opens and closes instead of flickering.
-				if off := a.dragShift(k); off != 0 {
-					v := tc.AnimateTo("dragshift", off, design.Snap)
+				//
+				// The same spring takes them back: when the hand returns over
+				// the piece's own slot the target is zero, and the row closes
+				// by easing rather than by snapping into place.
+				if v := tc.AnimateTo("dragshift", a.dragShift(k), design.Snap); v != 0 {
 					tc.Translate(v, 0)
 				}
 			} else if a.dragActive && a.dragKey == i {
@@ -1002,9 +1028,38 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 					{Value: 0},
 					{At: 210 * time.Millisecond, Value: 1, Ease: ui.EaseOut},
 				}, ui.KeyframeOptions{Run: a.landRun})
+				if v >= 1 {
+					// The landing is over. Holding on to it would shadow
+					// every later move of the same piece — putting it back
+					// in the line would be drawn at rest instead of flying
+					// up from the bank.
+					a.landToken = -1
+				}
 				tc.Translate(a.landDX*(1-v), a.landDY*(1-v)).
 					Shadow(0, 12*(1-v)+1, 26*(1-v)+6, -9,
 						ui.RGBA(0, 0, 0, 0.30*(1-v)))
+			} else if a.bankActive {
+				// A piece dragged in from the bank makes room the same way a
+				// dragged piece already in the line does: the pieces from the
+				// drop onward step one slot over, so the line shows where the
+				// word will land rather than tinting itself and drawing a
+				// line through the words. A hand that leaves the line lets
+				// the same spring close the gap again.
+				target := float32(0)
+				if a.bankDrop >= 0 {
+					target = a.bankShift(k)
+				}
+				if v := tc.AnimateTo("bankshift", target, design.Snap); v != 0 {
+					tc.Translate(v, 0)
+				}
+			} else if mv := a.reflow[i]; mv != nil && time.Since(mv.start) >= 0 {
+				// The piece to the right of one just taken out steps over to
+				// close the gap, starting from where it stood and easing into
+				// its new place instead of appearing there.
+				t := float32(time.Since(mv.start)) / float32(mv.dur)
+				e := 1 - (1-t)*(1-t)*(1-t)
+				tc.Translate(mv.dx*(1-e), mv.dy*(1-e))
+				c.AnimationFrame()
 			} else {
 				// A piece flies to the place it will read in. The line lays
 				// itself out around it on the first frame, so the flight
@@ -1020,12 +1075,15 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 				// was standing.
 				a.pendingToggle = i
 				if bounds.W > 0 {
-					a.flyFrom[i] = bounds
+					a.flySet(i, bounds)
+					// The pieces after this one will close the gap on the
+					// next layout; they start from where they stand now.
+					a.shiftAfter(k, bounds)
 				}
 			}
 		}
 		if len(s.Built) == 0 {
-			text(c, "依次点击下面的词，排成一句话", design.SizeCallout, 400, tk.Faint)
+			text(c, "点一下，或把词片拖进来，排成一句话", design.SizeCallout, 400, tk.Faint)
 		}
 	})
 
@@ -1044,6 +1102,7 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 		a.pendingToggle = -1
 	}
 	a.dragRects = append(a.dragRects[:0], a.builtRects...)
+	a.lineRect = line.LayoutBounds()
 
 	placed := 0
 	ui.Column(c).Gap(8).Children(func() {
@@ -1078,6 +1137,13 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 				}
 				dst := a.bankRect(i)
 				tc, clicked := tokenChip(c, tk, tok, true, "bank"+itoa(i))
+				// A word can be pulled off the bank without a click first:
+				// the press itself starts the drag, and the piece lands in the
+				// slot it is let go over. The tap still works for anyone who
+				// prefers it.
+				tc.HandleInput(func(ev ui.InputEvent) bool {
+					return a.bankInput(ev, i)
+				})
 				if src, ok := a.flyFrom[i]; ok {
 					// A piece coming back flies to the slot it left, which
 					// is where the empty placeholder sat last frame. Both
@@ -1087,7 +1153,13 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 					}
 					delete(a.flyFrom, i)
 				}
-				if f := a.flying[i]; f != nil {
+				if a.bankActive && a.bankKey == i {
+					// The piece in hand is lifted from the bank and
+					// follows the pointer into the line.
+					tc.Translate(a.bankDX, a.bankDY).Opacity(0.96).
+						Shadow(0, 10, 24, -8, ui.RGBA(0, 0, 0, 0.35))
+					a.bankPaintX, a.bankPaintY = a.bankDX, a.bankDY
+				} else if f := a.flying[i]; f != nil {
 					a.flyPose(c, tc, i, f)
 				} else if a.chipRun[i] == 0 {
 					// The entrance is dealt by the token's own place, not by
@@ -1095,12 +1167,12 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 					// out must not make the rest of the row deal itself again.
 					stagger(tc, a.buildEnter, i)
 				}
-				if clicked && s.Phase == domain.PhaseAnswer {
+				if clicked && s.Phase == domain.PhaseAnswer && !a.bankMoved {
 					src := tc.LayoutBounds()
 					if src.W <= 0 {
 						src = dst
 					}
-					a.flyFrom[i] = src
+					a.flySet(i, src)
 					a.chipRun[i]++
 					s.ToggleToken(i)
 				}
@@ -1110,6 +1182,11 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 		// When every piece is placed the line speaks for itself: a line of
 		// advice under it only moved the bank down a row.
 	})
+	a.flushReflow(s)
+	// A drag has already spent its gesture, and its click must not also take
+	// the piece back out of the line. The flag is not cleared here: a click
+	// can arrive a frame or two after the release, so it stays latched until
+	// the next press on a piece starts a new gesture.
 }
 
 // flight is one piece on its way from where it was tapped to the place it
@@ -1118,6 +1195,34 @@ type flight struct {
 	src, dst ui.Rect
 	start    time.Time
 	dur      time.Duration
+}
+
+// dragSlop is how far a press has to travel before it counts as a drag. It
+// sits above the shake of a click, which is a pixel or two, and below any
+// movement a hand makes on purpose: a piece that is being moved must never be
+// read as a tap, because a tap puts it back in the bank.
+const dragSlop = 3
+
+// chipMove is a piece stepping over to close the gap another piece left. It
+// starts at the distance the next layout will remove and eases to zero.
+type chipMove struct {
+	dx, dy float32
+	start  time.Time
+	dur    time.Duration
+}
+
+// flySet marks where a piece is coming from. A piece with a new journey is no
+// longer landing, and a flight it was in the middle of is over: holding on to
+// either would draw the piece at a place it has already left.
+func (a *App) flySet(token int, src ui.Rect) {
+	if a.flyFrom == nil {
+		a.flyFrom = map[int]ui.Rect{}
+	}
+	if a.landToken == token {
+		a.landToken = -1
+	}
+	delete(a.flying, token)
+	a.flyFrom[token] = src
 }
 
 // chipFly sends a piece that has just been placed to its place in the line.
@@ -1147,7 +1252,8 @@ func (a *App) chipFly(c *ui.Context, e ui.Element, token int, bounds ui.Rect) {
 
 // flyBegin puts a piece in the air between two places. The length of the
 // flight follows the length of the move: a piece stepping one place should
-// not take as long as one crossing the whole line.
+// not take as long as one crossing the whole line. A nil context is a flight
+// begun outside a frame, which needs no invalidation to be drawn.
 func (a *App) flyBegin(c *ui.Context, token int, src, dst ui.Rect) {
 	delete(a.flyFrom, token)
 	delete(a.flyWait, token)
@@ -1165,7 +1271,9 @@ func (a *App) flyBegin(c *ui.Context, token int, src, dst ui.Rect) {
 	// The clock is the wall clock, as it is for a lesson's minutes: the
 	// flight is a state that ages, not a curve the toolkit keeps for us.
 	a.flying[token] = &flight{src: src, dst: dst, start: time.Now(), dur: dur}
-	c.Invalidate()
+	if c != nil {
+		c.Invalidate()
+	}
 }
 
 // flyPose paints one frame of a flight, from the place it is coming from
@@ -1215,6 +1323,8 @@ func (a *App) chipInput(ev ui.InputEvent, index, token int) bool {
 		a.pressX, a.pressY = ev.X, ev.Y
 		a.dragBuiltX, a.dragBuiltY = 0, 0
 		a.pressSet = true
+		// A new press is a new gesture: until it moves, a release is a tap.
+		a.dragMoved = false
 		return true
 	case ui.InputPointerMove:
 		if !a.pressSet || a.pressKey != token {
@@ -1227,7 +1337,7 @@ func (a *App) chipInput(ev ui.InputEvent, index, token int) bool {
 		// when several events arrive before a frame.
 		gx, gy := ev.X+a.dragBuiltX, ev.Y+a.dragBuiltY
 		dx, dy := gx-a.pressX, gy-a.pressY
-		if !a.dragActive && abs32(dx)+abs32(dy) > 3 {
+		if !a.dragActive && abs32(dx)+abs32(dy) > dragSlop {
 			a.dragActive = true
 			a.dragKey = token
 			a.dragIndex = index
@@ -1248,6 +1358,185 @@ func (a *App) chipInput(ev ui.InputEvent, index, token int) bool {
 		return true
 	}
 	return false
+}
+
+// bankInput tracks a piece pulled from the word bank. Unlike a placed piece,
+// there is no slot to reorder: the piece is not in the line yet, and the
+// gesture's job is to choose where it joins it.
+func (a *App) bankInput(ev ui.InputEvent, token int) bool {
+	switch ev.Kind {
+	case ui.InputPointerDown:
+		r := a.bankRect(token)
+		a.bankPress = true
+		a.bankKey = token
+		a.bankAbsX = r.X + ev.X
+		a.bankAbsY = r.Y + ev.Y
+		a.bankX, a.bankY = ev.X, ev.Y
+		a.bankDX, a.bankDY = 0, 0
+		a.bankPaintX, a.bankPaintY = 0, 0
+		a.bankMoved = false
+		a.bankDrop = -1
+		return true
+	case ui.InputPointerMove:
+		if !a.bankPress || a.bankKey != token {
+			return false
+		}
+		// The pointer's local position is measured against the chip as the
+		// last frame painted it, which already moved by the drag. Adding
+		// that painted move back gives the distance from the press.
+		gx, gy := ev.X+a.bankPaintX, ev.Y+a.bankPaintY
+		dx, dy := gx-a.bankX, gy-a.bankY
+		if !a.bankActive && abs32(dx)+abs32(dy) > dragSlop {
+			a.bankActive = true
+			a.bankMoved = true
+		}
+		if a.bankActive && a.bankKey == token {
+			a.bankDX, a.bankDY = dx, dy
+			a.bankDrop = a.bankInsert()
+		}
+		return true
+	case ui.InputPointerUp:
+		if a.bankActive && a.bankKey == token {
+			a.bankFinish()
+		}
+		a.bankPress = false
+		a.bankKey = -1
+		return true
+	}
+	return false
+}
+
+// bankInsert is the slot the piece would join, measured from where the hand
+// has it. A release outside the line is not a drop at all: -1 says so.
+func (a *App) bankInsert() int {
+	if a.lineRect.W <= 0 {
+		return -1
+	}
+	px, py := a.bankAbsX+a.bankDX, a.bankAbsY+a.bankDY
+	if py > a.lineRect.Y+a.lineRect.H+26 {
+		// Below the line is where the bank is: letting go there is putting
+		// the piece back, not a drop.
+		return -1
+	}
+	if py < a.lineRect.Y {
+		// Above the line still means the line; a hand that overshoots the
+		// first slot gets the first slot rather than nothing.
+		return 0
+	}
+	for i, r := range a.builtRects {
+		if r.W <= 0 {
+			continue
+		}
+		// Above the row, or on it and left of the piece's middle: the drop
+		// belongs before this piece.
+		if py < r.Y || (py <= r.Y+r.H && px < r.X+r.W/2) {
+			return i
+		}
+	}
+	return len(a.builtRects)
+}
+
+// bankFinish lets the piece join the line where it was let go. A drop back
+// on the bank is a cancelled drag: the piece never left, so nothing changes.
+func (a *App) bankFinish() {
+	if a.sess != nil && a.bankDrop >= 0 {
+		// The piece flies from the bank to its new slot, the same way a
+		// tapped piece does, so a drag ends with the line settling rather
+		// than with the word appearing.
+		if src := a.bankRect(a.bankKey); src.W > 0 {
+			a.flySet(a.bankKey, src)
+		}
+		a.chipRun[a.bankKey]++
+		a.sess.InsertToken(a.bankKey, a.bankDrop)
+	} else if home := a.bankRect(a.bankKey); home.W > 0 {
+		// Let go away from the line, the piece goes home the way it came:
+		// it was in the hand, and a cancelled drag that snaps back reads as
+		// a piece that was never picked up.
+		src := home
+		src.X += a.bankDX
+		src.Y += a.bankDY
+		a.flyBegin(nil, a.bankKey, src, home)
+	}
+	a.bankActive = false
+	a.bankDX, a.bankDY = 0, 0
+	a.bankPaintX, a.bankPaintY = 0, 0
+	a.bankDrop = -1
+	// bankMoved stays true for the rest of the gesture, so the release does
+	// not also count as a click.
+}
+
+// shiftAfter starts the pieces to the right of a removed one on their way to
+// the closed-up line. The click is read before the next layout, so the
+// distance is the width of the piece that is leaving plus the line's gap;
+// the next frame draws them there and eases them home. A wrapped row is left
+// alone: the move is not purely horizontal, and a guess would be worse than
+// none.
+func (a *App) shiftAfter(k int, gone ui.Rect) {
+	if gone.W <= 0 || a.sess == nil || len(a.dragRects) < 2 {
+		return
+	}
+	for _, r := range a.dragRects {
+		if r.W > 0 && abs32(r.Y-gone.Y) > 1 {
+			return
+		}
+	}
+	off := gone.W + 8
+	for j := k + 1; j < len(a.sess.Built) && j < len(a.dragRects); j++ {
+		a.reflowNext[a.sess.Built[j]] = &chipMove{
+			dx: off, start: time.Now(), dur: 180 * time.Millisecond}
+	}
+}
+
+// flushReflow folds the moves decided this frame into the ones being drawn,
+// and forgets the moves of pieces that are no longer in the line. A piece
+// that has just left has no move of its own to forget.
+func (a *App) flushReflow(s *domain.Session) {
+	if a.reflow == nil {
+		a.reflow = map[int]*chipMove{}
+	}
+	if a.reflowNext == nil {
+		a.reflowNext = map[int]*chipMove{}
+	}
+	for tok, mv := range a.reflowNext {
+		a.reflow[tok] = mv
+		delete(a.reflowNext, tok)
+	}
+	if len(a.reflow) == 0 {
+		return
+	}
+	var seen [16]bool
+	for _, tok := range s.Built {
+		if tok >= 0 && tok < len(seen) {
+			seen[tok] = true
+		}
+	}
+	for tok := range a.reflow {
+		if tok < 0 || tok >= len(seen) || !seen[tok] {
+			delete(a.reflow, tok)
+		}
+	}
+}
+
+// bankShift is how far the piece at slot k steps aside for a word being
+// dragged in from the bank. Only a single row opens up; a wrapped line stays
+// as it is and the drop is still decided by the pointer.
+func (a *App) bankShift(k int) float32 {
+	if !a.bankActive || a.bankDrop < 0 || a.bankKey < 0 || len(a.dragRects) < 1 {
+		return 0
+	}
+	r := a.bankRect(a.bankKey)
+	if r.W <= 0 {
+		return 0
+	}
+	for _, rr := range a.dragRects {
+		if rr.W > 0 && abs32(rr.Y-a.dragRects[0].Y) > 1 {
+			return 0
+		}
+	}
+	if k >= a.bankDrop {
+		return r.W + 8
+	}
+	return 0
 }
 
 // dropIndex is the slot the piece in hand would land in, measured from where
@@ -1308,7 +1597,6 @@ func (a *App) finishDrag() {
 		a.dragActive = false
 		a.dragDX, a.dragDY = 0, 0
 		a.dragBuiltX, a.dragBuiltY = 0, 0
-		a.dragMoved = false
 		return
 	}
 	home := a.dragRects[a.dragIndex]
@@ -1335,9 +1623,9 @@ func (a *App) finishDrag() {
 func (a *App) applyDrag() {
 	from, to := a.dragFrom, a.dragTo
 	a.dragFrom, a.dragTo = -1, -1
-	// The gesture has been spent on the drag, whether or not it changed
-	// the order; the release frame has already read Clicked.
-	a.dragMoved = false
+	// A drag stays a drag for the rest of its gesture: the release frame may
+	// be followed by a click event, and that click must not take the piece
+	// back out of the line. dragMoved is cleared by the next press instead.
 	built := a.sess.Built
 	if from < 0 || from >= len(built) || to < 0 || to >= len(built) || from == to {
 		return
@@ -1784,7 +2072,7 @@ func (a *App) knownOverlay(c *ui.Context, tk design.Palette) {
 // be, and a text field being typed into still takes its own keys first.
 func (a *App) keys(c *ui.Context, ex domain.Exercise) {
 	s := a.sess
-	if s == nil || !a.knowAt.IsZero() {
+	if s == nil || !a.knowAt.IsZero() || a.findOpen {
 		return
 	}
 	// Space and Enter both check a written answer and continue past a
@@ -1857,6 +2145,23 @@ func (a *App) keys(c *ui.Context, ex domain.Exercise) {
 			}
 		}
 	case ex.Kind == domain.KindBuild:
+		// The number keys place the bank pieces in order, without a visible
+		// number on the piece. A piece already placed does nothing rather
+		// than coming back out, because it has no number left to press.
+		for i := 0; i < min(9, len(ex.Tokens)); i++ {
+			if c.Shortcut(0, digitKey(i+1)) {
+				if !s.Appended(i) {
+					// The key is a tap in every way that matters, including
+					// the piece leaving the bank and sliding into the line.
+					if src := a.bankRect(i); src.W > 0 {
+						a.flySet(i, src)
+					}
+					a.chipRun[i]++
+					s.ToggleToken(i)
+				}
+				return
+			}
+		}
 		if c.Shortcut(0, ui.KeySpace) && s.CanSubmit() {
 			a.submit()
 		}

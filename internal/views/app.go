@@ -10,6 +10,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
 	"lilt/internal/design"
+	"lilt/internal/dictionary"
 	"lilt/internal/domain"
 	"lilt/internal/inputmethod"
 	"lilt/internal/listening"
@@ -144,6 +145,13 @@ type App struct {
 	// typingSetOpen is the small settings popover on the typing page.
 	typingSetOpen bool
 	typingSetAt   time.Time
+	// typingBookOpen is the book shelf of the typing app: a small page for
+	// choosing which word list the hands practise, kept apart from the book
+	// the path is studying.
+	typingBookOpen   bool
+	typingBookAt     time.Time
+	typingBookQuery  string
+	typingBookScroll ui.ScrollState
 	// typingCardOpen is the result's share card: a ticket of the round,
 	// raised over the page.
 	typingCardOpen bool
@@ -269,6 +277,32 @@ type App struct {
 	wordsOpen   string
 	wordsAt     ui.ListState
 
+	// The lookup window: a small panel over whatever page is showing, for
+	// looking a word up by spelling or by meaning. findKey is the query its
+	// results were computed for, so the dictionary is searched when the
+	// query changes rather than on every frame.
+	findOpen   bool
+	findAt     time.Time
+	findQuery  string
+	findKey    string
+	findHits   []domain.Word
+	findSel    int
+	findFocus  bool
+	findScroll ui.ScrollState
+	// A word the shelf does not hold is looked up online, in both languages.
+	// findTypedAt debounces a request while a word is still being typed, and
+	// findCh carries the answer back to the drawing thread.
+	findWeb        *dictionary.Result
+	findWebErr     string
+	findWebLoading bool
+	findTypedAt    time.Time
+	findDetailAt   time.Time
+	findCh         chan findWebOutcome
+	// findWords is the shelf's reading of a line that was looked up as a
+	// whole: each word or collocation it knows, in the order it is said.
+	// It is worked out once, when the answer arrives, not per frame.
+	findWords []domain.Word
+
 	// hoverSaid is the word a lookup card last read aloud, so resting on a
 	// word says it once rather than on every frame the card is drawn.
 	// hoverKey and hoverAt give the pointer an intent period: passing over a
@@ -363,6 +397,43 @@ type App struct {
 	// after the line has been walked. Changing the built slice during the
 	// walk would leave the loop reading a slot that the removal moved.
 	pendingToggle int
+
+	// A piece can be pulled straight from the word bank into any slot of the
+	// line: bankPress is the pointer on a bank chip, bankActive says it has
+	// moved far enough to be a drag, and bankDrop is the slot it would land
+	// in, or -1 when it is not over the line. The paint offsets are what the
+	// last frame translated the dragged chip by.
+	bankPress      bool
+	bankKey        int
+	bankActive     bool
+	bankDrop       int
+	bankX, bankY   float32
+	bankDX, bankDY float32
+	bankPaintX     float32
+	bankPaintY     float32
+	bankMoved      bool
+	// bankAbs is where the press landed on the window, so the insertion slot
+	// can be found from where the piece is now rather than from the chip's
+	// own small coordinate space.
+	bankAbsX float32
+	bankAbsY float32
+	// lineRect is the line being built, as the last frame laid it out. A
+	// drop above it or below it is not a drop into it.
+	lineRect ui.Rect
+	// reflow carries the pieces that had to move over when one was taken
+	// back out. The click happens before the next layout, so the distance
+	// each piece will travel is known then, and the next frame can start
+	// from the old place instead of jumping to the new one.
+	reflow map[int]*chipMove
+	// reflowNext holds the moves decided during a frame; they join reflow at
+	// the end of it, so the frame that still draws the leaving piece is not
+	// also drawn with the gap already open.
+	reflowNext map[int]*chipMove
+
+	// flameLost is a streak a missed day put out while the app was closed,
+	// and when the notice about it appeared. It stays for one short beat.
+	flameLost   int
+	flameLostAt time.Time
 
 	// appearance is "system", "light" or "dark", mirrored from the
 	// settings so the top bar can flip it without a page turn.
@@ -813,6 +884,13 @@ func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.S
 	}
 	sp.SetVoice(prog.Settings.Voice)
 	sp.SetRate(prog.Settings.Rate)
+	// The flame is read once, on opening: a missed day puts it out, and the
+	// notice says so before the learner has settled into the page.
+	if lost := prog.CheckStreak(time.Now()); lost > 0 {
+		a.flameLost = lost
+		a.flameLostAt = time.Now()
+		a.save()
+	}
 	a.restoreLastScreen()
 	return a
 }
@@ -923,6 +1001,9 @@ func (a *App) releasePage() {
 	a.lookupOn = false
 	a.hoverKey, a.hoverSaid = "", ""
 	a.chipRun = nil
+	a.bankPress, a.bankActive = false, false
+	a.bankKey, a.bankDrop = -1, -1
+	a.lineRect = ui.Rect{}
 }
 
 // endRun closes a sitting: the minutes are banked, the session goes, and the
@@ -1007,6 +1088,55 @@ func (a *App) chrome(c *ui.Context, tk design.Palette) {
 	// The switcher sits above the page, not in the bar: its popover must
 	// not be clipped by the bar's drag region.
 	a.appSwitcher(c, tk)
+	a.flameLostNotice(c, tk)
+	a.findPanel(c, tk)
+}
+
+// flameLostNotice says, once, that the flame went out: a missed day broke
+// the run while the app was closed. It stays for three seconds, fades in and
+// out on its own, and never takes a click away from the page.
+func (a *App) flameLostNotice(c *ui.Context, tk design.Palette) {
+	if a.flameLost <= 0 {
+		return
+	}
+	p := time.Since(a.flameLostAt)
+	if p >= 3*time.Second {
+		a.flameLost = 0
+		return
+	}
+	fade := float32(1)
+	if p < 240*time.Millisecond {
+		t := float32(p) / float32(240*time.Millisecond)
+		fade = t * (2 - t)
+	} else if p > 2600*time.Millisecond {
+		t := float32(p-2600*time.Millisecond) / float32(400*time.Millisecond)
+		fade = max(0, 1-t)
+	}
+	ui.Overlay(c, func() {
+		winW, _ := c.Size()
+		w := min(360, winW-40)
+		card := ui.Column(c).Absolute().Left((winW-w)/2).Top(72).Width(w).
+			Padding(14).Radius(16).Row().AlignItems(ui.Center).Gap(12).
+			Background(tk.Surface).Border(1, tk.Border).
+			Shadow(0, 16, 36, -12, ui.RGBA(0, 0, 0, 0.28)).
+			Opacity(fade).Translate(0, -8*(1-fade)).PassThrough()
+		card.Children(func() {
+			glow := ui.Box(c).Size(40, 40).Radius(13).Center().Shrink(0).
+				Background(tk.WarmTint).PassThrough()
+			glow.Shadow(0, 0, 18, 0, withAlpha(tk.Warm, 0.20))
+			glow.Children(func() {
+				ui.Icon(c, lucide.Flame()).FontSize(21).TextColor(
+					withAlpha(tk.Warm, 0.65))
+			})
+			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
+				text(c, "连续 "+itoa(a.flameLost)+" 天，火苗熄灭了",
+					design.SizeCallout, 650, tk.Text).SingleLine().NoWrap()
+				text(c, "完成 "+itoa(domain.RestoreSessions)+" 次完整学习就能恢复",
+					design.SizeMicro, 400, tk.Faint).SingleLine().Ellipsis("…")
+			})
+		})
+	})
+	c.AnimationFrame()
 }
 
 // topBar holds the way back, the three pages a learner moves between, and
@@ -1043,6 +1173,13 @@ func (a *App) topBar(c *ui.Context, tk design.Palette) {
 			if _, ok := iconButton(c, tk, appearanceIcon(tk.Dark), 16, 32, tk.Muted); ok {
 				a.flipAppearance(tk.Dark)
 			}
+		}
+		// The dictionary is one tap from every page: a word met while
+		// reading should not need a page turn to be looked up.
+		find, findClicked := iconButton(c, tk, lucide.Search(), 16, 32, tk.Muted)
+		smallTip(c, tk, find, "查词")
+		if findClicked {
+			a.openFind()
 		}
 		a.avatarButton(c, tk)
 		a.gearButton(c, tk)
@@ -1635,6 +1772,21 @@ func (a *App) DebugExitAsk() {
 func (a *App) DebugStreak(n int) {
 	a.run = n
 	a.runAt = time.Now()
+}
+
+// DebugFlameLost shows the notice that a missed day put the flame out, for
+// the screenshot harness: it normally appears only on the launch after the
+// miss.
+func (a *App) DebugFlameLost(n int) {
+	a.flameLost = n
+	a.flameLostAt = time.Now()
+}
+
+// DebugRestore shows the profile's way back for a broken streak.
+func (a *App) DebugRestore(n int) {
+	a.Prog.LostStreak = n
+	a.Prog.RestoreCount = 1
+	a.screen = ScreenProfile
 }
 
 // DebugDict opens a book's own page, for the screenshot harness.

@@ -97,6 +97,10 @@ type Settings struct {
 	TypingSourceSet bool `json:"typing_source_set,omitempty"`
 	// TypingCount is how many items one round holds.
 	TypingCount int `json:"typing_count,omitempty"`
+	// TypingBook is the word list the typing app draws from. It is kept apart
+	// from Book so the hands can practise a book the path is not studying;
+	// empty means the path's book.
+	TypingBook string `json:"typing_book,omitempty"`
 	// TypingKeySound plays a switch under each key. It is a pointer so a
 	// record written before the setting existed still reads as on.
 	TypingKeySound *bool `json:"typing_key_sound,omitempty"`
@@ -315,6 +319,11 @@ type Progress struct {
 	Streak     int                     `json:"streak"`
 	BestStreak int                     `json:"best_streak"`
 	LastDay    string                  `json:"last_day"`
+	// LostStreak is the count a missed day broke, kept so a few full
+	// sittings can bring it back instead of starting over from one.
+	LostStreak int `json:"lost_streak,omitempty"`
+	// RestoreCount is how many full sittings have gone toward that.
+	RestoreCount int `json:"restore_count,omitempty"`
 	// StudySeconds is time spent inside a lesson or a review, and only
 	// that: a window left open on the path counts nothing.
 	StudySeconds int64 `json:"study_seconds,omitempty"`
@@ -435,7 +444,6 @@ func (p *Progress) RecordAnswer(a Answer, now time.Time) {
 	p.XP += xp
 	p.Days[day] = d
 
-	p.touchStreak(now)
 	p.touch()
 }
 
@@ -498,25 +506,62 @@ func (p *Progress) KnowWord(id string, now time.Time) {
 	p.touch()
 }
 
-// touchStreak keeps the count of days in a row with at least one answer.
-func (p *Progress) touchStreak(now time.Time) {
+// RestoreSessions is how many full sittings bring a broken streak back. The
+// rule is deliberately small enough to say in one line on the profile: finish
+// a lesson, or a typing set, and it counts.
+const RestoreSessions = 3
+
+// CompleteDay marks a full sitting: a lesson finished or a typing set done.
+// The flame moves only here; a single answer is not a day. When a streak was
+// broken, these same sittings also count toward bringing it back.
+func (p *Progress) CompleteDay(now time.Time) {
 	today := DayKey(now)
-	if p.LastDay == today {
-		return
+
+	if p.LastDay != today {
+		if p.LastDay == DayKey(now.AddDate(0, 0, -1)) {
+			p.Streak++
+		} else {
+			p.Streak = 1
+		}
+		if p.Streak > p.BestStreak {
+			p.BestStreak = p.Streak
+		}
+		p.LastDay = today
 	}
+
+	// A lost streak is held until a few full sittings have gone by, then put
+	// back. Restoring never shortens what the new days have already built.
+	if p.LostStreak > 0 {
+		p.RestoreCount++
+		if p.RestoreCount >= RestoreSessions {
+			if p.LostStreak > p.Streak {
+				p.Streak = p.LostStreak
+			}
+			if p.Streak > p.BestStreak {
+				p.BestStreak = p.Streak
+			}
+			p.LostStreak = 0
+			p.RestoreCount = 0
+		}
+	}
+	p.touch()
+}
+
+// CheckStreak is read once when the app opens. A day with no full sitting
+// behind it puts the flame out, and the count it lost is remembered so the
+// profile can offer the way back. It returns how many days went out.
+func (p *Progress) CheckStreak(now time.Time) int {
+	today := DayKey(now)
 	yesterday := DayKey(now.AddDate(0, 0, -1))
-	switch p.LastDay {
-	case yesterday:
-		p.Streak++
-	case "":
-		p.Streak = 1
-	default:
-		p.Streak = 1
+	if p.Streak <= 0 || p.LastDay == "" || p.LastDay == today || p.LastDay == yesterday {
+		return 0
 	}
-	if p.Streak > p.BestStreak {
-		p.BestStreak = p.Streak
-	}
-	p.LastDay = today
+	lost := p.Streak
+	p.LostStreak = lost
+	p.RestoreCount = 0
+	p.Streak = 0
+	p.touch()
+	return lost
 }
 
 // FinishLesson records the outcome of a lesson.

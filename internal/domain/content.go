@@ -794,10 +794,24 @@ func UnitByIndex(i int) (Unit, bool) {
 	return Unit{}, false
 }
 
-// Tokens splits a sentence into the words a learner can tap, keeping
-// punctuation attached so a sentence built from them reads correctly.
+// Tokens splits a sentence into the words a learner can tap. The punctuation
+// around a word is dropped: a piece of a sentence is a word, and a full stop
+// on one piece would tell the learner that this is the last one before they
+// have read the rest. The pieces are joined with spaces when they are put
+// back together, so the line still reads as the sentence it is.
 func Tokens(sentence string) []string {
-	return strings.Fields(sentence)
+	fields := strings.Fields(sentence)
+	out := make([]string, 0, len(fields))
+	for _, f := range fields {
+		if t := strings.Trim(f, ".,!?;:\"'“”‘’()[]{}-—…/"); t != "" {
+			out = append(out, t)
+			continue
+		}
+		// A token that is only punctuation is kept as it is: dropping it
+		// would silently shorten a sentence that has a dash of its own.
+		out = append(out, f)
+	}
+	return out
 }
 
 // buildPools fills the indexes the distractors are drawn from.

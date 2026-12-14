@@ -86,6 +86,26 @@ func (a *App) identityCard(c *ui.Context, tk design.Palette) {
 			{itoa(a.Prog.DoneCount()), "学完课"},
 			{itoa(a.Prog.StudyMinutes()) + " 分钟", "累计学习"},
 		})
+		if a.Prog.LostStreak > 0 {
+			a.restoreRow(c, tk)
+		}
+	})
+}
+
+// restoreRow is the one quiet way back for a broken flame: how many days
+// went out, and how many full sittings bring them back. It is one line of
+// text, not a second dashboard.
+func (a *App) restoreRow(c *ui.Context, tk design.Palette) {
+	ui.Row(c).FillWidth().Padding(12, 14).Radius(12).
+		Background(tk.WarmTint).AlignItems(ui.Center).Gap(10).Children(func() {
+		ui.Icon(c, lucide.Flame()).FontSize(16).TextColor(tk.Warm)
+		ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
+			text(c, "恢复连续 "+itoa(a.Prog.LostStreak)+" 天",
+				design.SizeCallout, 650, tk.Text)
+			text(c, "学完一课或打完一组都算", design.SizeMicro, 400, tk.Faint)
+		})
+		text(c, itoa(a.Prog.RestoreCount)+"/"+itoa(domain.RestoreSessions),
+			design.SizeCallout, 700, tk.Warm)
 	})
 }
 

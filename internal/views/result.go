@@ -341,7 +341,7 @@ func (a *App) resultActions(c *ui.Context, tk design.Palette) {
 				a.startLesson(next.ID)
 			}
 		default:
-			btn, clicked := primary(c, tk, "回到路径", true)
+			btn, clicked := primary(c, tk, "回到首页", true)
 			btn.Grow(1)
 			if clicked {
 				a.result = nil
@@ -353,7 +353,7 @@ func (a *App) resultActions(c *ui.Context, tk design.Palette) {
 		// must not be the same words as the big button. It is a quiet
 		// arrow back to the path, and only when the primary goes on.
 		if !practice && !r.Jump && r.LessonID != "test" && hasNext {
-			if _, ok := quiet(c, tk, "回到路径"); ok {
+			if _, ok := quiet(c, tk, "回到首页"); ok {
 				a.result = nil
 				a.goHome()
 			}

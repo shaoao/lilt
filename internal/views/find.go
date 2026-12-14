@@ -1,0 +1,657 @@
+package views
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
+
+	"lilt/internal/design"
+	"lilt/internal/dictionary"
+	"lilt/internal/domain"
+)
+
+// The lookup window is a small dictionary that opens over whatever is being
+// read. It is deliberately not a page: a word met in a sentence should cost
+// a glance and a keystroke, not a page turn. One field searches both ways —
+// English spelling finds the meaning, Chinese finds the words that carry it.
+//
+// The shelf is searched first, because its entries carry the examples and
+// the learner's own record. A word the shelf does not hold is then looked up
+// online, so the window answers for any word rather than only for the words
+// a course happens to teach.
+
+// findWebOutcome is one half of an online lookup coming back to the drawing
+// thread. Stage 1 is the word and its meaning, stage 2 the full entry.
+type findWebOutcome struct {
+	key   string
+	stage int
+	res   dictionary.Result
+	err   error
+}
+
+// openFind puts the dictionary up with an empty field.
+func (a *App) openFind() {
+	a.findOpen = true
+	a.findAt = time.Now()
+	a.findFocus = true
+	a.findQuery = ""
+	a.findKey = "\x00"
+	a.findHits = nil
+	a.findSel = 0
+	a.findScroll = ui.ScrollState{}
+	a.clearFindWeb()
+}
+
+// closeFind puts the dictionary away.
+func (a *App) closeFind() {
+	a.findOpen = false
+	a.findFocus = false
+	a.findKey = "\x00"
+	a.findQuery = ""
+	a.findHits = nil
+	a.findSel = 0
+	a.clearFindWeb()
+}
+
+// clearFindWeb drops the online answer, which belongs to the old query.
+func (a *App) clearFindWeb() {
+	a.findWeb = nil
+	a.findWebErr = ""
+	a.findWebLoading = false
+	a.findDetailAt = time.Time{}
+	a.findWords = nil
+}
+
+// refreshFind searches the dictionary when the query has changed. The view
+// rebuilds every frame; scanning fourteen thousand meanings per frame would
+// be work for the same answer.
+func (a *App) refreshFind() {
+	q := strings.TrimSpace(a.findQuery)
+	if q == a.findKey {
+		return
+	}
+	a.findKey = q
+	a.findSel = 0
+	a.findTypedAt = time.Now()
+	a.clearFindWeb()
+	if q == "" {
+		a.findHits = nil
+		return
+	}
+	a.findHits = domain.Find(q, 32)
+}
+
+// findPanel is the window itself: a dimmed page behind, the small panel in
+// front, and the field already waiting for a word.
+func (a *App) findPanel(c *ui.Context, tk design.Palette) {
+	if !a.findOpen {
+		return
+	}
+	if c.KeyDown(ui.KeyEscape) {
+		a.closeFind()
+		return
+	}
+	a.refreshFind()
+	a.pollFindWeb(c)
+	a.maybeFindWeb(c)
+
+	ui.Overlay(c, func() {
+		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
+		dim := ui.RGBA(0, 0, 0, 0.16)
+		if tk.Dark {
+			dim = ui.RGBA(0, 0, 0, 0.38)
+		}
+		back.Background(dim)
+		back.OnClick(func() { a.closeFind() })
+	})
+	ui.Overlay(c, func() {
+		winW, winH := c.Size()
+		w := min(620, winW-32)
+		h := min(620, winH-100)
+		x := (winW - w) / 2
+		y := max(56, (winH-h)/2-12)
+		k := windowIn(a.findAt, time.Time{}, false)
+		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(w).Height(h).
+			Radius(20).Modal()
+		panel.OnClick(func() {})
+		panel.Transition(design.ExitTransition(design.CardPose))
+		windowSurface(c, tk, panel, k)
+		panel.Children(func() {
+			a.findBody(c, tk)
+		})
+	})
+}
+
+// pollFindWeb takes an answer that has come back, if any. An answer for a
+// query the reader has already changed is dropped: it belongs to a word they
+// are no longer asking about.
+func (a *App) pollFindWeb(c *ui.Context) {
+	if a.findCh == nil {
+		return
+	}
+	for {
+		select {
+		case out := <-a.findCh:
+			if out.key != a.findKey {
+				continue
+			}
+			if out.stage == 1 {
+				if out.err != nil {
+					a.findWeb, a.findWebErr = nil, out.err.Error()
+					a.findWebLoading = false
+				} else {
+					res := out.res
+					a.findWeb, a.findWebErr = &res, ""
+					// A line is read against the shelf once, here, so the
+					// panel can list the words it already knows without
+					// searching fourteen thousand entries per frame.
+					if res.Sentence {
+						a.findWords = sentenceMeanings(res.Word)
+					}
+					// The fuller entry is still on its way; the word and its
+					// meaning are already on screen.
+					a.findWebLoading = true
+				}
+			} else {
+				a.findWebLoading = false
+				if out.err == nil {
+					res := out.res
+					a.findWeb = &res
+					a.findDetailAt = time.Now()
+				} else if a.findWeb == nil ||
+					(a.findWeb.ZH == "" && len(a.findWeb.Definitions) == 0) {
+					// The second half had nothing to add and the first half
+					// found no meaning either: this is a word the dictionary
+					// does not know, not a word still being looked up.
+					a.findWeb, a.findWebErr = nil, out.err.Error()
+				}
+			}
+			c.Invalidate()
+		default:
+			return
+		}
+	}
+}
+
+// maybeFindWeb starts an online lookup when the shelf has nothing for the
+// query. It waits a beat after the last keystroke, so typing "serendipity"
+// asks once about the word rather than once about every prefix of it.
+func (a *App) maybeFindWeb(c *ui.Context) {
+	q := strings.TrimSpace(a.findQuery)
+	if q == "" || len(a.findHits) > 0 {
+		return
+	}
+	if a.findWeb != nil || a.findWebLoading || a.findWebErr != "" {
+		return
+	}
+	if wait := 240*time.Millisecond - time.Since(a.findTypedAt); wait > 0 {
+		c.After(wait)
+		return
+	}
+	a.startFindWeb(q)
+}
+
+// startFindWeb asks the general dictionary about one query, off the drawing
+// thread: the window keeps its frame rate while the network answers. The
+// quick answer is sent as soon as it lands, and the fuller entry follows, so
+// the word and its translation are on screen long before the examples are.
+func (a *App) startFindWeb(q string) {
+	if a.findCh == nil {
+		a.findCh = make(chan findWebOutcome, 4)
+	}
+	a.drainFindCh()
+	a.findWebLoading = true
+	a.findWebErr = ""
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		quick, err := dictionary.Quick(ctx, q)
+		a.sendFindWeb(findWebOutcome{key: q, stage: 1, res: quick, err: err})
+		if err != nil || quick.Word == "" {
+			return
+		}
+		detail, err := dictionary.Details(ctx, quick.Word)
+		if err != nil {
+			a.sendFindWeb(findWebOutcome{key: q, stage: 2, err: err})
+			return
+		}
+		if !quick.ChineseQuery || quick.ZH == "" {
+			quick.ZH = detail.ZH
+		}
+		if detail.Word != "" {
+			quick.Word = detail.Word
+		}
+		quick.Phonetic = detail.Phonetic
+		quick.Tags = detail.Tags
+		quick.Definitions = detail.Definitions
+		quick.Examples = detail.Examples
+		a.sendFindWeb(findWebOutcome{key: q, stage: 2, res: quick})
+	}()
+}
+
+// sendFindWeb hands one half of an answer to the window without blocking the
+// lookup when the reader has already moved on.
+func (a *App) sendFindWeb(out findWebOutcome) {
+	select {
+	case a.findCh <- out:
+	default:
+	}
+}
+
+// drainFindCh drops answers nobody is waiting for any more.
+func (a *App) drainFindCh() {
+	if a.findCh == nil {
+		return
+	}
+drain:
+	for {
+		select {
+		case <-a.findCh:
+		default:
+			break drain
+		}
+	}
+}
+
+// findBody is the panel's inside: the title, the one field, and the results.
+func (a *App) findBody(c *ui.Context, tk design.Palette) {
+	ui.Column(c).FillWidth().FillHeight().Padding(16, 18, 18, 18).Gap(12).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Icon(c, lucide.Search()).FontSize(15).TextColor(tk.Faint)
+			text(c, "查词", design.SizeBody, 700, tk.Text)
+			ui.Spacer(c).Grow(1)
+			text(c, "中英双向", design.SizeMicro, 500, tk.Faint)
+			if _, clicked := iconButton(c, tk, lucide.X(), 14, 26, tk.Muted); clicked {
+				a.closeFind()
+			}
+		})
+		field := ui.SearchField(c, &a.findQuery).FillWidth().Height(40).
+			Placeholder("输入英文或中文，例如 fragile、脆弱").Label("查词")
+		if a.findFocus {
+			field.Focus()
+			a.findFocus = false
+		}
+		ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+		ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.findScroll).
+			Children(func() {
+				// The bar sits over the right edge of the scroll area; the
+				// padding keeps the words and the speaker clear of it.
+				ui.Column(c).FillWidth().PaddingRight(14).PaddingBottom(8).Gap(12).
+					Children(func() {
+						a.findResults(c, tk)
+					})
+			})
+	})
+}
+
+// findResults draws the selected entry in full and the other matches under
+// it, so a Chinese query that finds a dozen words still opens on the best of
+// them rather than on a list of spellings.
+func (a *App) findResults(c *ui.Context, tk design.Palette) {
+	q := strings.TrimSpace(a.findQuery)
+	if q == "" {
+		a.findEmpty(c, tk)
+		return
+	}
+	if len(a.findHits) == 0 {
+		a.findWebView(c, tk, q)
+		return
+	}
+	if a.findSel < 0 || a.findSel >= len(a.findHits) {
+		a.findSel = 0
+	}
+	a.findDetail(c, tk, a.findHits[a.findSel])
+
+	rest := len(a.findHits) - 1
+	if rest <= 0 {
+		return
+	}
+	ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+	text(c, "其他匹配 · "+itoa(rest), design.SizeMicro, 600, tk.Faint).
+		LetterSpacing(0.5)
+	shown := 0
+	for i, w := range a.findHits {
+		if i == a.findSel {
+			continue
+		}
+		if shown >= 24 {
+			break
+		}
+		a.findRow(c, tk, w, i)
+		shown++
+	}
+}
+
+// findWebView is the answer from the general dictionary: the word, how it
+// sounds, its Chinese meaning, and the English senses with examples. It is
+// what makes the window a dictionary rather than an index of the shelf.
+func (a *App) findWebView(c *ui.Context, tk design.Palette, q string) {
+	if a.findWebErr != "" {
+		ui.Column(c).FillWidth().PaddingY(24).AlignItems(ui.Center).Gap(10).Children(func() {
+			ui.Icon(c, lucide.BookOpen()).FontSize(24).TextColor(tk.Faint)
+			text(c, a.findWebErr, design.SizeBody, 600, tk.Text).TextAlign(ui.Center)
+			text(c, "词库里也没有这个词，联网后可以查任何单词。",
+				design.SizeCaption, 400, tk.Faint).TextAlign(ui.Center)
+			if _, clicked := tagButton(c, tk, "find-retry", "重试", lucide.RotateCcw()); clicked {
+				a.findWebErr = ""
+				a.findTypedAt = time.Now().Add(-time.Second)
+				c.Invalidate()
+			}
+		})
+		return
+	}
+	if a.findWeb == nil && (a.findWebLoading || time.Since(a.findTypedAt) < 240*time.Millisecond) {
+		ui.Column(c).FillWidth().PaddingY(30).AlignItems(ui.Center).Gap(6).Children(func() {
+			text(c, "正在查「"+q+"」…", design.SizeCallout, 500, tk.Muted)
+			text(c, "词库里没有，正在联网查。", design.SizeMicro, 400, tk.Faint)
+		})
+		return
+	}
+	res := a.findWeb
+	if res == nil {
+		a.findEmpty(c, tk)
+		return
+	}
+
+	ui.Column(c).FillWidth().Gap(10).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			text(c, res.Word, design.SizeTitle, 700, tk.Text).SingleLine().MaxLines(1).
+				Ellipsis("…")
+			if res.Phonetic != "" {
+				text(c, res.Phonetic, design.SizeCaption, 400, tk.Faint).SingleLine()
+			}
+			// The speaker sits beside the word it speaks, not at the far
+			// edge of the panel where the scroll bar runs.
+			if _, ok := speakerButton(c, tk, 28); ok {
+				a.say(res.Word)
+			}
+			ui.Spacer(c).Grow(1)
+		})
+
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
+			switch {
+			case res.ChineseQuery:
+				chip(c, tk, "中文「"+res.Query+"」→ 英文", nil, tk.Muted, tk.Well)
+			case res.Sentence && len(strings.Fields(res.Word)) < 4:
+				chip(c, tk, "短语 · 组合查询", nil, tk.Muted, tk.Well)
+			case res.Sentence:
+				chip(c, tk, "整句 · 翻译", nil, tk.Muted, tk.Well)
+			default:
+				chip(c, tk, "通用词典", nil, tk.Muted, tk.Well)
+			}
+			if len(res.Definitions) > 0 {
+				chip(c, tk, itoa(len(res.Definitions))+" 条英文释义", nil, tk.Faint, tk.Well)
+			}
+			for _, tag := range res.Tags {
+				chip(c, tk, tag, nil, tk.Faint, tk.Well)
+			}
+		})
+
+		// The Chinese meaning is the line a learner reads first; the English
+		// senses under it are there for the shade of meaning a translation
+		// cannot carry alone. For a whole line it is the translation itself,
+		// so it is set as the answer rather than as a gloss.
+		if res.ZH != "" && !res.ChineseQuery {
+			text(c, res.ZH, design.SizeHeadline, 600, tk.Text).LineHeight(1.4)
+		}
+
+		if res.Sentence && len(a.findWords) > 0 {
+			a.findLineWords(c, tk)
+		}
+
+		if len(res.Definitions) == 0 && len(res.Examples) == 0 && a.findWebLoading {
+			text(c, "正在补全释义…", design.SizeMicro, 400, tk.Faint)
+		}
+		if len(res.Definitions) > 0 || len(res.Examples) > 0 {
+			// The senses land a moment after the meaning; they fade up into
+			// place rather than replacing the half-full card in one frame.
+			v := float32(1)
+			if !a.findDetailAt.IsZero() {
+				t := float32(time.Since(a.findDetailAt)) / float32(240*time.Millisecond)
+				if t < 1 {
+					v = 1 - (1-t)*(1-t)
+					c.AnimationFrame()
+				}
+			}
+			extra := ui.Column(c).FillWidth().Gap(10).Opacity(v)
+			extra.Translate(0, 10*(1-v))
+			extra.Children(func() {
+				if len(res.Definitions) > 0 {
+					ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+					text(c, "英文释义", design.SizeMicro, 600, tk.Faint).LetterSpacing(0.5)
+					for i, d := range res.Definitions {
+						if i >= 6 {
+							break
+						}
+						ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(8).Children(func() {
+							text(c, itoa(i+1), design.SizeCaption, 600, tk.Faint)
+							ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
+								if d.POS != "" {
+									ui.Row(c).Children(func() {
+										chip(c, tk, d.POS, nil, tk.Muted, tk.Well)
+									})
+								}
+								text(c, d.Text, design.SizeCallout, 400, tk.Text).LineHeight(1.45)
+							})
+						})
+					}
+				} else if res.ChineseQuery {
+					text(c, "还没有这个词的英文释义。", design.SizeCaption, 400, tk.Muted)
+				}
+
+				if len(res.Examples) > 0 {
+					ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+					text(c, "例句", design.SizeMicro, 600, tk.Faint).LetterSpacing(0.5)
+					for i, pair := range res.Examples {
+						ui.Column(c).FillWidth().Padding(10, 12).Radius(10).Background(tk.Well).
+							Gap(4).Children(func() {
+							a.englishLine(c, tk, pair.EN, design.SizeCallout, 400, tk.Text,
+								"find-web:"+res.Word+":"+itoa(i))
+							if pair.ZH != "" {
+								text(c, pair.ZH, design.SizeCaption, 400, tk.Muted)
+							}
+						})
+					}
+				}
+			})
+		}
+
+		if res.Sentence {
+			text(c, "有道词典 · 机器翻译", design.SizeMicro, 400, tk.Faint)
+		} else {
+			text(c, "有道词典 · WordNet", design.SizeMicro, 400, tk.Faint)
+		}
+	})
+}
+
+// findEmpty is the page before a query: what the field is for, in two lines.
+func (a *App) findEmpty(c *ui.Context, tk design.Palette) {
+	ui.Column(c).FillWidth().PaddingY(30).AlignItems(ui.Center).Gap(10).Children(func() {
+		ui.Box(c).Size(44, 44).Radius(14).Center().Background(tk.Well).Children(func() {
+			ui.Icon(c, lucide.Search()).FontSize(20).TextColor(tk.Faint)
+		})
+		text(c, "查一个词，或查一个意思", design.SizeBody, 650, tk.Text)
+		text(c, "输入英文或中文，直接开始。", design.SizeCaption, 400, tk.Muted).
+			TextAlign(ui.Center)
+	})
+}
+
+// findDetail is the whole entry: spelling, sound, part of speech, every
+// sense, the sentence it lives in, and whether the learner already owns it.
+func (a *App) findDetail(c *ui.Context, tk design.Palette, w domain.Word) {
+	ui.Column(c).FillWidth().Gap(10).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			text(c, w.EN, design.SizeTitle, 700, tk.Text).SingleLine().MaxLines(1).
+				Ellipsis("…")
+			if w.IPA != "" {
+				text(c, w.IPA, design.SizeCaption, 400, tk.Faint).SingleLine()
+			}
+			// Beside the word, where the scroll bar cannot run over it.
+			if _, ok := speakerButton(c, tk, 28); ok {
+				a.say(w.EN)
+			}
+			ui.Spacer(c).Grow(1)
+		})
+
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
+			if w.POS != "" {
+				chip(c, tk, w.POS, nil, tk.Muted, tk.Well)
+			}
+			q := strings.TrimSpace(a.findQuery)
+			if q != "" && !strings.EqualFold(q, w.EN) && !hasHanRunes(q) {
+				chip(c, tk, "你查的是 "+q, nil, tk.Faint, tk.Well)
+			}
+			a.findState(c, tk, w)
+		})
+
+		// Every sense the entry holds, not the one-line gloss a verdict
+		// needs: this is the page a reader comes to in order to understand.
+		text(c, w.ZH, design.SizeBody, 500, tk.Text).LineHeight(1.55)
+
+		if w.Example != "" {
+			ui.Column(c).FillWidth().Padding(10, 12).Radius(10).Background(tk.Well).
+				Gap(4).Children(func() {
+				a.englishLine(c, tk, w.Example, design.SizeCallout, 400, tk.Text,
+					"find:"+w.EN)
+				if w.ExampleZH != "" {
+					text(c, w.ExampleZH, design.SizeCaption, 400, tk.Muted)
+				}
+			})
+		}
+	})
+}
+
+// findState is the quiet line about the learner's own record of the word.
+func (a *App) findState(c *ui.Context, tk design.Palette, w domain.Word) {
+	cw := a.Prog.Card(w.EN)
+	if cw.State == domain.StateNew {
+		chip(c, tk, "还没学过", nil, tk.Faint, tk.Well)
+		return
+	}
+	now := time.Now()
+	stage := cw.Stage(now)
+	chip(c, tk, domain.StageNames[stage], nil, tk.Muted, tk.Well)
+	if over, _ := cw.Overdue(now); over {
+		text(c, "到期", design.SizeMicro, 500, tk.Warm)
+	} else if cw.Due > 0 {
+		text(c, time.Unix(cw.Due, 0).Format("1月2日")+" 再复习",
+			design.SizeMicro, 400, tk.Faint)
+	}
+}
+
+// findRow is one of the other matches: the spelling and the first meaning,
+// which is enough to tell two candidates apart.
+func (a *App) findRow(c *ui.Context, tk design.Palette, w domain.Word, i int) {
+	row := tap(c).FillWidth().Padding(8, 10).Radius(10).Row().AlignItems(ui.Center).
+		Gap(10)
+	if row.Hovered() {
+		row.Background(row.AnimateColor("bg", tk.Well, design.Cross))
+	}
+	row.Children(func() {
+		ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
+			text(c, w.EN, design.SizeBody, 600, tk.Text).SingleLine().MaxLines(1).
+				Ellipsis("…")
+			text(c, w.Gloss(), design.SizeCaption, 400, tk.Muted).SingleLine().
+				MaxLines(1).Ellipsis("…")
+		})
+		if w.POS != "" {
+			text(c, w.POS, design.SizeMicro, 400, tk.Faint)
+		}
+	})
+	if row.Clicked() {
+		a.findSel = i
+		a.findScroll = ui.ScrollState{}
+	}
+}
+
+// findLineWords lists the words of a looked-up line that the shelf already
+// knows, so a sentence read at a glance can also be read word by word. It is
+// a reading aid, not a set of results: nothing here is a target.
+func (a *App) findLineWords(c *ui.Context, tk design.Palette) {
+	ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+	text(c, "逐词", design.SizeMicro, 600, tk.Faint).LetterSpacing(0.5)
+	ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
+		for _, w := range a.findWords {
+			gloss := firstGloss(w.ZH)
+			if gloss == "" {
+				continue
+			}
+			chip(c, tk, w.EN+"  "+gloss, nil, tk.Muted, tk.Well)
+		}
+	})
+}
+
+// sentenceMeanings reads a line against the shelf, longest phrase first, so
+// "look forward to" comes back as one meaning rather than as three words that
+// happen to stand next to each other.
+func sentenceMeanings(line string) []domain.Word {
+	fields := strings.Fields(line)
+	out := make([]domain.Word, 0, len(fields))
+	seen := make(map[string]bool, len(fields))
+	for i := 0; i < len(fields) && len(out) < 12; {
+		if n, hit, ok := domain.ResolvePhrase(fields[i:]); ok && n > 0 {
+			if !seen[hit.Word.EN] && hit.Word.ZH != "" {
+				seen[hit.Word.EN] = true
+				out = append(out, hit.Word)
+			}
+			i += n
+			continue
+		}
+		if hit, ok := domain.Resolve(fields[i]); ok && hit.Word.ZH != "" && !seen[hit.Word.EN] {
+			seen[hit.Word.EN] = true
+			out = append(out, hit.Word)
+		}
+		i++
+	}
+	return out
+}
+
+// firstGloss is the leading sense of a meaning, short enough for a chip. Two
+// things a dictionary writes around a sense are dropped: the part of speech
+// in front of it ("名词 n. 鸟"), and the parenthetical it keeps for usage
+// notes — neither is the meaning.
+func firstGloss(zh string) string {
+	part := zh
+	if r := []rune(part); len(r) > 2 {
+		for i := 1; i < len(r)-1 && i <= 10; i++ {
+			if r[i] == '.' && r[i+1] == ' ' {
+				part = string(r[i+2:])
+				break
+			}
+		}
+	}
+	if i := strings.IndexAny(part, "（("); i > 0 {
+		part = part[:i]
+	}
+	if i := strings.IndexAny(part, "；;，,"); i > 0 {
+		part = part[:i]
+	}
+	part = strings.TrimSpace(part)
+	if r := []rune(part); len(r) > 10 {
+		part = string(r[:10]) + "…"
+	}
+	return part
+}
+
+// hasHanRunes reports whether a string holds Chinese, which tells the detail
+// whether the query was a spelling or a meaning.
+func hasHanRunes(s string) bool {
+	for _, r := range s {
+		if r >= 0x4E00 && r <= 0x9FFF {
+			return true
+		}
+	}
+	return false
+}
+
+// DebugFind opens the lookup window on a query, for the screenshot harness.
+func (a *App) DebugFind(q string) {
+	a.openFind()
+	a.findQuery = q
+	a.findKey = "\x00"
+	a.findFocus = false
+	a.findTypedAt = time.Now().Add(-time.Second)
+}

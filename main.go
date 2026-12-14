@@ -339,6 +339,22 @@ func debug(win *mygo.Window, app *views.App) {
 	if os.Getenv("LILT_APPSWITCH") != "" {
 		app.DebugAppSwitch()
 	}
+	if q := os.Getenv("LILT_FIND"); q != "" {
+		app.DebugFind(q)
+	}
+	if os.Getenv("LILT_TYPEBOOK") != "" {
+		app.DebugTypingBooks()
+	}
+	if v := os.Getenv("LILT_FLAME"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			app.DebugFlameLost(n)
+		}
+	}
+	if v := os.Getenv("LILT_RESTORE"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			app.DebugRestore(n)
+		}
+	}
 	if v := os.Getenv("LILT_LISTEN"); v != "" {
 		if a, b, ok := strings.Cut(v, ":"); ok {
 			book, _ := strconv.Atoi(a)
