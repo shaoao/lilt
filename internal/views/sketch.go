@@ -153,43 +153,30 @@ func skWobbleRect(r ui.Rect, rad, amp, seed float32) *ui.Path {
 	return p.Close()
 }
 
-// skOpaque is col laid over bg at its alpha, as one solid colour. A GPU
-// draws a solid polyline without a mask, so large pencil outlines drawn
-// with it neither fill the mask atlas nor spill onto the CPU every frame.
-func skOpaque(bg, col ui.Color, a float32) ui.Color {
-	c := mixColor(bg, col, a*float32(col.A)/255)
-	c.A = 255
-	return c
+// skOpaque keeps a pencil line translucent, the way the hand-drawn theme
+// paints it: the ink shows through the paper instead of sitting on it as a
+// flat colour. The base is unused here; the signature is kept so every
+// caller stays a one-line change.
+func skOpaque(_ ui.Color, col ui.Color, a float32) ui.Color {
+	return withAlpha(col, a)
 }
 
-// sketchPaper is the sheet a sketch control is drawn on. Translucent pencil
-// lines are flattened onto it so they can be drawn as solid polylines, which
-// a GPU rasterizes as rounded rectangles instead of masking a whole path.
-var sketchPaper = ui.RGB(255, 252, 245)
-
-// skSolid flattens col over the sketch paper into an opaque colour.
+// skSolid passes a pencil colour through unchanged, translucent as drawn.
 func skSolid(col ui.Color) ui.Color {
-	if col.A == 255 {
-		return col
-	}
-	return skOpaque(sketchPaper, col, 1)
+	return col
 }
 
 // skPolyline strokes cached wobble points offset by (ox, oy). Closed
 // loops repeat their first point so the pencil line closes.
 func skPolyline(p *ui.Painter, pts []float32, ox, oy, width float32, col ui.Color, closed bool) {
-	n := len(pts) / 2
-	if n < 2 || width <= 0 {
+	if len(pts)/2 < 2 || width <= 0 {
 		return
 	}
-	q := make([][2]float32, 0, n+1)
-	for i := 0; i+1 < len(pts); i += 2 {
-		q = append(q, [2]float32{pts[i] + ox, pts[i+1] + oy})
-	}
+	path := skPointsPath(pts, ox, oy, closed)
 	if closed {
-		q = append(q, q[0])
+		path.Close()
 	}
-	p.StrokePolyline(q, width, col)
+	p.StrokePath(path, width, col)
 }
 
 // skWobbleStroke strokes a wobbling rounded rectangle with skPolyline.
@@ -411,13 +398,7 @@ func skHatch(p *ui.Painter, r ui.Rect, rad, gap float32, col ui.Color, seed floa
 				break
 			}
 			j := skNoise(seed+float32(i)*0.9, 1.3) * 1.3
-			// One straight segment each: a single-segment translucent
-			// polyline draws without a mask, so a whole field of hatch
-			// never adds a path to the atlas.
-			p.StrokePolyline([][2]float32{
-				{x0 + j, r.Y - 1},
-				{x0 + j + r.H*slope, r.Y + r.H + 1},
-			}, 1.25, col)
+			p.StrokePath(skWobbleLine(x0+j, r.Y-1, x0+j+r.H*slope, r.Y+r.H+1, 0.45, seed+float32(i)*1.7), 1.25, col)
 		}
 	})
 }

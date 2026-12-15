@@ -542,27 +542,12 @@ func ring(c *ui.Context, tk design.Palette, progress float32, size, width float3
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
 		rad := r.W/2 - width/2
-		p.StrokePolyline(skArcPts(cx, cy, rad, 0, 359.9), width, tk.Well)
+		p.StrokePath(arc(cx, cy, rad, 0, 359.9), width, tk.Well)
 		if v > 0.002 {
-			p.StrokePolyline(skArcPts(cx, cy, rad, -90, -90+360*v), width, tk.Accent)
+			p.StrokePath(arc(cx, cy, rad, -90, -90+360*v), width, tk.Accent)
 		}
 	})
 	return box
-}
-
-// arcPts is a circle's polyline, in degrees clockwise from three o'clock,
-// drawn through StrokePolyline rather than a masked path.
-func skArcPts(cx, cy, r, from, to float32) [][2]float32 {
-	steps := int(max(2, math.Abs(float64(to-from))/4))
-	pts := make([][2]float32, 0, steps+1)
-	for i := 0; i <= steps; i++ {
-		a := (from + (to-from)*float32(i)/float32(steps)) * math.Pi / 180
-		pts = append(pts, [2]float32{
-			cx + r*float32(math.Cos(float64(a))),
-			cy + r*float32(math.Sin(float64(a))),
-		})
-	}
-	return pts
 }
 
 // arc is a path along a circle, in degrees clockwise from three o'clock.

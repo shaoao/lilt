@@ -285,10 +285,10 @@ func stackRing(c *ui.Context, tk design.Palette, p float32, size, width float32,
 	box.Draw(func(pt *ui.Painter, r ui.Rect) {
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
 		rad := r.W/2 - width/2
-		pt.StrokePolyline(skArcPts(cx, cy, rad, 0, 359.9), width, tk.Well)
+		pt.StrokePath(arc(cx, cy, rad, 0, 359.9), width, tk.Well)
 		v := box.AnimateTo("ring", min(max(p, 0), 1), design.Settle)
 		if v > 0.002 {
-			pt.StrokePolyline(skArcPts(cx, cy, rad, -90, -90+360*v), width, tk.Accent)
+			pt.StrokePath(arc(cx, cy, rad, -90, -90+360*v), width, tk.Accent)
 		}
 	})
 	return stackRingText(box, c, tk, label)

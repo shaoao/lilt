@@ -338,20 +338,17 @@ func (a *App) findBody(c *ui.Context, tk design.Palette) {
 		// The field arrives on a spring with a little bounce, so opening
 		// the lookup feels like something landing in hand rather than a
 		// panel blinking on. It asks for frames only while settling.
+		// Typing itself does not move the field — only the caret springs
+		// with each keystroke, so long queries stay perfectly still.
 		k := design.SpringIn(a.findAt, 0.42, 0.64)
-		// Every keystroke gives the field a small spring of its own: it
-		// draws in a hair and springs back out, so typing feels answered
-		// without the field ever moving far enough to distract.
-		pulse := design.SpringIn(a.findPulseAt, 0.26, 0.55)
-		if !design.SettledSpring(a.findAt, 0.42, 0.64) ||
-			(!a.findPulseAt.IsZero() && !design.SettledSpring(a.findPulseAt, 0.26, 0.55)) {
+		if !design.SettledSpring(a.findAt, 0.42, 0.64) {
 			c.AnimationFrame()
 		}
 		focus := a.findFocus
 		a.findFocus = false
 		field := a.searchField(c, tk, &a.findQuery, "输入英文或中文，或粘贴一整句…", "查词", 46, 14, focus, true)
-		s := (0.92 + 0.08*k) * (0.988 + 0.012*pulse)
-		field.Scale(s, s).Translate(0, 6*(1-k)+1.2*(1-pulse))
+		s := 0.92 + 0.08*k
+		field.Scale(s, s).Translate(0, 6*(1-k))
 		hairline(c, tk)
 		ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.findScroll).
 			Children(func() {
