@@ -30,6 +30,11 @@ type Settings struct {
 	// pointer rather than a bool so a record written before the switch
 	// existed still reads as on: nil is the default, which is yes.
 	HoverSpeak *bool `json:"hover_speak,omitempty"`
+	// Grammar shows the sentence grammar analysis (subject, verb, object,
+	// adverbials and so on) under a looked-up sentence. A pointer so a
+	// record written before the switch existed still reads as on: nil is
+	// the default, which is yes.
+	Grammar *bool `json:"grammar,omitempty"`
 	// Sound plays the short cues for right and wrong.
 	Sound bool `json:"sound"`
 	// Goal is the day's target in experience; a day that has met it is a
@@ -191,9 +196,10 @@ func DefaultSettings() Settings {
 	typingGloss := true
 	neighbours := true
 	peek := false
+	grammar := true
 	return Settings{
 		Appearance: "system", Rate: 150, SpeakOnOpen: true, Sound: true,
-		HoverSpeak: &hover, StudyNotes: &studyNotes, DeckAuto: &deckAuto,
+		HoverSpeak: &hover, StudyNotes: &studyNotes, Grammar: &grammar, DeckAuto: &deckAuto,
 		TypingKeySound: &keySound, TypingGloss: &typingGloss,
 		TypingNeighbours: &neighbours, TypingPeek: &peek,
 		TypingWordSize: 56, TypingGlossSize: 15,
@@ -234,6 +240,9 @@ func (s *Settings) fillDefaults() {
 	}
 	if s.HoverSpeak == nil {
 		s.HoverSpeak = d.HoverSpeak
+	}
+	if s.Grammar == nil {
+		s.Grammar = d.Grammar
 	}
 	if s.StudyNotes == nil {
 		s.StudyNotes = d.StudyNotes
@@ -296,6 +305,10 @@ func (s Settings) DailyWordCount() int {
 func (s Settings) BookPinned(id string) bool {
 	return slices.Contains(s.Pinned, id)
 }
+
+// GrammarOn reports whether a looked-up sentence carries its grammar
+// analysis. On by default; off hides the whole section.
+func (s Settings) GrammarOn() bool { return s.Grammar == nil || *s.Grammar }
 
 // SpeakOnHover reports whether showing a lookup card reads the word once.
 func (s Settings) SpeakOnHover() bool {

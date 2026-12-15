@@ -585,12 +585,14 @@ type App struct {
 	// The release of a drag is animated here rather than by a pose channel:
 	// a thrown card keeps its hand's offset, direction and lean, and a card
 	// let go short of the threshold springs back from exactly where it was.
-	deckFlyX       float32
-	deckFlyDir     float32
-	deckFlyLift    float32
-	deckSettleAt   time.Time
-	deckSettleDX   float32
-	deckSettleLift float32
+	deckFlyX        float32
+	deckFlyDir      float32
+	deckFlyLift     float32
+	deckFlyStage    int
+	deckSettleAt    time.Time
+	deckSettleDX    float32
+	deckSettleLift  float32
+	deckSettleStage int
 
 	// forecastCurveHover and forecastLoadHover are the day (plus one) the
 	// pointer is resting on in the two memory charts, zero when it is
@@ -1377,7 +1379,7 @@ func (a *App) appSwitcher(c *ui.Context, tk design.Palette) {
 			Radius(design.RadiusPanel).Modal()
 		panel.OnClick(func() {})
 		panel.Transition(design.ExitTransition(design.CardPose))
-		windowSurface(c, tk, panel, k)
+		windowSurface(c, tk, panel, k, false)
 		panel.Children(func() {
 			ui.Column(c).FillWidth().Padding(8).Gap(2).Children(func() {
 				text(c, "切换应用", design.SizeMicro, 600, tk.Faint).PaddingX(8).PaddingBottom(4)
@@ -1606,11 +1608,13 @@ func (a *App) navItem(c *ui.Context, tk design.Palette, label string, s Screen, 
 			if active {
 				y := r.Y + r.H - 5.5
 				x0, x1 := r.X+9, r.X+r.W-9
-				p.StrokePath(skWobbleLine(x0, y, x1+2, y-0.8, 1.4, seed), 3.2, withAlpha(tk.Accent, 0.88))
-				p.StrokePath(skWobbleLine(x0+5, y+2.8, x1-7, y+2.1, 1.1, seed+4.2), 1.0, withAlpha(tk.Ink, 0.34))
+				skLineStroke(p, x0, y, x1+2, y-0.8, 1.4, seed, 3.2,
+					skOpaque(tk.Surface, tk.Accent, 0.88))
+				skLineStroke(p, x0+5, y+2.8, x1-7, y+2.1, 1.1, seed+4.2, 1.0,
+					skOpaque(tk.Surface, tk.Ink, 0.34))
 			} else if hot {
 				rr := ui.Rect{X: r.X + 4, Y: r.Y + 4, W: r.W - 8, H: r.H - 8}
-				p.StrokePath(skWobbleRect(rr, 8, 0.9, seed), 1.3, withAlpha(tk.Ink, 0.3))
+				skWobbleStroke(p, rr, 8, 0.9, seed, 1.3, skOpaque(tk.Surface, tk.Ink, 0.30))
 			}
 		})
 	}

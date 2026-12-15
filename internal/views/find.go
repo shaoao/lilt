@@ -144,7 +144,7 @@ func (a *App) findPanel(c *ui.Context, tk design.Palette) {
 			Radius(design.RadiusPanel).Modal()
 		panel.OnClick(func() {})
 		panel.Transition(design.ExitTransition(design.CardPose))
-		windowSurface(c, tk, panel, k)
+		windowSurface(c, tk, panel, k, false)
 		panel.Children(func() {
 			a.findBody(c, tk)
 		})
@@ -347,15 +347,11 @@ func (a *App) findBody(c *ui.Context, tk design.Palette) {
 			(!a.findPulseAt.IsZero() && !design.SettledSpring(a.findPulseAt, 0.26, 0.55)) {
 			c.AnimationFrame()
 		}
-		field := ui.SearchField(c, &a.findQuery).FillWidth().Height(46).Radius(14).
-			Placeholder("输入英文或中文，或粘贴一整句…").Label("查词")
-		field = skField(field, tk, 14)
+		focus := a.findFocus
+		a.findFocus = false
+		field := a.searchField(c, tk, &a.findQuery, "输入英文或中文，或粘贴一整句…", "查词", 46, 14, focus, true)
 		s := (0.92 + 0.08*k) * (0.988 + 0.012*pulse)
 		field.Scale(s, s).Translate(0, 6*(1-k)+1.2*(1-pulse))
-		if a.findFocus {
-			field.Focus()
-			a.findFocus = false
-		}
 		hairline(c, tk)
 		ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.findScroll).
 			Children(func() {
@@ -519,8 +515,9 @@ func (a *App) findWebView(c *ui.Context, tk design.Palette, q string) {
 			// translation cannot carry alone. A Chinese query's ZH is the
 			// query itself, which the chip already shows.
 			if translated != "" && !sameAsWord {
-				ui.Column(c).FillWidth().Padding(10, 12).Radius(10).Background(tk.Well).
-					Gap(4).Children(func() {
+				trans := ui.Column(c).FillWidth().Padding(10, 12).Radius(10).Background(tk.Well).Gap(4)
+				trans = skBox(trans, tk, 10, skSeed("find-trans:"+res.Word)+2.6)
+				trans.Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 						text(c, "翻译", design.SizeMicro, 600, tk.Faint)
 						ui.Spacer(c).Grow(1)
@@ -536,6 +533,7 @@ func (a *App) findWebView(c *ui.Context, tk design.Palette, q string) {
 		if len(a.findWords) > 0 && res.Sentence {
 			a.findLineWords(c, tk)
 		}
+		a.findGrammar(c, tk, res, translated, sameAsWord)
 
 		if len(res.Definitions) == 0 && len(res.Examples) == 0 && a.findWebLoading {
 			text(c, "正在补全释义…", design.SizeMicro, 400, tk.Faint)
@@ -578,8 +576,9 @@ func (a *App) findWebView(c *ui.Context, tk design.Palette, q string) {
 					hairline(c, tk)
 					text(c, "例句", design.SizeMicro, 600, tk.Faint).LetterSpacing(0.5)
 					for i, pair := range res.Examples {
-						ui.Column(c).FillWidth().Padding(10, 12).Radius(10).Background(tk.Well).
-							Gap(4).Children(func() {
+						ex := ui.Column(c).FillWidth().Padding(10, 12).Radius(10).Background(tk.Well).Gap(4)
+						ex = skBox(ex, tk, 10, skSeed("find-ex:"+res.Word+":"+itoa(i))+3.4)
+						ex.Children(func() {
 							a.englishLine(c, tk, pair.EN, design.SizeCallout, 400, tk.Text,
 								"find-web:"+res.Word+":"+itoa(i))
 							if pair.ZH != "" {
@@ -615,6 +614,10 @@ func (a *App) findVoiceButtons(c *ui.Context, tk design.Palette, word string) {
 			bg = hoverWash(tk)
 		}
 		b.Background(b.AnimateColor("bg", bg, design.Cross))
+		if tk.Sketch {
+			b.Shadow(1.5, 2, 0, 0, ui.RGBA(43, 43, 43, 0.14))
+			skOutline(b, 12, withAlpha(tk.Ink, 0.46), 1.35, skSeed("voice:"+v.label+":"+word)+1.7)
+		}
 		b.Label("查词发音 " + v.tip)
 		smallTip(c, tk, b, v.tip)
 		pressPose(b)
@@ -863,8 +866,9 @@ func (a *App) findDetail(c *ui.Context, tk design.Palette, w domain.Word) {
 		text(c, w.ZH, design.SizeBody, 500, tk.Text).LineHeight(1.55)
 
 		if w.Example != "" {
-			ui.Column(c).FillWidth().Padding(10, 12).Radius(10).Background(tk.Well).
-				Gap(4).Children(func() {
+			ex := ui.Column(c).FillWidth().Padding(10, 12).Radius(10).Background(tk.Well).Gap(4)
+			ex = skBox(ex, tk, 10, skSeed("find-box:"+w.EN)+4.8)
+			ex.Children(func() {
 				a.englishLine(c, tk, w.Example, design.SizeCallout, 400, tk.Text,
 					"find:"+w.EN)
 				if w.ExampleZH != "" {
@@ -926,6 +930,116 @@ func (a *App) findRow(c *ui.Context, tk design.Palette, w domain.Word, slot, i i
 		a.findSel = i
 		a.findScroll = ui.ScrollState{}
 	}
+}
+
+// grammarTone is the colour a grammar role is written in, matching the
+// palette of the active theme. The tints carry the group in the background
+// of a token or phrase; the ink is the same colour, strong enough to read.
+func grammarTone(tk design.Palette, group string) (fg, bg ui.Color) {
+	switch group {
+	case domain.GramSubject:
+		return tk.Accent, withAlpha(tk.Accent, 0.15)
+	case domain.GramVerb:
+		return tk.Warm, tk.WarmTint
+	case domain.GramObject:
+		return tk.Success, tk.SuccessTint
+	case domain.GramComplement:
+		c := mixColor(tk.Accent, tk.Error, 0.42)
+		return c, withAlpha(c, 0.14)
+	case domain.GramAdverbial:
+		c := mixColor(tk.Success, tk.Accent, 0.52)
+		return c, withAlpha(c, 0.14)
+	case domain.GramModifier:
+		return tk.Muted, withAlpha(tk.Muted, 0.13)
+	default:
+		return tk.Faint, withAlpha(tk.Faint, 0.14)
+	}
+}
+
+// findGrammar shows the clause skeleton of a looked-up line: the sentence
+// kind and pattern, its phrases labelled by role, then the same line word by
+// word with each word's part in the clause. It runs offline on the sentence
+// itself, so it follows every translated line without a second request, and
+// makes no claim about a single word.
+func (a *App) findGrammar(c *ui.Context, tk design.Palette, res *dictionary.Result,
+	translated string, sameAsWord bool) {
+	if res == nil || !a.Prog.Settings.GrammarOn() {
+		return
+	}
+	line := ""
+	switch {
+	case res.ChineseQuery:
+		if res.TranslatedTo == "en" && translated != "" && !sameAsWord &&
+			!hasHanRunes(translated) {
+			line = translated
+		}
+	case res.Sentence:
+		line = strings.TrimSpace(res.Query)
+		if line == "" {
+			line = strings.TrimSpace(res.Word)
+		}
+	}
+	line = strings.TrimSpace(line)
+	if line == "" || hasHanRunes(line) {
+		return
+	}
+	g, ok := domain.AnalyzeEnglish(line)
+	if !ok || len(g.Parts) == 0 || len(g.Tokens) < 2 {
+		return
+	}
+
+	box := ui.Column(c).FillWidth().Padding(10, 12).Radius(10).Background(tk.Well).Gap(9)
+	box = skBox(box, tk, 10, skSeed("grammar:"+line)+5.2)
+	box.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			text(c, "语法分析", design.SizeMicro, 600, tk.Faint).LetterSpacing(0.5)
+			kind := ui.Row(c).Height(20).PaddingX(8).Radius(10).AlignItems(ui.Center).
+				Background(withAlpha(tk.Accent, 0.15)).Shrink(0)
+			if tk.Sketch {
+				skOutline(kind, 9, withAlpha(tk.Accent, 0.5), 1.0, skSeed(g.Kind)+3.7)
+			}
+			kind.Children(func() {
+				text(c, g.Kind, design.SizeMicro, 650, tk.Accent).SingleLine().NoWrap()
+			})
+			ui.Spacer(c).Grow(1)
+			text(c, g.Pattern, design.SizeMicro, 500, tk.Muted).SingleLine().NoWrap()
+		})
+
+		// The line broken into its phrases, each named by the role it plays.
+		ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
+			for _, part := range g.Parts {
+				fg, bg := grammarTone(tk, part.Group)
+				cell := ui.Column(c).Padding(7, 5).Radius(8).Background(bg).Gap(1).
+					MaxWidth(300)
+				if tk.Sketch {
+					skOutline(cell, 7, withAlpha(fg, 0.42), 1.05,
+						skSeed(part.Label+":"+part.Text)+1.2)
+				}
+				cell.Children(func() {
+					text(c, part.Label, 10, 650, fg)
+					text(c, part.Text, design.SizeCaption, 500, tk.Text)
+				})
+			}
+		})
+
+		// The same line word by word: the role sits under its word so the
+		// line can be read straight through and still parsed at a glance.
+		ui.Row(c).FillWidth().Wrap().Gap(5).Children(func() {
+			for _, tok := range g.Tokens {
+				fg, bg := grammarTone(tk, tok.Group)
+				cell := ui.Column(c).Padding(6, 4).Radius(7).Background(bg).Gap(0).
+					AlignItems(ui.Center)
+				if tk.Sketch {
+					skOutline(cell, 6, withAlpha(fg, 0.36), 0.95,
+						skSeed(tok.Text+":"+tok.Role)+2.4)
+				}
+				cell.Children(func() {
+					text(c, tok.Text, design.SizeCaption, 600, tk.Text)
+					text(c, tok.Role, 10, 650, fg).SingleLine().NoWrap()
+				})
+			}
+		})
+	})
 }
 
 // findLineWords lists the words of a looked-up line that the shelf already

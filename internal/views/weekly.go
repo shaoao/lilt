@@ -79,12 +79,12 @@ func (a *App) weeklyPanel(c *ui.Context, tk design.Palette) {
 		h := min(800, winH-72)
 		x := (winW - w) / 2
 		y := max(36, (winH-h)/2-10)
-		k := windowIn(a.weeklyAt, a.weeklyCloseAt, a.weeklyClosing)
+		_ = windowIn(a.weeklyAt, a.weeklyCloseAt, a.weeklyClosing)
 		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(w).Height(h).
 			Radius(design.RadiusPanel).Modal()
 		panel.OnClick(func() {})
 		panel.Transition(design.ExitTransition(design.CardPose))
-		windowSurface(c, tk, panel, k)
+		windowSurface(c, tk, panel, 0, a.weeklyClosing)
 		panel.Children(func() {
 			a.weeklyBody(c, tk)
 		})
@@ -113,7 +113,7 @@ func (a *App) weeklyBody(c *ui.Context, tk design.Palette) {
 	r := a.weekOpen(tk)
 	plan := a.Prog.PlanReview(now)
 
-	ui.Column(c).FillWidth().FillHeight().Children(func() {
+	ui.Column(c).FillWidth().FillHeight().Cache().Children(func() {
 		// Header
 		ui.Column(c).Shrink(0).FillWidth().Padding(16, 20, 12, 20).Gap(8).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
@@ -443,11 +443,11 @@ func (a *App) weekRhythm(c *ui.Context, tk design.Palette, r domain.WeekReport) 
 								if tk.Sketch && !d.Future {
 									b = skFrame(b, tk, 8)
 								}
-								if design.Still() {
-									b.Height(h)
-								} else {
-									b.Height(b.AnimateTo("wb"+itoa(i), h, design.Spring))
-								}
+								// The bar arrives at its height with the sheet:
+								// animating each column's height rebuilt the
+								// whole page every frame for half a second,
+								// which is exactly what made opening lag.
+								b.Height(h)
 							})
 						text(c, labels[i], design.SizeMicro, pickWeight(i == todayIdx),
 							pick(tk.Text, tk.Faint, i == todayIdx || d.XP > 0)).
@@ -563,9 +563,9 @@ func (a *App) weekTypingCard(c *ui.Context, tk design.Palette, r domain.WeekRepo
 
 // weekCardTitle is a card's quiet heading with its icon.
 func weekCardTitle(c *ui.Context, tk design.Palette, title string, icon *ui.SVG) {
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+	ui.Row(c).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
 		ui.Icon(c, icon).FontSize(13).TextColor(tk.Muted)
-		text(c, title, design.SizeCaption, 600, tk.Muted)
+		text(c, title, design.SizeCaption, 600, tk.Muted).SingleLine().NoWrap()
 	})
 }
 
@@ -602,7 +602,7 @@ func (a *App) weekMemoryCard(c *ui.Context, tk design.Palette, r domain.WeekRepo
 			weekCardTitle(c, tk, "记忆与复习", lucide.Sparkles())
 			ui.Spacer(c).Grow(1)
 			text(c, "今天到期 "+itoa(r.Due)+" 个 · 已认识 "+itoa(r.Known)+" 个",
-				design.SizeMicro, 400, tk.Faint)
+				design.SizeMicro, 400, tk.Faint).SingleLine().NoWrap().Shrink(0)
 		})
 
 		ui.Row(c).FillWidth().AlignItems(ui.End).Gap(14).Children(func() {
@@ -776,7 +776,7 @@ func (a *App) weekHighlights(c *ui.Context, tk design.Palette, r domain.WeekRepo
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			weekCardTitle(c, tk, "本周高光", lucide.Sparkles())
 			ui.Spacer(c).Grow(1)
-			text(c, "相比上周的变化", design.SizeMicro, 400, tk.Faint)
+			text(c, "相比上周的变化", design.SizeMicro, 400, tk.Faint).SingleLine().NoWrap().Shrink(0)
 		})
 		for _, m := range weekHighlights(r) {
 			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(8).Children(func() {
@@ -796,7 +796,7 @@ func (a *App) weekPlanCard(c *ui.Context, tk design.Palette, r domain.WeekReport
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			weekCardTitle(c, tk, "下周这样走", lucide.Target())
 			ui.Spacer(c).Grow(1)
-			text(c, "按这周的数据为你排的", design.SizeMicro, 400, tk.Faint)
+			text(c, "按这周的数据为你排的", design.SizeMicro, 400, tk.Faint).SingleLine().NoWrap().Shrink(0)
 		})
 		for i, line := range weekPlanLines(r, plan) {
 			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(8).Children(func() {

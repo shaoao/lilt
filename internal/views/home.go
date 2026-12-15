@@ -270,12 +270,14 @@ func stackRing(c *ui.Context, tk design.Palette, p float32, size, width float32,
 		box.Draw(func(pt *ui.Painter, r ui.Rect) {
 			cx, cy := r.X+r.W/2, r.Y+r.H/2
 			rad := r.W/2 - width/2 - 1
-			pt.StrokePath(skOval(cx, cy, rad, 0, 376, 2.1), width*0.8, tk.Well)
-			pt.StrokePath(skOval(cx, cy, rad+0.8, 3.2, 370, 5.6), width*0.42, withAlpha(tk.Ink, 0.18))
+			skOvalStroke(pt, cx, cy, rad, 0, 376, width*0.8, tk.Well, 2.1)
+			skOvalStroke(pt, cx, cy, rad+0.8, 3.2, 370, width*0.42,
+				skOpaque(tk.Surface, tk.Ink, 0.18), 5.6)
 			v := box.AnimateTo("ring", min(max(p, 0), 1), design.Settle)
 			if v > 0.002 {
-				pt.StrokePath(skOval(cx, cy, rad, -90, -90+360*v, 4.4), width, tk.Accent)
-				pt.StrokePath(skOval(cx, cy, rad, -88, -90+360*v, 9.7), width*0.42, withAlpha(tk.Ink, 0.34))
+				skOvalStroke(pt, cx, cy, rad, -90, -90+360*v, width, tk.Accent, 4.4)
+				skOvalStroke(pt, cx, cy, rad, -88, -90+360*v, width*0.42,
+					skOpaque(tk.Surface, tk.Ink, 0.34), 9.7)
 			}
 		})
 		return stackRingText(box, c, tk, label)
@@ -283,10 +285,10 @@ func stackRing(c *ui.Context, tk design.Palette, p float32, size, width float32,
 	box.Draw(func(pt *ui.Painter, r ui.Rect) {
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
 		rad := r.W/2 - width/2
-		pt.StrokePath(arc(cx, cy, rad, 0, 359.9), width, tk.Well)
+		pt.StrokePolyline(skArcPts(cx, cy, rad, 0, 359.9), width, tk.Well)
 		v := box.AnimateTo("ring", min(max(p, 0), 1), design.Settle)
 		if v > 0.002 {
-			pt.StrokePath(arc(cx, cy, rad, -90, -90+360*v), width, tk.Accent)
+			pt.StrokePolyline(skArcPts(cx, cy, rad, -90, -90+360*v), width, tk.Accent)
 		}
 	})
 	return stackRingText(box, c, tk, label)

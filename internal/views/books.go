@@ -589,8 +589,8 @@ func (a *App) difficultyBar(c *ui.Context, tk design.Palette, d domain.Dict, key
 			// the filled stretch and two uneven ink lines around the strip.
 			skHatch(p, ui.Rect{X: r.X, Y: r.Y, W: max(1, w), H: r.H}, 4.5, 4.8, withAlpha(tk.Ink, 0.16), skSeed(key)+1.6)
 			rr := ui.Rect{X: r.X + 0.9, Y: r.Y + 0.9, W: r.W - 1.8, H: r.H - 1.8}
-			p.StrokePath(skWobbleRect(rr, 4, 0.75, skSeed(key)), 1.4, withAlpha(tk.Ink, 0.58))
-			p.StrokePath(skWobbleRect(rr, 4.5, 1.05, skSeed(key)+5.3), 0.7, withAlpha(tk.Ink, 0.26))
+			skWobbleStroke(p, rr, 4, 0.75, skSeed(key), 1.4, skOpaque(tk.Well, tk.Ink, 0.58))
+			skWobbleStroke(p, rr, 4.5, 1.05, skSeed(key)+5.3, 0.7, skOpaque(tk.Well, tk.Ink, 0.26))
 		}
 	})
 	return box
@@ -863,7 +863,7 @@ func (a *App) allWords(c *ui.Context, tk design.Palette, d domain.Dict) {
 				panel.PassThrough()
 			}
 			k := windowIn(a.allShownAt, a.allCloseAt, a.allClosing)
-			windowLook(c, tk, panel, k, func() {
+			windowLook(c, tk, panel, k, a.allClosing, func() {
 				a.allWordsHead(c, tk, d, close)
 				a.allWordsBody(c, tk, d)
 			})
@@ -891,10 +891,7 @@ func (a *App) allWordsHead(c *ui.Context, tk design.Palette, d domain.Dict, clos
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 			// The field carries its own clear button, so there is no second
 			// one beside it.
-			search := ui.SearchField(c, &a.dictQuery).Grow(1).Height(36).
-				Placeholder("搜索单词、音标或中文").Label("搜索这本书的单词")
-			search = skSearchField(search, tk)
-			_ = search
+			a.searchField(c, tk, &a.dictQuery, "搜索单词、音标或中文", "搜索这本书的单词", 36, 11, false, false)
 		})
 	})
 }

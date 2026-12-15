@@ -51,11 +51,8 @@ func (a *App) wordsPage(c *ui.Context, tk design.Palette) {
 			// the filters are showing, so the button and the list agree about
 			// how many words "these" are.
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-				// The field carries its own clear button.
-				search := ui.SearchField(c, &a.wordsQuery).Grow(1).Height(36).
-					Placeholder("搜索单词或中文").Label("搜索学过的词")
-				search = skSearchField(search, tk)
-				_ = search
+				// The field carries its own clear button and a spring caret.
+				a.searchField(c, tk, &a.wordsQuery, "搜索单词或中文", "搜索学过的词", 36, 11, false, false)
 			})
 
 			a.wordsFilters(c, tk, now, all)
@@ -99,7 +96,7 @@ func (a *App) wordsPage(c *ui.Context, tk design.Palette) {
 			} else {
 				list.ClipInset(1, 1, 1, 1, lrad)
 			}
-			list = skFrame(list, tk, 15)
+			list = skFrameOver(list, tk, 15)
 			list.Children(func() {
 				for i, id := range filtered {
 					if i >= shown {
@@ -250,14 +247,25 @@ func (a *App) wordRow(c *ui.Context, tk design.Palette, id string, now time.Time
 	// hundred rows again to show the same twelve.
 	row := ui.Column(c).Key(id).FillWidth()
 	if divider {
-		row.BorderWidth(1, 0, 0, 0).BorderColor(tk.Border)
+		if tk.Sketch {
+			// Drawn over the rows rather than as a border under them, so a
+			// hovered row's fill never paints the separator away.
+			row.DrawOver(func(p *ui.Painter, r ui.Rect) {
+				skLineStroke(p, r.X+2, r.Y+0.5, r.X+r.W-2, r.Y+0.5, 0.7, skSeed(id)+9.3, 1.1,
+					skOpaque(tk.Surface, tk.Ink, 0.20))
+			})
+		} else {
+			row.BorderWidth(1, 0, 0, 0).BorderColor(tk.Border)
+		}
 	}
 
 	row.Children(func() {
 		summary := tap(c).FillWidth().Padding(12, 14).Row().AlignItems(ui.Center).Gap(14)
+		bg := ui.Transparent
 		if summary.Hovered() {
-			summary.Background(summary.AnimateColor("bg", tk.Raised, design.Cross))
+			bg = tk.Raised
 		}
+		summary.Background(summary.AnimateColor("bg", bg, design.Cross))
 		summary.Children(func() {
 			ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
@@ -334,7 +342,9 @@ func (a *App) wordRow(c *ui.Context, tk design.Palette, id string, now time.Time
 func (a *App) wordDetails(c *ui.Context, tk design.Palette, w domain.Word, cw domain.Card, now time.Time) {
 	ui.Column(c).FillWidth().Padding(4, 14, 14, 14).Gap(10).Children(func() {
 		if w.Example != "" {
-			ui.Column(c).Gap(3).Padding(10, 12).Radius(10).Background(tk.Well).Children(func() {
+			box := ui.Column(c).Gap(3).Padding(10, 12).Radius(10).Background(tk.Well)
+			box = skBox(box, tk, 10, skSeed("wbox:"+w.EN))
+			box.Children(func() {
 				a.englishLine(c, tk, w.Example, design.SizeCallout, 400, tk.Text, "words:"+w.EN)
 				if w.ExampleZH != "" {
 					text(c, w.ExampleZH, design.SizeCaption, 400, tk.Muted)

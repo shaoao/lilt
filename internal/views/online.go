@@ -382,10 +382,7 @@ func (a *App) onlineHead(c *ui.Context, tk design.Palette) {
 		})
 
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-			search := ui.SearchField(c, &a.onlineQuery).Grow(1).Height(36).
-				Placeholder("搜索词书、考试或标签").Label("搜索在线词库")
-			search = skSearchField(search, tk)
-			_ = search
+			a.searchField(c, tk, &a.onlineQuery, "搜索词书、考试或标签", "搜索在线词库", 36, 11, false, false)
 		})
 
 		// The categories arrive in the index's own order, which is the order
@@ -1302,10 +1299,7 @@ func (a *App) onlinePreviewHead(c *ui.Context, tk design.Palette) {
 				text(c, line, design.SizeCaption, 400, tk.Faint)
 			})
 		})
-		ps := ui.SearchField(c, &a.onlinePreviewQ).Height(36).
-			Placeholder("在这本书里找词").Label("搜索这本书的词")
-		ps = skSearchField(ps, tk)
-		_ = ps
+		a.searchField(c, tk, &a.onlinePreviewQ, "在这本书里找词", "搜索这本书的词", 36, 11, false, false)
 	})
 }
 

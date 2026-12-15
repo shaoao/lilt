@@ -402,7 +402,7 @@ func (a *App) typingBookPanel(c *ui.Context, tk design.Palette) {
 			Radius(design.RadiusPanel).Modal()
 		panel.OnClick(func() {})
 		panel.Transition(design.ExitTransition(design.CardPose))
-		windowSurface(c, tk, panel, k)
+		windowSurface(c, tk, panel, k, false)
 		panel.Children(func() {
 			ui.Column(c).FillWidth().FillHeight().Padding(16, 18, 18, 18).Gap(12).
 				Children(func() {
@@ -417,9 +417,7 @@ func (a *App) typingBookPanel(c *ui.Context, tk design.Palette) {
 					if !design.SettledSpring(a.typingBookAt, 0.42, 0.66) {
 						c.AnimationFrame()
 					}
-					search := ui.SearchField(c, &a.typingBookQuery).FillWidth().Height(40).Radius(13).
-						Placeholder("搜索词库").Label("搜索词库")
-					search = skField(search, tk, 13)
+					search := a.searchField(c, tk, &a.typingBookQuery, "搜索词库", "搜索词库", 40, 13, false, true)
 					search.Scale(0.94+0.06*fk, 0.94+0.06*fk).Translate(0, 5*(1-fk))
 					ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
 						TrackScroll(&a.typingBookScroll).Children(func() {
@@ -2213,7 +2211,7 @@ func (a *App) typingWordsSheet(c *ui.Context, tk design.Palette) {
 		if a.typingListClosing {
 			panel.PassThrough()
 		}
-		windowSurface(c, tk, panel, k)
+		windowSurface(c, tk, panel, k, a.typingListClosing)
 		// Home is flush with the edge; as k falls the panel travels past it,
 		// far enough that its wide shadow clears the window too. It stays
 		// opaque on the way: an inspector is a solid surface moving, not a
@@ -2481,7 +2479,7 @@ func (a *App) typingSettings(c *ui.Context, tk design.Palette) {
 			Radius(18).Modal()
 		panel.OnClick(func() {})
 		panel.Transition(design.ExitTransition(design.CardPose))
-		windowSurface(c, tk, panel, k)
+		windowSurface(c, tk, panel, k, false)
 		panel.Children(func() {
 			inner := ui.Column(c).FillWidth().Padding(16).Gap(10)
 			inner.Children(func() {

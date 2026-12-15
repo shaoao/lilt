@@ -155,11 +155,27 @@ func (a *App) lessonRow(c *ui.Context, tk design.Palette, l domain.Lesson, done,
 	if unlocked {
 		row.Cursor(ui.CursorPointer)
 	}
+	bg := ui.Transparent
 	if row.Hovered() && unlocked {
-		row.Background(row.AnimateColor("bg", tk.Surface, design.Cross))
+		bg = tk.Surface
 	}
 	if current {
-		row.Background(row.AnimateColor("bg", tk.Raised, design.Cross))
+		bg = tk.Raised
+	}
+	if unlocked || current {
+		row.Background(row.AnimateColor("bg", bg, design.Cross))
+	}
+	if tk.Sketch && (current || unlocked && row.Hovered()) {
+		seed := skSeed(l.ID) + 2.2
+		w := float32(1.45)
+		a := float32(0.58)
+		if current {
+			row.Shadow(2.5, 3, 0, 0, ui.RGBA(43, 43, 43, 0.15))
+			w, a = 1.6, 0.66
+		}
+		row.Draw(func(p *ui.Painter, r ui.Rect) {
+			skStrokeOutline(p, r, 14, withAlpha(tk.Ink, a), w, seed)
+		})
 	}
 
 	row.Children(func() {

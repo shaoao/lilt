@@ -80,7 +80,7 @@ func (a *App) releasesPanel(c *ui.Context, tk design.Palette) {
 			// would clip its shadow too, and the sheet would seem to sit
 			// flat on the page. Its scroll body clips itself.
 			k := windowIn(a.relShownAt, a.relCloseAt, a.relClosing)
-			windowLook(c, tk, panel, k, func() {
+			windowLook(c, tk, panel, k, a.relClosing, func() {
 				a.releasesHead(c, tk, close)
 				a.releasesList(c, tk)
 			})
@@ -106,10 +106,7 @@ func (a *App) releasesHead(c *ui.Context, tk design.Palette, close func()) {
 		})
 
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-			search := ui.SearchField(c, &a.relQuery).Grow(1).Height(36).
-				Placeholder("搜索更新内容").Label("搜索更新记录")
-			search = skSearchField(search, tk)
-			_ = search
+			a.searchField(c, tk, &a.relQuery, "搜索更新内容", "搜索更新记录", 36, 11, false, false)
 		})
 
 		cats := releaseCategories()

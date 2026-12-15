@@ -95,14 +95,10 @@ func skPointsPath(pts []float32, ox, oy float32, closed bool) *ui.Path {
 // line: every six points or so the line is nudged along the outward normal by
 // a smooth noise, so long edges waver gently and corners are never quite the
 // same curve twice.
-func skWobbleRect(r ui.Rect, rad, amp, seed float32) *ui.Path {
-	if r.W < 1 || r.H < 1 {
-		return &ui.Path{}
-	}
-	rad = max(0.5, min(rad, min(r.W, r.H)/2-0.5))
-	key := skPathKey{kind: 1, a: r.W, b: r.H, c: rad, d: amp, e: seed}
-	pts := skCachedPoints(key, func(add func(float32, float32)) {
-		w, h := r.W, r.H
+func skWobblePts(w, h, rad, amp, seed float32) []float32 {
+	rad = max(0.5, min(rad, min(w, h)/2-0.5))
+	key := skPathKey{kind: 1, a: w, b: h, c: rad, d: amp, e: seed}
+	return skCachedPoints(key, func(add func(float32, float32)) {
 		x0, y0 := float32(0), float32(0)
 		x1, y1 := w, h
 
@@ -146,8 +142,83 @@ func skWobbleRect(r ui.Rect, rad, amp, seed float32) *ui.Path {
 			add(q.x+q.nx*d, q.y+q.ny*d)
 		}
 	})
+}
+
+func skWobbleRect(r ui.Rect, rad, amp, seed float32) *ui.Path {
+	if r.W < 1 || r.H < 1 {
+		return &ui.Path{}
+	}
+	pts := skWobblePts(r.W, r.H, rad, amp, seed)
 	p := skPointsPath(pts, r.X, r.Y, true)
 	return p.Close()
+}
+
+// skOpaque is col laid over bg at its alpha, as one solid colour. A GPU
+// draws a solid polyline without a mask, so large pencil outlines drawn
+// with it neither fill the mask atlas nor spill onto the CPU every frame.
+func skOpaque(bg, col ui.Color, a float32) ui.Color {
+	c := mixColor(bg, col, a*float32(col.A)/255)
+	c.A = 255
+	return c
+}
+
+// sketchPaper is the sheet a sketch control is drawn on. Translucent pencil
+// lines are flattened onto it so they can be drawn as solid polylines, which
+// a GPU rasterizes as rounded rectangles instead of masking a whole path.
+var sketchPaper = ui.RGB(255, 252, 245)
+
+// skSolid flattens col over the sketch paper into an opaque colour.
+func skSolid(col ui.Color) ui.Color {
+	if col.A == 255 {
+		return col
+	}
+	return skOpaque(sketchPaper, col, 1)
+}
+
+// skPolyline strokes cached wobble points offset by (ox, oy). Closed
+// loops repeat their first point so the pencil line closes.
+func skPolyline(p *ui.Painter, pts []float32, ox, oy, width float32, col ui.Color, closed bool) {
+	n := len(pts) / 2
+	if n < 2 || width <= 0 {
+		return
+	}
+	q := make([][2]float32, 0, n+1)
+	for i := 0; i+1 < len(pts); i += 2 {
+		q = append(q, [2]float32{pts[i] + ox, pts[i+1] + oy})
+	}
+	if closed {
+		q = append(q, q[0])
+	}
+	p.StrokePolyline(q, width, col)
+}
+
+// skWobbleStroke strokes a wobbling rounded rectangle with skPolyline.
+func skWobbleStroke(p *ui.Painter, r ui.Rect, rad, amp, seed, width float32, col ui.Color) {
+	if r.W < 1 || r.H < 1 {
+		return
+	}
+	skPolyline(p, skWobblePts(r.W, r.H, rad, amp, seed), r.X, r.Y, width, col, true)
+}
+
+// skLineStroke strokes a wobbling straight line with skPolyline.
+func skLineStroke(p *ui.Painter, x1, y1, x2, y2, amp, seed, width float32, col ui.Color) {
+	dx, dy := x2-x1, y2-y1
+	length := float32(math.Hypot(float64(dx), float64(dy)))
+	if length < 0.5 {
+		return
+	}
+	key := skPathKey{kind: 2, a: dx, b: dy, c: amp, d: seed}
+	pts := skCachedPoints(key, func(add func(float32, float32)) {
+		n := max(1, int(math.Ceil(float64(length)/8)))
+		nx, ny := -dy/length, dx/length
+		for i := 0; i <= n; i++ {
+			t := float32(i) / float32(n)
+			env := float32(math.Sin(float64(t) * math.Pi))
+			d := amp * env * skNoise(seed, t*length*0.09)
+			add(dx*t+nx*d, dy*t+ny*d)
+		}
+	})
+	skPolyline(p, pts, x1, y1, width, col, false)
 }
 
 // skWobbleLine is a straight line drawn by hand: subdivided and nudged off
@@ -178,8 +249,14 @@ func skWobbleLine(x1, y1, x2, y2, amp, seed float32) *ui.Path {
 // 360 degrees so the line crosses where it started, the way a hand closes a
 // loop.
 func skOval(cx, cy, rad, fromDeg, toDeg, seed float32) *ui.Path {
+	return skPointsPath(skOvalPts(rad, fromDeg, toDeg, seed), cx, cy, false)
+}
+
+// skOvalPts is the cached point loop of a hand-drawn circle or arc, relative
+// to its own centre.
+func skOvalPts(rad, fromDeg, toDeg, seed float32) []float32 {
 	key := skPathKey{kind: 3, a: rad, b: fromDeg, c: toDeg, d: seed}
-	pts := skCachedPoints(key, func(add func(float32, float32)) {
+	return skCachedPoints(key, func(add func(float32, float32)) {
 		steps := max(4, int(math.Abs(float64(toDeg-fromDeg))/5))
 		for i := 0; i <= steps; i++ {
 			a := fromDeg + (toDeg-fromDeg)*float32(i)/float32(steps)
@@ -188,7 +265,13 @@ func skOval(cx, cy, rad, fromDeg, toDeg, seed float32) *ui.Path {
 			add(j*float32(math.Cos(float64(ar))), j*float32(math.Sin(float64(ar))))
 		}
 	})
-	return skPointsPath(pts, cx, cy, false)
+}
+
+// skOvalStroke strokes a hand-drawn circle or arc through skPolyline: on a
+// GPU an opaque loop is drawn as solid segments without a mask.
+func skOvalStroke(p *ui.Painter, cx, cy, rad, fromDeg, toDeg, width float32,
+	col ui.Color, seed float32) {
+	skPolyline(p, skOvalPts(rad, fromDeg, toDeg, seed), cx, cy, width, col, false)
 }
 
 // skCardBorder draws the hand-ruled edge of a card or sheet: two passes of
@@ -201,19 +284,19 @@ func skCardBorder(p *ui.Painter, r ui.Rect, rad float32, tk design.Palette, seed
 	inset := float32(1.3)
 	rr := ui.Rect{X: r.X + inset, Y: r.Y + inset, W: r.W - 2*inset, H: r.H - 2*inset}
 	br := max(rad-2, 3)
-	main := withAlpha(tk.Ink, 0.74)
-	second := withAlpha(tk.Ink, 0.30)
+	mainA, secondA, shadowA := float32(0.74), float32(0.30), float32(0.17)
 	w := float32(1.7)
 	if strong {
-		main = withAlpha(tk.Ink, 0.9)
+		mainA = 0.90
 		w = 2.1
 	}
-	p.StrokePath(skWobbleRect(rr, br, 1.2, seed), w, main)
-	p.StrokePath(skWobbleRect(rr, br+1, 1.7, seed+11.3), 0.85, second)
+	bg := tk.Surface
+	skWobbleStroke(p, rr, br, 1.2, seed, w, skOpaque(bg, tk.Ink, mainA))
+	skWobbleStroke(p, rr, br+1, 1.7, seed+11.3, 0.85, skOpaque(bg, tk.Ink, secondA))
 	// Shadow strokes sitting just outside the bottom and right edges.
-	col := withAlpha(tk.Ink, 0.17)
-	p.StrokePath(skWobbleLine(r.X+br+8, r.Y+r.H+2.4, r.X+r.W+1.4, r.Y+r.H+2.4, 1.0, seed+2.3), 1.5, col)
-	p.StrokePath(skWobbleLine(r.X+r.W+2.4, r.Y+br+6, r.X+r.W+2.4, r.Y+r.H+1.2, 1.0, seed+5.1), 1.5, col)
+	col := skOpaque(bg, tk.Ink, shadowA)
+	skLineStroke(p, r.X+br+8, r.Y+r.H+2.4, r.X+r.W+1.4, r.Y+r.H+2.4, 1.0, seed+2.3, 1.5, col)
+	skLineStroke(p, r.X+r.W+2.4, r.Y+br+6, r.X+r.W+2.4, r.Y+r.H+1.2, 1.0, seed+5.1, 1.5, col)
 }
 
 // skFrame gives an element the sketch theme's card face: a wobbly ink
@@ -248,6 +331,36 @@ func skFrameStrong(e ui.Element, tk design.Palette, rad float32) ui.Element {
 	return e
 }
 
+// skFrameOver is skFrame with the pencil edge painted over the element's
+// children: a list whose rows light up under the pointer keeps its drawn
+// frame whole, instead of the hover fill painting the frame's edge away.
+func skFrameOver(e ui.Element, tk design.Palette, rad float32) ui.Element {
+	if !tk.Sketch {
+		return e
+	}
+	e.Border(0, ui.Transparent)
+	e.Radius(rad)
+	e.Shadow(2.5, 3, 0, 0, ui.RGBA(43, 43, 43, 0.13))
+	e.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		skCardBorder(p, r, rad, tk, skRectSeed(r), false)
+	})
+	return e
+}
+
+// skBox gives a small inset block — an example sentence, a quoted line —
+// the theme's hand-drawn edge over its tinted fill, in the sketch theme
+// only. Other looks keep the quiet filled box unchanged.
+func skBox(e ui.Element, tk design.Palette, rad, seed float32) ui.Element {
+	if !tk.Sketch {
+		return e
+	}
+	e.Shadow(2, 2.4, 0, 0, ui.RGBA(43, 43, 43, 0.10))
+	e.Draw(func(p *ui.Painter, r ui.Rect) {
+		skStrokeOutline(p, r, rad, withAlpha(tk.Ink, 0.55), 1.35, seed)
+	})
+	return e
+}
+
 // skStrokeOutline paints a double pencil line around a box, over its fill.
 func skStrokeOutline(p *ui.Painter, r ui.Rect, rad float32, col ui.Color, width, seed float32) {
 	if r.W < 5 || r.H < 5 {
@@ -255,8 +368,8 @@ func skStrokeOutline(p *ui.Painter, r ui.Rect, rad float32, col ui.Color, width,
 	}
 	rr := ui.Rect{X: r.X + 1.4, Y: r.Y + 1.4, W: r.W - 2.8, H: r.H - 2.8}
 	br := max(rad-1.2, 2)
-	p.StrokePath(skWobbleRect(rr, br, 1.0, seed), width, col)
-	p.StrokePath(skWobbleRect(rr, br+1, 1.45, seed+7.9), width*0.52, withAlpha(col, 0.40))
+	skWobbleStroke(p, rr, br, 1.0, seed, width, skSolid(col))
+	skWobbleStroke(p, rr, br+1, 1.45, seed+7.9, width*0.52, skSolid(withAlpha(col, 0.40)))
 }
 
 // skOutline paints a double pencil line around an element, over its fill.
@@ -280,7 +393,7 @@ func skOutlineHover(e ui.Element, rad float32, col ui.Color, width, seed float32
 			return
 		}
 		rr := ui.Rect{X: r.X + 2, Y: r.Y + 2, W: r.W - 4, H: r.H - 4}
-		p.StrokePath(skWobbleRect(rr, max(rad-1, 4), 1.0, seed), width, col)
+		skWobbleStroke(p, rr, max(rad-1, 4), 1.0, seed, width, skSolid(col))
 	})
 }
 
@@ -298,7 +411,13 @@ func skHatch(p *ui.Painter, r ui.Rect, rad, gap float32, col ui.Color, seed floa
 				break
 			}
 			j := skNoise(seed+float32(i)*0.9, 1.3) * 1.3
-			p.StrokePath(skWobbleLine(x0+j, r.Y-1, x0+j+r.H*slope, r.Y+r.H+1, 0.45, seed+float32(i)*1.7), 1.25, col)
+			// One straight segment each: a single-segment translucent
+			// polyline draws without a mask, so a whole field of hatch
+			// never adds a path to the atlas.
+			p.StrokePolyline([][2]float32{
+				{x0 + j, r.Y - 1},
+				{x0 + j + r.H*slope, r.Y + r.H + 1},
+			}, 1.25, col)
 		}
 	})
 }
@@ -316,8 +435,9 @@ func skField(e ui.Element, tk design.Palette, rad float32) ui.Element {
 		}
 		rr := ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}
 		seed := 3.1 + float32(int(r.W*0.07))
-		p.StrokePath(skWobbleRect(rr, max(rad-1.5, 4), 0.95, seed), 1.6, withAlpha(tk.Ink, 0.5))
-		p.StrokePath(skWobbleRect(rr, max(rad, 4), 1.35, seed+6.2), 0.85, withAlpha(tk.Ink, 0.24))
+		bg := tk.Surface
+		skWobbleStroke(p, rr, max(rad-1.5, 4), 0.95, seed, 1.6, skOpaque(bg, tk.Ink, 0.5))
+		skWobbleStroke(p, rr, max(rad, 4), 1.35, seed+6.2, 0.85, skOpaque(bg, tk.Ink, 0.24))
 	})
 	return e
 }
@@ -330,8 +450,8 @@ func skTrackLine(p *ui.Painter, r ui.Rect, rad, seed float32, tk design.Palette)
 	}
 	rr := ui.Rect{X: r.X + 0.9, Y: r.Y + 1.1, W: r.W - 1.8, H: r.H - 2.2}
 	br := max(rad-0.5, 1.5)
-	p.StrokePath(skWobbleRect(rr, br, 0.7, seed), 1.45, withAlpha(tk.Ink, 0.58))
-	p.StrokePath(skWobbleRect(rr, br+0.5, 1.1, seed+6.4), 0.72, withAlpha(tk.Ink, 0.26))
+	skWobbleStroke(p, rr, br, 0.7, seed, 1.45, skOpaque(tk.Well, tk.Ink, 0.58))
+	skWobbleStroke(p, rr, br+0.5, 1.1, seed+6.4, 0.72, skOpaque(tk.Well, tk.Ink, 0.26))
 	skHatch(p, rr, br, 6.0, withAlpha(tk.Ink, 0.10), seed+1.9)
 }
 
@@ -390,19 +510,20 @@ func sketchSlider(c *ui.Context, tk design.Palette, key string, v *float64, lo, 
 		cy := r.Y + r.H/2
 		rr := ui.Rect{X: r.X + 0.9, Y: cy - 4.2, W: r.W - 1.8, H: 8.4}
 		p.Fill(rr, tk.Well, 4)
-		p.StrokePath(skWobbleRect(rr, 4, 0.65, seed), 1.35, withAlpha(tk.Ink, 0.55))
-		p.StrokePath(skWobbleRect(rr, 4.6, 1.0, seed+6.2), 0.7, withAlpha(tk.Ink, 0.24))
+		skWobbleStroke(p, rr, 4, 0.65, seed, 1.35, skOpaque(tk.Well, tk.Ink, 0.55))
+		skWobbleStroke(p, rr, 4.6, 1.0, seed+6.2, 0.7, skOpaque(tk.Well, tk.Ink, 0.24))
 		fw := (rr.W - 3) * frac
 		if fw > 2.5 {
 			fx := rr.X + 1.5
 			p.Fill(ui.Rect{X: fx, Y: cy - 2.1, W: fw, H: 4.2}, withAlpha(tk.Accent, 0.84), 2.1)
-			p.StrokePath(skWobbleLine(fx, cy, fx+fw, cy, 0.5, seed+3.3), 1.3, withAlpha(tk.Surface, 0.32))
+			skLineStroke(p, fx, cy, fx+fw, cy, 0.5, seed+3.3, 1.3,
+				skOpaque(tk.Accent, tk.Surface, 0.32))
 		}
 		cx := rr.X + rr.W*frac
 		cx = min(max(cx, rr.X+2), rr.X+rr.W-2)
 		p.Fill(ui.Rect{X: cx - 7.6, Y: cy - 7.6, W: 15.2, H: 15.2}, tk.Surface, 7.6)
-		p.StrokePath(skOval(cx, cy, 7.4, 0, 364, seed+1.4), 1.55, withAlpha(tk.Ink, 0.82))
-		p.StrokePath(skOval(cx, cy, 5.9, 40, 316, seed+5.6), 0.7, withAlpha(tk.Ink, 0.30))
+		skOvalStroke(p, cx, cy, 7.4, 0, 364, 1.55, skOpaque(tk.Surface, tk.Ink, 0.82), seed+1.4)
+		skOvalStroke(p, cx, cy, 5.9, 40, 316, 0.7, skOpaque(tk.Surface, tk.Ink, 0.30), seed+5.6)
 		p.Fill(ui.Rect{X: cx - 2.1, Y: cy - 2.1, W: 4.2, H: 4.2}, withAlpha(tk.Accent, 0.9), 2.1)
 	})
 	return s
@@ -444,8 +565,8 @@ func sketchBackdrop(c *ui.Context, tk design.Palette, topH float32) {
 		}
 		// A ruled pencil line under the title bar.
 		y := topH + 0.5
-		p.StrokePath(skWobbleLine(r.X+14, y, r.X+r.W-14, y, 1.0, 3.7), 1.5, withAlpha(tk.Ink, 0.26))
-		p.StrokePath(skWobbleLine(r.X+22, y+2.2, r.X+r.W-40, y+2.0, 1.2, 8.9), 0.8, withAlpha(tk.Ink, 0.12))
+		skLineStroke(p, r.X+14, y, r.X+r.W-14, y, 1.0, 3.7, 1.5, skOpaque(tk.Bg, tk.Ink, 0.26))
+		skLineStroke(p, r.X+22, y+2.2, r.X+r.W-40, y+2.0, 1.2, 8.9, 0.8, skOpaque(tk.Bg, tk.Ink, 0.12))
 	})
 	lay.Children(func() {
 		// Large, faint corner doodles: present as texture, never as content.
@@ -482,7 +603,7 @@ func skRule(c *ui.Context, tk design.Palette) ui.Element {
 	rule := ui.Box(c).FillWidth().Height(3)
 	rule.Draw(func(p *ui.Painter, r ui.Rect) {
 		y := r.Y + r.H/2
-		p.StrokePath(skWobbleLine(r.X, y, r.X+r.W, y, 0.9, 2.9+float32(int(r.W*0.03))), 1.4, withAlpha(tk.Ink, 0.26))
+		skLineStroke(p, r.X, y, r.X+r.W, y, 0.9, 2.9+float32(int(r.W*0.03)), 1.4, skOpaque(tk.Bg, tk.Ink, 0.26))
 	})
 	return rule
 }

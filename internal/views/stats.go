@@ -138,6 +138,7 @@ func (a *App) resetDeck() {
 	a.deckPress, a.deckDrag = false, false
 	a.deckDX, a.deckVX = 0, 0
 	a.deckFlyX, a.deckFlyDir, a.deckFlyLift = 0, 0, 0
+	a.deckFlyStage, a.deckSettleStage = 0, 0
 	a.deckSettleAt, a.deckSettleDX, a.deckSettleLift = time.Time{}, 0, 0
 }
 
@@ -229,9 +230,11 @@ func (a *App) deck(c *ui.Context, tk design.Palette, ids []string) {
 		if hovered && !a.deckDrag {
 			if c.KeyDown(ui.KeyRight) {
 				a.deckNext()
+				c.Invalidate()
 			}
 			if c.KeyDown(ui.KeyLeft) {
 				a.deckPrev()
+				c.Invalidate()
 			}
 		}
 		if a.deckPrevStage >= 2 && now.Sub(a.deckPrevAt) >= deckBack {
@@ -244,14 +247,34 @@ func (a *App) deck(c *ui.Context, tk design.Palette, ids []string) {
 				a.deckPress, a.deckDrag = false, false
 				a.deckDX, a.deckVX = 0, 0
 				a.deckFlyX, a.deckFlyDir, a.deckFlyLift = 0, 0, 0
+				a.deckFlyStage = 0
 				a.deckAt = now
 				// The cards in this frame still show the card that left;
 				// the next frame is the one that draws the new top.
 				c.Invalidate()
 			} else {
-				// The flight is laid out by hand each frame so it starts
-				// from the drag's own offset, not from a pose channel.
-				c.AnimationFrame()
+				// First frame places every card where the throw began,
+				// the next hands the whole flight to the compositor so
+				// the page is not rebuilt frame by frame.
+				if a.deckFlyStage == 0 {
+					a.deckFlyStage = 1
+					c.Invalidate()
+				}
+				c.After(deckFly - now.Sub(a.deckFlyAt) + time.Millisecond)
+			}
+		}
+		if a.deckPhase == 0 && !a.deckDrag && !a.deckSettleAt.IsZero() {
+			if design.SettledSpring(a.deckSettleAt, 0.40, 0.64) {
+				a.deckSettleAt = time.Time{}
+				a.deckSettleStage = 0
+				a.deckSettleDX, a.deckSettleLift = 0, 0
+				c.Invalidate()
+			} else {
+				if a.deckSettleStage == 0 {
+					a.deckSettleStage = 1
+					c.Invalidate()
+				}
+				c.After(time.Until(a.deckSettleAt.Add(1200*time.Millisecond)) + time.Millisecond)
 			}
 		}
 		if a.Prog.Settings.DeckAutoOn() && a.deckPhase == 0 &&
@@ -312,27 +335,22 @@ func (a *App) deckCard(c *ui.Context, tk design.Palette, id string, depth int) {
 		return dx * (0.34 - 0.10*d), d*22 + 1.5*lift,
 			dx * (0.028 - 0.008*d), 1 - 0.05*d + 0.006*lift, 1 - 0.05*d
 	}
-	applyPose := func(x, y, rot, sc, op float32) {
-		el.Translate(x, y)
-		if rot != 0 {
-			el.Rotate(rot)
-		}
-		if sc != 1 {
-			el.Scale(sc, sc)
-		}
-		if op < 0.999 {
-			el.Opacity(max(0, op))
-		}
+	// Every pose goes through the compositor, including the rest pose a
+	// card sits at between turns: a pose is kept on the element until it
+	// is replaced, so mixing poses and plain transforms would draw the
+	// transform twice. Fade is loss of opacity (1 hidden), the reverse of
+	// the opacity the pile thinks in.
+	poseOf := func(x, y, rot, sc, op float32) ui.Pose {
+		return ui.Pose{X: x, Y: y, Rotate: rot, Scale: sc, Fade: 1 - clamp01(op)}
 	}
-
-	ease := func(p float32) float32 {
-		p = min(1, max(0, p))
-		q := 1 - p
-		return 1 - q*q*q
-	}
+	flyAnim := ui.Animation{Duration: deckFly, Ease: ui.EaseOut}
+	settleAnim := ui.Animation{Spring: ui.SpringOptions{
+		Duration: 400 * time.Millisecond, Bounce: 0.08}}
 
 	// A carried card is held inside a generous reach: the pile can be pulled
 	// aside far enough to make a throw obvious, without leaving the page.
+	var target ui.Pose
+	anim := design.Instant
 	posed := true
 	switch {
 	case flying:
@@ -342,81 +360,65 @@ func (a *App) deckCard(c *ui.Context, tk design.Palette, id string, depth int) {
 		if dir == 0 {
 			dir = 1
 		}
-		p := min(1, max(0, float32(now.Sub(a.deckFlyAt))/float32(deckFly)))
-		e := ease(p)
-		fromX, fromY, fromRot, fromSc, _ := dragPose(0, a.deckFlyX, a.deckFlyLift)
-		x := fromX + (dir*580-fromX)*e
-		y := fromY - 16*e
-		rot := fromRot + dir*18*e
-		sc := fromSc + 0.02*e
-		applyPose(x, y, rot, sc, 1-e)
-		if p < 1 {
-			c.AnimationFrame()
+		fromX, fromY, fromRot, fromSc, fromOp := dragPose(0, a.deckFlyX, a.deckFlyLift)
+		if a.deckFlyStage == 0 {
+			target = poseOf(fromX, fromY, fromRot, fromSc, fromOp)
+		} else {
+			target = poseOf(dir*580, fromY-16, fromRot+dir*18, fromSc+0.02, 0)
+			anim = flyAnim
 		}
 	case a.deckPhase == 1:
 		// The card behind has already come up to the top while the old one
 		// leaves, so no frame shows an empty place in the pile. It starts
 		// where the dragged pile had it and settles into its new depth.
-		p := min(1, max(0, float32(now.Sub(a.deckFlyAt))/float32(deckFly)))
-		e := ease(p)
 		fromX, fromY, fromRot, fromSc, fromOp := dragPose(d+1, a.deckFlyX, a.deckFlyLift)
 		toX, toY, toRot, toSc, toOp := basePose(d)
-		applyPose(fromX+(toX-fromX)*e, fromY+(toY-fromY)*e,
-			fromRot+(toRot-fromRot)*e, fromSc+(toSc-fromSc)*e,
-			fromOp+(toOp-fromOp)*e)
-		c.AnimationFrame()
+		if a.deckFlyStage == 0 {
+			target = poseOf(fromX, fromY, fromRot, fromSc, fromOp)
+		} else {
+			target = poseOf(toX, toY, toRot, toSc, toOp)
+			anim = flyAnim
+		}
 	case a.deckDrag:
 		lift := min(1, abs32(a.deckDX)/90)
-		x, y, rot, sc, op := dragPose(d, a.deckDX, lift)
-		applyPose(x, y, rot, sc, op)
+		target = poseOf(dragPose(d, a.deckDX, lift))
 	case !a.deckSettleAt.IsZero():
-		if design.SettledSpring(a.deckSettleAt, 0.40, 0.64) {
-			// Come to rest: the card is back at its base from here on.
-			if top {
-				a.deckSettleAt = time.Time{}
-			}
-			toX, toY, toRot, toSc, toOp := basePose(d)
-			applyPose(toX, toY, toRot, toSc, toOp)
+		fromX, fromY, fromRot, fromSc, fromOp := dragPose(d, a.deckSettleDX, a.deckSettleLift)
+		toX, toY, toRot, toSc, toOp := basePose(d)
+		if a.deckSettleStage == 0 {
+			target = poseOf(fromX, fromY, fromRot, fromSc, fromOp)
 		} else {
-			// A clamped spring with a little give, in the pointer's frame:
-			// the card returns from where it was let go and settles.
-			k := design.SpringIn(a.deckSettleAt, 0.40, 0.64)
-			r := 1 - k
-			fromX, fromY, fromRot, fromSc, fromOp := dragPose(d, a.deckSettleDX, a.deckSettleLift)
-			toX, toY, toRot, toSc, toOp := basePose(d)
-			applyPose(toX+(fromX-toX)*r, toY+(fromY-toY)*r,
-				toRot+(fromRot-toRot)*r, toSc+(fromSc-toSc)*r,
-				toOp+(fromOp-toOp)*r)
-			c.AnimationFrame()
+			target = poseOf(toX, toY, toRot, toSc, toOp)
+			anim = settleAnim
 		}
 	default:
 		posed = false
 	}
-	if !posed {
-		if top && a.deckPrevStage != 0 {
-			// A previous card stepped back in from the left: the one pose
-			// animation left on the pile, because the keyboard walks it.
-			switch a.deckPrevStage {
-			case 1:
-				el.AnimatePose(ui.Pose{XPercent: -130, Fade: 1}, design.Instant)
-				a.deckPrevStage = 2
-				// One more frame to send it home: the first pose only placed
-				// the card off to the left.
-				c.Invalidate()
-			default:
-				el.AnimatePose(ui.Pose{}, ui.Animation{Spring: ui.SpringOptions{
-					Duration: deckBack - 80*time.Millisecond, Bounce: 0.16}})
-				if a.deckPrevStage == 2 {
-					a.deckPrevStage = 3
-					// The carousel was paused for the card; the frame at the
-					// end of the slide is what starts it again.
-					c.After(deckBack + 10*time.Millisecond)
-				}
+	if posed {
+		el.AnimatePose(target, anim)
+	} else if top && a.deckPrevStage != 0 {
+		// A previous card stepped back in from the left: the one spring
+		// left on the pile, because the keyboard walks it.
+		switch a.deckPrevStage {
+		case 1:
+			el.AnimatePose(ui.Pose{XPercent: -130, Fade: 1}, design.Instant)
+			a.deckPrevStage = 2
+			// One more frame to send it home: the first pose only placed
+			// the card off to the left.
+			c.Invalidate()
+		default:
+			el.AnimatePose(ui.Pose{}, ui.Animation{Spring: ui.SpringOptions{
+				Duration: deckBack - 80*time.Millisecond, Bounce: 0.16}})
+			if a.deckPrevStage == 2 {
+				a.deckPrevStage = 3
+				// The carousel was paused for the card; the frame at the
+				// end of the slide is what starts it again.
+				c.After(deckBack + 10*time.Millisecond)
 			}
-		} else {
-			x, y, rot, sc, op := basePose(d)
-			applyPose(x, y, rot, sc, op)
 		}
+	} else {
+		x, y, rot, sc, op := basePose(d)
+		el.AnimatePose(poseOf(x, y, rot, sc, op), design.Instant)
 	}
 
 	el.Children(func() {
@@ -564,6 +566,7 @@ func (a *App) deckNext() {
 	}
 	a.deckFlyX, a.deckFlyLift, a.deckFlyDir = 0, 0, 1
 	a.deckSettleAt = time.Time{}
+	a.deckFlyStage, a.deckSettleStage = 0, 0
 	a.deckDX, a.deckVX = 0, 0
 	a.deckPhase = 1
 	a.deckFlyAt = time.Now()
@@ -579,6 +582,7 @@ func (a *App) deckNextFrom(dir float32) {
 	}
 	a.deckFlyDir = dir
 	a.deckSettleAt = time.Time{}
+	a.deckFlyStage, a.deckSettleStage = 0, 0
 	a.deckPhase = 1
 	a.deckFlyAt = time.Now()
 	a.deckAt = a.deckFlyAt
@@ -594,6 +598,7 @@ func (a *App) deckPrev() {
 	a.deckPrevAt = time.Now()
 	a.deckAt = a.deckPrevAt
 	a.deckSettleAt = time.Time{}
+	a.deckSettleStage = 0
 }
 
 // deckInput reads the pointer on the card pile. A short move is not a
@@ -613,6 +618,7 @@ func (a *App) deckInput(ev ui.InputEvent) bool {
 		a.deckLastAt = time.Now()
 		a.deckPressAt = a.deckLastAt
 		a.deckSettleAt = time.Time{}
+		a.deckSettleStage = 0
 		return true
 	case ui.InputPointerMove:
 		if !a.deckPress || a.deckPhase != 0 {
@@ -664,6 +670,7 @@ func (a *App) deckInput(ev ui.InputEvent) bool {
 		a.deckSettleAt = now
 		a.deckSettleDX = dx
 		a.deckSettleLift = min(1, abs32(dx)/90)
+		a.deckSettleStage = 0
 		a.deckDX = 0
 		a.deckAt = now
 		return true
@@ -1045,8 +1052,12 @@ func (a *App) forecastTip(c *ui.Context, tk design.Palette, left, k float32, tip
 			text(c, tip.when, design.SizeMicro, 500, tk.Faint).Grow(1).Basis(0).
 				SingleLine().NoWrap()
 			if tip.tag != "" {
-				ui.Row(c).Height(19).PaddingX(7).Radius(9.5).Shrink(0).
-					AlignItems(ui.Center).Background(tip.toneBg).Children(func() {
+				tag := ui.Row(c).Height(19).PaddingX(7).Radius(9.5).Shrink(0).
+					AlignItems(ui.Center).Background(tip.toneBg)
+				if tk.Sketch {
+					skOutline(tag, 9, withAlpha(tip.tone, 0.55), 1.15, skSeed(tip.tag+tip.when)+4.1)
+				}
+				tag.Children(func() {
 					text(c, tip.tag, 10, 650, tip.tone).SingleLine().NoWrap()
 				})
 			}
@@ -1537,9 +1548,38 @@ func (a *App) heatmap(c *ui.Context, tk design.Palette, now time.Time) {
 						for d := 0; d < 7; d++ {
 							day := start.AddDate(0, 0, w*7+d)
 							n := a.Prog.Day(domain.DayKey(day)).Reviews
+							future := day.After(today)
+							if tk.Sketch {
+								// A little hand-ruled square per day: the wash is
+								// mixed into the paper and a pencil edge wobbles
+								// around it, the way the rest of the sheet does.
+								cell := ui.Box(c).Size(18, 18)
+								seed := skSeed(day.Format("2006-01-02")) + 1.3
+								cell.Draw(func(p *ui.Painter, r ui.Rect) {
+									if future {
+										return
+									}
+									rr := ui.Rect{X: r.X + 0.7, Y: r.Y + 0.7, W: r.W - 1.4, H: r.H - 1.4}
+									fill, edge := tk.Well, float32(0.26)
+									switch {
+									case n >= 20:
+										fill, edge = mixColor(tk.Well, tk.Ink, 0.88), 0.30
+									case n >= 8:
+										fill, edge = mixColor(tk.Well, tk.Ink, 0.62), 0.28
+									case n >= 3:
+										fill, edge = mixColor(tk.Well, tk.Ink, 0.34), 0.26
+									case n >= 1:
+										fill, edge = mixColor(tk.Well, tk.Ink, 0.16), 0.24
+									}
+									p.Fill(rr, fill, 4.6)
+									skWobbleStroke(p, rr, 4.4, 0.55, seed, 1.05,
+										skOpaque(tk.Surface, tk.Ink, edge))
+								})
+								continue
+							}
 							cell := ui.Box(c).Size(18, 18).Radius(5).Background(tk.Well)
 							switch {
-							case day.After(today):
+							case future:
 								cell.Background(ui.Transparent)
 							case n >= 20:
 								cell.Background(tk.Text)

@@ -168,7 +168,7 @@ func (a *App) accentPicker(c *ui.Context, tk design.Palette) {
 			Radius(16).Modal()
 		panel.OnClick(func() {})
 		panel.Transition(design.ExitTransition(design.CardPose))
-		windowSurface(c, tk, panel, k)
+		windowSurface(c, tk, panel, k, false)
 		panel.Children(func() {
 			inner := ui.Column(c).FillWidth()
 			inner.Padding(14).Gap(10)
@@ -398,6 +398,19 @@ func (a *App) setStudy(c *ui.Context, tk design.Palette) {
 			"首见词展示音节、词缀拆解、同根词、形近词与短语，判定后补一行拓展。")
 		if notes != a.Prog.Settings.StudyNotesOn() {
 			a.Prog.Settings.StudyNotes = &notes
+			a.save()
+		}
+
+		hairline(c, tk)
+
+		// The grammar breakdown under a looked-up sentence: subject, verb,
+		// object and the phrases around them. On by default, because a
+		// sentence read in the lookup window is where grammar is met.
+		grammar := a.Prog.Settings.GrammarOn()
+		a.switchRow(c, tk, &grammar, "句子语法分析",
+			"查词遇到整句时，标出主谓宾、表语与状语，并给出句型拆解。")
+		if grammar != a.Prog.Settings.GrammarOn() {
+			a.Prog.Settings.Grammar = &grammar
 			a.save()
 		}
 

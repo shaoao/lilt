@@ -237,8 +237,9 @@ func (a *App) listenContinue(c *ui.Context, tk design.Palette) {
 				return
 			}
 			rr := ui.Rect{X: r.X + 1.5, Y: r.Y + 1.5, W: r.W - 3, H: r.H - 3}
-			p.StrokePath(skWobbleRect(rr, 15, 1.0, 4.3), 1.6, ui.RGBA(255, 250, 238, 0.58))
-			p.StrokePath(skWobbleRect(rr, 16, 1.4, 11.2), 0.85, ui.RGBA(255, 250, 238, 0.28))
+			chalk := ui.RGB(255, 250, 238)
+			skWobbleStroke(p, rr, 15, 1.0, 4.3, 1.6, skOpaque(ui.RGB(30, 26, 32), chalk, 0.58))
+			skWobbleStroke(p, rr, 16, 1.4, 11.2, 0.85, skOpaque(ui.RGB(30, 26, 32), chalk, 0.28))
 		})
 	}
 	box.Children(func() {
@@ -1107,7 +1108,7 @@ func (a *App) listenMenus(c *ui.Context, tk design.Palette) {
 		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(pw).
 			Radius(design.RadiusPanel).Modal()
 		panel.OnClick(func() {})
-		windowSurface(c, tk, panel, k)
+		windowSurface(c, tk, panel, k, false)
 		panel.Children(func() {
 			ui.Column(c).FillWidth().Padding(6).Gap(1).Children(func() {
 				for i, it := range items {
@@ -1179,7 +1180,7 @@ func (a *App) listenLessonMenu(c *ui.Context, tk design.Palette) {
 		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(pw).Height(ph).
 			Radius(design.RadiusPanel).Modal()
 		panel.OnClick(func() {})
-		windowSurface(c, tk, panel, k)
+		windowSurface(c, tk, panel, k, false)
 		panel.Children(func() {
 			ui.Row(c).FillWidth().Padding(12, 14).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Icon(c, lucide.ListMusic()).FontSize(14).TextColor(tk.Muted)

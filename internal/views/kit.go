@@ -359,8 +359,8 @@ func choiceRow(c *ui.Context, tk design.Palette, key string, options []string, c
 		// the page than a filled one would be.
 		track.Draw(func(p *ui.Painter, r ui.Rect) {
 			rr := ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}
-			p.StrokePath(skWobbleRect(rr, 11, 0.9, 2.4), 1.4, withAlpha(tk.Ink, 0.42))
-			p.StrokePath(skWobbleRect(rr, 12, 1.3, 9.8), 0.8, withAlpha(tk.Ink, 0.2))
+			skWobbleStroke(p, rr, 11, 0.9, 2.4, 1.4, skOpaque(tk.Well, tk.Ink, 0.42))
+			skWobbleStroke(p, rr, 12, 1.3, 9.8, 0.8, skOpaque(tk.Well, tk.Ink, 0.20))
 		})
 	}
 	track.Children(func() {
@@ -422,8 +422,8 @@ func segmentedAmount(c *ui.Context, tk design.Palette, key string, options []Amo
 	if tk.Sketch {
 		track.Draw(func(p *ui.Painter, r ui.Rect) {
 			rr := ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}
-			p.StrokePath(skWobbleRect(rr, 9, 0.8, 5.2), 1.4, withAlpha(tk.Ink, 0.42))
-			p.StrokePath(skWobbleRect(rr, 10, 1.2, 12.6), 0.8, withAlpha(tk.Ink, 0.2))
+			skWobbleStroke(p, rr, 9, 0.8, 5.2, 1.4, skOpaque(tk.Well, tk.Ink, 0.42))
+			skWobbleStroke(p, rr, 10, 1.2, 12.6, 0.8, skOpaque(tk.Well, tk.Ink, 0.20))
 		})
 	}
 	track.Children(func() {
@@ -528,11 +528,13 @@ func ring(c *ui.Context, tk design.Palette, progress float32, size, width float3
 			rad := r.W/2 - width/2 - 1
 			// Two pencil loops for the track and one firm terracotta loop,
 			// closed a few degrees past the start, for the progress.
-			p.StrokePath(skOval(cx, cy, rad, 0, 376, 2.1), width*0.8, tk.Well)
-			p.StrokePath(skOval(cx, cy, rad+0.8, 3.2, 370, 5.6), width*0.42, withAlpha(tk.Ink, 0.18))
+			skOvalStroke(p, cx, cy, rad, 0, 376, width*0.8, tk.Well, 2.1)
+			skOvalStroke(p, cx, cy, rad+0.8, 3.2, 370, width*0.42,
+				skOpaque(tk.Surface, tk.Ink, 0.18), 5.6)
 			if v > 0.002 {
-				p.StrokePath(skOval(cx, cy, rad, -90, -90+360*v, 4.4), width, tk.Accent)
-				p.StrokePath(skOval(cx, cy, rad, -88, -90+360*v, 9.7), width*0.42, withAlpha(tk.Ink, 0.34))
+				skOvalStroke(p, cx, cy, rad, -90, -90+360*v, width, tk.Accent, 4.4)
+				skOvalStroke(p, cx, cy, rad, -88, -90+360*v, width*0.42,
+					skOpaque(tk.Surface, tk.Ink, 0.34), 9.7)
 			}
 		})
 		return box
@@ -540,12 +542,27 @@ func ring(c *ui.Context, tk design.Palette, progress float32, size, width float3
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
 		rad := r.W/2 - width/2
-		p.StrokePath(arc(cx, cy, rad, 0, 359.9), width, tk.Well)
+		p.StrokePolyline(skArcPts(cx, cy, rad, 0, 359.9), width, tk.Well)
 		if v > 0.002 {
-			p.StrokePath(arc(cx, cy, rad, -90, -90+360*v), width, tk.Accent)
+			p.StrokePolyline(skArcPts(cx, cy, rad, -90, -90+360*v), width, tk.Accent)
 		}
 	})
 	return box
+}
+
+// arcPts is a circle's polyline, in degrees clockwise from three o'clock,
+// drawn through StrokePolyline rather than a masked path.
+func skArcPts(cx, cy, r, from, to float32) [][2]float32 {
+	steps := int(max(2, math.Abs(float64(to-from))/4))
+	pts := make([][2]float32, 0, steps+1)
+	for i := 0; i <= steps; i++ {
+		a := (from + (to-from)*float32(i)/float32(steps)) * math.Pi / 180
+		pts = append(pts, [2]float32{
+			cx + r*float32(math.Cos(float64(a))),
+			cy + r*float32(math.Sin(float64(a))),
+		})
+	}
+	return pts
 }
 
 // arc is a path along a circle, in degrees clockwise from three o'clock.
@@ -676,6 +693,80 @@ func (a *App) typingCaret(c *ui.Context, tk design.Palette, input ui.Element,
 	x := caret.AnimateTo("caretX", padX+w,
 		ui.Animation{Spring: ui.SpringOptions{Duration: 130 * time.Millisecond, Bounce: 0.12}})
 	caret.Left(x)
+}
+
+// searchField is a search box built from the same parts as the toolkit's
+// SearchField — magnifier, text input and a clear button once there is
+// something to clear — with the input kept in hand so its hard-blinking
+// native caret can be replaced by the spring caret. It glides after each
+// letter the way the spelling box does, instead of snapping on and off.
+func (a *App) searchField(c *ui.Context, tk design.Palette, query *string,
+	placeholder, label string, height, radius float32, focus, fill bool) ui.Element {
+	const padX, gap, iconW, fontSize float32 = 10, 6, 15, 15
+	const caretH float32 = 19
+
+	box := ui.Row(c).AlignItems(ui.Center).Gap(gap).PaddingX(padX).Height(height).
+		Radius(radius).Background(tk.Surface).Border(1, tk.Border).Cursor(ui.CursorText)
+	box.OnClick(func() {})
+	if fill {
+		box.FillWidth()
+	} else {
+		box.Grow(1)
+	}
+	var input ui.Element
+	box.Children(func() {
+		ui.Icon(c, lucide.Search()).FontSize(iconW).TextColor(tk.Muted).Shrink(0)
+		input = ui.TextInputBase(c, query).Grow(1).MinWidth(48).FontSize(fontSize)
+		input.Placeholder(placeholder).Label(label).CaretWidth(0).PaddingX(0).PaddingY(0)
+		if focus {
+			input.Focus()
+		}
+		if *query != "" {
+			clear := ui.ButtonBase(c).Key("clear").Size(16, 16).Radius(8).Shrink(0).
+				Background(withAlpha(tk.Muted, 0.5)).Cursor(ui.CursorPointer).Label("清除")
+			clear.Draw(func(p *ui.Painter, r ui.Rect) {
+				k := r.W * 0.3
+				var x ui.Path
+				x.MoveTo(r.X+k, r.Y+k).LineTo(r.X+r.W-k, r.Y+r.H-k).
+					MoveTo(r.X+r.W-k, r.Y+k).LineTo(r.X+k, r.Y+r.H-k)
+				p.StrokePath(&x, 1.5, tk.Surface)
+			})
+			if clear.Clicked() || input.Shortcut(0, ui.KeyEscape) {
+				*query = ""
+				c.Invalidate()
+			}
+		}
+		if input.Focused() {
+			w, _ := c.MeasureText(0, ui.Span{Text: *query, Size: fontSize, Weight: 400})
+			x := padX + iconW + gap + w
+			if br := box.Bounds(); br.W > 0 {
+				right := br.W - padX - 2
+				if *query != "" {
+					right -= 22
+				}
+				if x > right {
+					x = max(padX+iconW+gap, right)
+				}
+			}
+			caret := ui.Box(c).Key("caret").Absolute().Top((height - caretH) / 2).
+				Width(2).Height(caretH).Radius(1).Background(tk.Text).IgnoreInput(true)
+			cx := caret.AnimateTo("caretX", x, ui.Animation{
+				Spring: ui.SpringOptions{Duration: 130 * time.Millisecond, Bounce: 0.12},
+			})
+			caret.Left(cx)
+		}
+	})
+	if box.Clicked() {
+		input.Focus()
+	}
+	if tk.Sketch {
+		box = skField(box, tk, radius)
+	} else if input.Focused() {
+		box.BorderColor(tk.Accent)
+	} else if box.Hovered() {
+		box.BorderColor(mixColor(tk.Border, tk.Text, 0.25))
+	}
+	return box
 }
 
 // gap is a spacer of a number of grid units.
@@ -878,7 +969,7 @@ func windowIn(shownAt, closeAt time.Time, closing bool) float32 {
 // to arrive after the window it belongs to. Opacity(k) already fades the
 // shadow along with the surface, so the window and its shadow appear as one
 // object — which is the rule every popup in the app follows.
-func windowSurface(c *ui.Context, tk design.Palette, panel ui.Element, k float32) {
+func windowSurface(c *ui.Context, tk design.Palette, panel ui.Element, k float32, closing bool) {
 	// Two shadows: a tight one that draws the edge of the sheet, and a wide
 	// one that lifts it off the page. The wide one is what makes a large
 	// sheet read as a window rather than as part of the page, so it stays
@@ -892,10 +983,6 @@ func windowSurface(c *ui.Context, tk design.Palette, panel ui.Element, k float32
 	if tk.Festive {
 		border = withAlpha(tk.Gold, 0.30)
 	}
-	// A spring may pass 1 before settling; alpha stays inside [0,1] while the
-	// travel keeps its small overshoot, so nothing pops or clips.
-	alpha := min(1, max(0, k))
-	scale := 0.975 + 0.025*k
 	if tk.Sketch {
 		// A sheet laid on the desk: hard pencil shadow, a wobbly double ink
 		// edge, and the same spring entrance as every other look.
@@ -903,9 +990,6 @@ func windowSurface(c *ui.Context, tk design.Palette, panel ui.Element, k float32
 			Border(0, ui.Transparent).
 			Shadow(5, 6, 0, 0, ui.RGBA(43, 43, 43, 0.16)).
 			Shadow(0, 34, 80, -26, ui.RGBA(43, 43, 43, 0.20)).
-			Opacity(alpha).
-			Translate(0, 14*(1-k)).
-			Scale(scale, scale).
 			Draw(func(p *ui.Painter, r ui.Rect) {
 				if r.W < 12 || r.H < 12 {
 					return
@@ -913,24 +997,42 @@ func windowSurface(c *ui.Context, tk design.Palette, panel ui.Element, k float32
 				inset := float32(2.2)
 				rr := ui.Rect{X: r.X + inset, Y: r.Y + inset, W: r.W - 2*inset, H: r.H - 2*inset}
 				seed := skRectSeed(r) + 4.4
-				p.StrokePath(skWobbleRect(rr, 21, 1.6, seed), 2.2, withAlpha(tk.Ink, 0.82))
-				p.StrokePath(skWobbleRect(rr, 22, 2.2, seed+7.7), 1.0, withAlpha(tk.Ink, 0.36))
+				skWobbleStroke(p, rr, 21, 1.6, seed, 2.2, skOpaque(tk.Surface, tk.Ink, 0.82))
+				skWobbleStroke(p, rr, 22, 2.2, seed+7.7, 1.0, skOpaque(tk.Surface, tk.Ink, 0.36))
 			})
-		if k < 0.999 {
-			c.Invalidate()
-		}
+		windowPose(c, panel, closing)
 		return
 	}
 	panel.Background(tk.Surface).
 		Border(1, border).
 		Shadow(0, 8, 18, -4, ui.RGBA(0, 0, 0, ambient)).
-		Shadow(0, 40, 100, -24, ui.RGBA(0, 0, 0, key)).
-		Opacity(alpha).
-		Translate(0, 14*(1-k)).
-		Scale(scale, scale)
-	if k < 0.999 {
-		c.Invalidate()
+		Shadow(0, 40, 100, -24, ui.RGBA(0, 0, 0, key))
+	windowPose(c, panel, closing)
+}
+
+// windowPose runs a window's entrance and retreat on the compositor rather
+// than rebuilding the whole view every frame: the first build places the
+// panel at the start pose and asks for one more frame, and that frame hands
+// the rest of the spring to AnimatePose, whose frames only paint. The result
+// is the same spring as windowIn, without a full page rebuild per frame.
+func windowPose(c *ui.Context, panel ui.Element, closing bool) {
+	start := ui.Pose{Y: 14, Scale: 0.975, Fade: 1}
+	if design.Still() {
+		return
 	}
+	if closing {
+		panel.AnimatePose(start, ui.Animation{Duration: design.SheetExit, Ease: ui.EaseOut})
+		return
+	}
+	entered := ui.Local(panel, "window-entered", func() bool { return false })
+	if !*entered {
+		*entered = true
+		panel.AnimatePose(start, ui.Animation{Duration: time.Millisecond, Ease: ui.Linear})
+		c.Invalidate()
+		return
+	}
+	panel.AnimatePose(ui.Pose{}, ui.Animation{Spring: ui.SpringOptions{
+		Duration: 360 * time.Millisecond, Bounce: 0.18}})
 }
 
 // windowLook paints a window's surface and builds the column its contents go
@@ -939,8 +1041,8 @@ func windowSurface(c *ui.Context, tk design.Palette, panel ui.Element, k float32
 // — so a sheet, a card and a popover read as the same kind of thing arriving.
 // The contents are built with panel.Children, or they would be laid out
 // beside the panel rather than in it.
-func windowLook(c *ui.Context, tk design.Palette, panel ui.Element, k float32, contents func()) {
-	windowSurface(c, tk, panel, k)
+func windowLook(c *ui.Context, tk design.Palette, panel ui.Element, k float32, closing bool, contents func()) {
+	windowSurface(c, tk, panel, k, closing)
 	panel.Children(func() {
 		inner := ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0)
 		inner.Children(contents)
