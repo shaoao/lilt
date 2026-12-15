@@ -106,8 +106,10 @@ func (a *App) releasesHead(c *ui.Context, tk design.Palette, close func()) {
 		})
 
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-			ui.SearchField(c, &a.relQuery).Grow(1).Height(36).
+			search := ui.SearchField(c, &a.relQuery).Grow(1).Height(36).
 				Placeholder("搜索更新内容").Label("搜索更新记录")
+			search = skSearchField(search, tk)
+			_ = search
 		})
 
 		cats := releaseCategories()
@@ -123,6 +125,14 @@ func (a *App) releasesHead(c *ui.Context, tk design.Palette, close func()) {
 					bg = hoverWash(tk)
 				}
 				ch.Background(ch.AnimateColor("bg", bg, design.Cross))
+				if tk.Sketch {
+					if active {
+						ch.Shadow(1.5, 2, 0, 0, ui.RGBA(43, 43, 43, 0.2))
+						skOutline(ch, 8, withAlpha(tk.Ink, 0.82), 1.55, skSeed(cat)+2.1)
+					} else {
+						skOutline(ch, 8, withAlpha(tk.Ink, 0.32), 1.3, skSeed(cat)+2.1)
+					}
+				}
 				ch.Children(func() {
 					text(c, cat, design.SizeCaption, 500, ch.AnimateColor("fg", fg, design.Cross))
 				})
@@ -211,6 +221,9 @@ func (a *App) releasesList(c *ui.Context, tk design.Palette) {
 // releaseCard is one version's work, grouped by what kind it was.
 func (a *App) releaseCard(c *ui.Context, tk design.Palette, r domain.Release, entries []domain.Change) {
 	box := ui.Column(c).FillWidth().Padding(14).Gap(10).Radius(14).Background(tk.Well)
+	if tk.Sketch {
+		box = skFrame(box, tk, 13)
+	}
 	box.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			chip(c, tk, r.Version, nil, tk.AccentText, tk.Accent)

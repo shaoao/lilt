@@ -322,6 +322,92 @@ func skField(e ui.Element, tk design.Palette, rad float32) ui.Element {
 	return e
 }
 
+// skTrackLine draws the two uneven pencil lines and faint hatching that
+// close a hand-drawn progress track, over whatever fill it carries.
+func skTrackLine(p *ui.Painter, r ui.Rect, rad, seed float32, tk design.Palette) {
+	if r.W < 8 || r.H < 4 {
+		return
+	}
+	rr := ui.Rect{X: r.X + 0.9, Y: r.Y + 1.1, W: r.W - 1.8, H: r.H - 2.2}
+	br := max(rad-0.5, 1.5)
+	p.StrokePath(skWobbleRect(rr, br, 0.7, seed), 1.45, withAlpha(tk.Ink, 0.58))
+	p.StrokePath(skWobbleRect(rr, br+0.5, 1.1, seed+6.4), 0.72, withAlpha(tk.Ink, 0.26))
+	skHatch(p, rr, br, 6.0, withAlpha(tk.Ink, 0.10), seed+1.9)
+}
+
+// skBarTrack adds the hand-drawn treatment to an element used as the track
+// of a progress bar, in the sketch theme only.
+func skBarTrack(e ui.Element, tk design.Palette, rad, seed float32) ui.Element {
+	if !tk.Sketch {
+		return e
+	}
+	e.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		skTrackLine(p, r, rad, seed, tk)
+	})
+	return e
+}
+
+// skBarFill adds a light diagonal marker hatch to a progress bar's fill in
+// the sketch theme, so the fill reads as a marker stroke over pencil.
+func skBarFill(e ui.Element, tk design.Palette, rad, seed float32) ui.Element {
+	if !tk.Sketch {
+		return e
+	}
+	e.Draw(func(p *ui.Painter, r ui.Rect) {
+		if r.W < 2.5 || r.H < 2 {
+			return
+		}
+		skHatch(p, r, rad, 4.8, ui.RGBA(252, 247, 238, 0.24), seed)
+	})
+	return e
+}
+
+// skSearchField gives a search field the hand-drawn frame in the sketch
+// theme. Other looks keep the field exactly as the toolkit drew it.
+func skSearchField(e ui.Element, tk design.Palette) ui.Element {
+	if !tk.Sketch {
+		return e
+	}
+	e.Radius(11)
+	return skField(e, tk, 11)
+}
+
+// sketchSlider is the toolkit's slider with the sketch theme's pencil look:
+// a ruled track, a terracotta marker stroke for the filled part and a round
+// thumb drawn in ink. SliderBase keeps dragging, the arrow keys and the
+// accessibility role exactly as they are.
+func sketchSlider(c *ui.Context, tk design.Palette, key string, v *float64, lo, hi float64) ui.Element {
+	frac := float32(0)
+	if hi > lo {
+		frac = clamp01(float32((*v - lo) / (hi - lo)))
+	}
+	seed := skSeed("slider:" + key)
+	s := ui.SliderBase(c, v, lo, hi).Height(24).PaddingX(10)
+	s.Draw(func(p *ui.Painter, r ui.Rect) {
+		if r.W < 20 || r.H < 8 {
+			return
+		}
+		cy := r.Y + r.H/2
+		rr := ui.Rect{X: r.X + 0.9, Y: cy - 4.2, W: r.W - 1.8, H: 8.4}
+		p.Fill(rr, tk.Well, 4)
+		p.StrokePath(skWobbleRect(rr, 4, 0.65, seed), 1.35, withAlpha(tk.Ink, 0.55))
+		p.StrokePath(skWobbleRect(rr, 4.6, 1.0, seed+6.2), 0.7, withAlpha(tk.Ink, 0.24))
+		fw := (rr.W - 3) * frac
+		if fw > 2.5 {
+			fx := rr.X + 1.5
+			p.Fill(ui.Rect{X: fx, Y: cy - 2.1, W: fw, H: 4.2}, withAlpha(tk.Accent, 0.84), 2.1)
+			p.StrokePath(skWobbleLine(fx, cy, fx+fw, cy, 0.5, seed+3.3), 1.3, withAlpha(tk.Surface, 0.32))
+		}
+		cx := rr.X + rr.W*frac
+		cx = min(max(cx, rr.X+2), rr.X+rr.W-2)
+		p.Fill(ui.Rect{X: cx - 7.6, Y: cy - 7.6, W: 15.2, H: 15.2}, tk.Surface, 7.6)
+		p.StrokePath(skOval(cx, cy, 7.4, 0, 364, seed+1.4), 1.55, withAlpha(tk.Ink, 0.82))
+		p.StrokePath(skOval(cx, cy, 5.9, 40, 316, seed+5.6), 0.7, withAlpha(tk.Ink, 0.30))
+		p.Fill(ui.Rect{X: cx - 2.1, Y: cy - 2.1, W: 4.2, H: 4.2}, withAlpha(tk.Accent, 0.9), 2.1)
+	})
+	return s
+}
+
 // skPin places a doodle absolutely inside the enclosing container.
 func skPin(c *ui.Context, svg *ui.SVG, w, h float32, x, y float32, right bool, col ui.Color, opacity, rotate float32) {
 	e := ui.Image(c, svg).Size(w, h).TextColor(col).Opacity(opacity).IgnoreInput(true)

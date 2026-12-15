@@ -208,10 +208,28 @@ func (a *App) typingModeCard(c *ui.Context, tk design.Palette, mode int) {
 		bg = tk.Well
 	}
 	btn.Background(btn.AnimateColor("bg", bg, design.Cross))
+	if tk.Sketch {
+		// Each mode is a little drawn card; the chosen one is gone over
+		// twice and sits a touch higher on its pencil shadow.
+		if on {
+			btn = skFrameStrong(btn, tk, 17)
+		} else {
+			btn = skFrame(btn, tk, 17)
+		}
+	}
 	pressPose(btn)
 	btn.Children(func() {
 		tile := ui.Box(c).Size(34, 34).Radius(9).Center().Shrink(0).
 			Background(pickColor(on, tk.Accent, tk.Well))
+		if tk.Sketch {
+			if on {
+				tile.Draw(func(p *ui.Painter, r ui.Rect) {
+					skHatch(p, r, 8, 4.4, ui.RGBA(252, 247, 238, 0.26), skSeed(typingModeTitles[mode]))
+				})
+			}
+			skOutline(tile, 8, pickColor(on, withAlpha(tk.Ink, 0.78), withAlpha(tk.Ink, 0.42)), 1.45,
+				skSeed(typingModeTitles[mode])+3.1)
+		}
 		tile.Children(func() {
 			ui.Icon(c, typingModeIcons[mode]).FontSize(17).
 				TextColor(pickColor(on, tk.AccentText, tk.Muted))
@@ -222,8 +240,12 @@ func (a *App) typingModeCard(c *ui.Context, tk design.Palette, mode int) {
 				MaxLines(1).Ellipsis("…")
 		})
 		if on {
-			ui.Box(c).Size(18, 18).Radius(9).Center().Shrink(0).
-				Background(tk.Accent).Children(func() {
+			dot := ui.Box(c).Size(18, 18).Radius(9).Center().Shrink(0).
+				Background(tk.Accent)
+			if tk.Sketch {
+				skOutline(dot, 8, withAlpha(tk.Ink, 0.8), 1.4, skSeed(typingModeTitles[mode])+6.6)
+			}
+			dot.Children(func() {
 				ui.Icon(c, lucide.Check()).FontSize(11).TextColor(tk.AccentText)
 			})
 		}
@@ -258,7 +280,11 @@ func (a *App) typingChoices(c *ui.Context, tk design.Palette) {
 		if a.typingSource != 2 {
 			a.typingBookRow(c, tk)
 		}
-		ui.Box(c).Height(1).FillWidth().Background(tk.Border)
+		if tk.Sketch {
+			skRule(c, tk)
+		} else {
+			ui.Box(c).Height(1).FillWidth().Background(tk.Border)
+		}
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 			text(c, "一组多长", design.SizeCaption, 600, tk.Muted)
 			ui.Spacer(c).Grow(1)
@@ -286,10 +312,21 @@ func (a *App) typingSourceTile(c *ui.Context, tk design.Palette, i int) {
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
 	b.Border(1, pickColor(on, withAlpha(tk.Accent, 0.45), ui.Transparent))
+	if tk.Sketch {
+		if on {
+			b = skFrameStrong(b, tk, 15)
+		} else {
+			b = skFrame(b, tk, 15)
+		}
+	}
 	pressPose(b)
 	b.Children(func() {
 		tile := ui.Box(c).Size(32, 32).Radius(9).Center().Shrink(0).
 			Background(pickColor(on, tk.Accent, tk.Surface))
+		if tk.Sketch {
+			skOutline(tile, 8, pickColor(on, withAlpha(tk.Ink, 0.72), withAlpha(tk.Ink, 0.40)), 1.35,
+				skSeed(typingSourceTitles[i])+1.9)
+		}
 		tile.Children(func() {
 			ui.Icon(c, typingSourceIcons[i]).FontSize(16).
 				TextColor(pickColor(on, tk.AccentText, tk.Muted))
@@ -415,6 +452,13 @@ func (a *App) typingBookList(c *ui.Context, tk design.Palette) {
 			bg = tk.Well
 		}
 		row.Background(row.AnimateColor("bg", bg, design.Cross))
+		if tk.Sketch {
+			if on {
+				row = skFrameStrong(row, tk, 13)
+			} else {
+				row = skFrame(row, tk, 13)
+			}
+		}
 		pressPose(row)
 		row.Children(func() {
 			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
@@ -487,6 +531,14 @@ func (a *App) typingLengthPill(c *ui.Context, tk design.Palette, i, n int) {
 		bg = withAlpha(tk.Ink, 0.06)
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	if tk.Sketch {
+		if on {
+			b.Shadow(1.5, 2, 0, 0, ui.RGBA(43, 43, 43, 0.2))
+			skOutline(b, 14, withAlpha(tk.Ink, 0.82), 1.6, skSeed("len"+itoa(n))+1.2)
+		} else {
+			skOutline(b, 14, withAlpha(tk.Ink, 0.45), 1.35, skSeed("len"+itoa(n))+1.2)
+		}
+	}
 	pressPose(b)
 	b.Children(func() {
 		weight := 500
@@ -1180,7 +1232,8 @@ func (a *App) typingTrack(c *ui.Context, tk design.Palette, total int) {
 			Background(tk.Well).Clip()
 		anim := track.AnimateTo("frac", frac*100, typingSpring)
 		track.Children(func() {
-			ui.Box(c).Height(7).Radius(3.5).WidthPercent(anim).Background(tk.Accent)
+			fill := ui.Box(c).Height(7).Radius(3.5).WidthPercent(anim).Background(tk.Accent)
+			fill = skBarFill(fill, tk, 3.5, 3.9)
 		})
 		track.DrawOver(func(p *ui.Painter, r ui.Rect) {
 			if r.W < 12 {
@@ -2472,7 +2525,7 @@ func (a *App) typingSettingsBody(c *ui.Context, tk design.Palette) {
 			picked := names[chosen]
 			changed := false
 			if tk.Sketch {
-				picked, changed = sketchSelect(c, tk, "tskeysel", names[chosen], names, 0)
+				picked, changed = sketchSelect(c, tk, "tskeysel", names[chosen], names, 0, a.sketchSelScroll("tskeysel"))
 			} else {
 				ui.Select(c, &picked, names).Grow(1).Basis(0)
 				changed = picked != names[chosen]
@@ -2563,6 +2616,9 @@ func (a *App) typingToggle(c *ui.Context, tk design.Palette, key, label string,
 		ui.Spacer(c).Grow(1)
 		track := ui.Row(c).Shrink(0).Height(28).Padding(3).Gap(2).Radius(9).
 			Background(tk.Well)
+		if tk.Sketch {
+			track = skFrame(track, tk, 9)
+		}
 		track.Children(func() {
 			a.segment(c, tk, key, "关", !on, func() { pick(false) })
 			a.segment(c, tk, key, "开", on, func() { pick(true) })
@@ -2593,7 +2649,11 @@ func (a *App) typingFontRow(c *ui.Context, tk design.Palette, label string,
 	ui.Row(c).FillWidth().Height(32).AlignItems(ui.Center).Gap(6).Children(func() {
 		text(c, label, design.SizeCallout, 500, tk.Text).Width(56).Shrink(0)
 		px := float64(*size)
-		ui.Slider(c, &px, float64(lo), float64(hi)).Grow(1).Basis(0)
+		if tk.Sketch {
+			sketchSlider(c, tk, "font-size-"+label, &px, float64(lo), float64(hi)).Grow(1).Basis(0)
+		} else {
+			ui.Slider(c, &px, float64(lo), float64(hi)).Grow(1).Basis(0)
+		}
 		if n := int(math.Round(px)); n != *size {
 			*size = n
 			// A drag changes the value on every frame, and every write
@@ -2607,7 +2667,7 @@ func (a *App) typingFontRow(c *ui.Context, tk design.Palette, label string,
 		var picked string
 		picked = curLabel
 		if tk.Sketch {
-			picked, _ = sketchSelect(c, tk, "font"+label, curLabel, labels, 108)
+			picked, _ = sketchSelect(c, tk, "font"+label, curLabel, labels, 108, a.sketchSelScroll("font"+label))
 		} else {
 			ui.Select(c, &picked, labels).Width(108)
 		}

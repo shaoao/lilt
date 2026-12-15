@@ -296,7 +296,7 @@ func (a *App) setVoice(c *ui.Context, tk design.Palette) {
 		chosen := current
 		if len(a.Voices) > 0 {
 			if tk.Sketch {
-				chosen, _ = sketchSelect(c, tk, "voicesel", current, labels, 320)
+				chosen, _ = sketchSelect(c, tk, "voicesel", current, labels, 320, a.sketchSelScroll("voicesel"))
 			} else {
 				ui.Select(c, &chosen, labels).Width(320)
 			}
@@ -314,7 +314,11 @@ func (a *App) setVoice(c *ui.Context, tk design.Palette) {
 		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 			text(c, "语速", design.SizeCallout, 400, tk.Muted).Width(40)
 			rate := float64(a.Prog.Settings.Rate)
-			ui.Slider(c, &rate, 90, 240).Grow(1)
+			if tk.Sketch {
+				sketchSlider(c, tk, "voice-rate", &rate, 90, 240).Grow(1)
+			} else {
+				ui.Slider(c, &rate, 90, 240).Grow(1)
+			}
 			if int(rate) != a.Prog.Settings.Rate {
 				a.Prog.Settings.Rate = int(rate)
 				a.Voice.SetRate(int(rate))

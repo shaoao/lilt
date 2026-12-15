@@ -137,6 +137,8 @@ func (a *App) resetDeck() {
 	a.deckPrevAt = time.Time{}
 	a.deckPress, a.deckDrag = false, false
 	a.deckDX, a.deckVX = 0, 0
+	a.deckFlyX, a.deckFlyDir, a.deckFlyLift = 0, 0, 0
+	a.deckSettleAt, a.deckSettleDX, a.deckSettleLift = time.Time{}, 0, 0
 }
 
 // The deck is a quiet way to look at what is coming before a sitting: three
@@ -181,6 +183,7 @@ func (a *App) deck(c *ui.Context, tk design.Palette, ids []string) {
 	if a.deckPress && now.Sub(a.deckPressAt) > 8*time.Second {
 		a.deckPress, a.deckDrag = false, false
 		a.deckDX, a.deckVX = 0, 0
+		a.deckSettleAt = time.Time{}
 		a.deckAt = now
 		c.Invalidate()
 	}
@@ -240,12 +243,15 @@ func (a *App) deck(c *ui.Context, tk design.Palette, ids []string) {
 				a.deckPhase = 0
 				a.deckPress, a.deckDrag = false, false
 				a.deckDX, a.deckVX = 0, 0
+				a.deckFlyX, a.deckFlyDir, a.deckFlyLift = 0, 0, 0
 				a.deckAt = now
 				// The cards in this frame still show the card that left;
 				// the next frame is the one that draws the new top.
 				c.Invalidate()
 			} else {
-				c.After(deckFly - now.Sub(a.deckFlyAt) + time.Millisecond)
+				// The flight is laid out by hand each frame so it starts
+				// from the drag's own offset, not from a pose channel.
+				c.AnimationFrame()
 			}
 		}
 		if a.Prog.Settings.DeckAutoOn() && a.deckPhase == 0 &&
@@ -261,9 +267,13 @@ func (a *App) deck(c *ui.Context, tk design.Palette, ids []string) {
 }
 
 // deckCard is one card of the pile at a depth: 0 is the readable one, 1
-// and 2 are the cards behind it.
-// deckCard is one card of the pile at a depth: 0 is the readable one, 1
 // and 2 are the cards behind it, and -1 is the card that is leaving.
+//
+// A held card follows the hand directly through ordinary transforms rather
+// than a pose channel: the pointer and the paper move on the same frame,
+// with no easing tail between them. Letting go either throws the card on
+// the heading it was already travelling, or springs it back from the exact
+// spot it was released.
 func (a *App) deckCard(c *ui.Context, tk design.Palette, id string, depth int) {
 	w := domain.MustWord(id)
 	cardState := a.Prog.Card(id)
@@ -289,63 +299,123 @@ func (a *App) deckCard(c *ui.Context, tk design.Palette, id string, depth int) {
 		el.Shadow(0, 12, 30, -20, ui.RGBA(0, 0, 0, 0.22))
 	}
 
-	// A dragged card is held inside a sane distance: the pile can be pulled
-	// aside to peek, but never far enough to leave an empty frame behind.
-	dx := a.deckDX
-	if dx > 180 {
-		dx = 180
-	} else if dx < -180 {
-		dx = -180
+	// basePose is where the card rests at its depth; dragPose is where a
+	// card sits while the top one is carried dx with the hand. The two are
+	// lerped for the spring back and for the cards rising under a throw.
+	basePose := func(d float32) (x, y, rot, sc, op float32) {
+		return 0, d * 22, 0, 1 - 0.05*d, 1 - 0.05*d
 	}
-	base := ui.Pose{Y: d * 22, Scale: 1 - 0.05*d, Fade: 0.05 * d}
-	lift := min(float32(1), abs32(dx)/90)
-	if flying {
-		// Thrown out along the direction it was carried: the motion starts
-		// at the hand's speed and eases off, rather than waiting to
-		// accelerate after the finger has already gone.
-		el.AnimatePose(ui.Pose{XPercent: 130, Y: -16, Rotate: 16, Fade: 1},
-			ui.Animation{Duration: deckFly, Ease: ui.EaseOut})
-	} else if top {
-		switch {
-		case a.deckDrag:
-			// The card under the hand lifts a little and leans with the
-			// pull, so it reads as a thing being picked up rather than a
-			// rectangle sliding on rails.
-			el.AnimatePose(ui.Pose{X: dx, Y: -4 * lift, Rotate: dx / 16,
-				Scale: 1 + 0.022*lift}, design.Instant)
-		case a.deckPrevStage == 1:
-			el.AnimatePose(ui.Pose{XPercent: -130, Fade: 1}, design.Instant)
-			a.deckPrevStage = 2
-			// One more frame to send it home: the first pose only placed
-			// the card off to the left.
-			c.Invalidate()
-		case a.deckPrevStage == 2:
-			// It springs in from the left with a touch of give at the end,
-			// so stepping back feels the same as nudging the pile forward.
-			el.AnimatePose(ui.Pose{}, ui.Animation{Spring: ui.SpringOptions{
-				Duration: deckBack - 80*time.Millisecond, Bounce: 0.16}})
-			a.deckPrevStage = 3
-			// The carousel was paused for the card; the frame at the end of
-			// the slide is what starts it again.
-			c.After(deckBack + 10*time.Millisecond)
-		default:
-			// Returning after a drag, or settling after a turn: one soft
-			// spring with a little rebound, no snap at the end.
-			el.AnimatePose(ui.Pose{}, ui.Animation{Spring: ui.SpringOptions{
-				Duration: deckSpring, Bounce: 0.24}})
+	dragPose := func(d, dx, lift float32) (x, y, rot, sc, op float32) {
+		if d == 0 {
+			return dx, -4 * lift, dx / 16, 1 + 0.022*lift, 1
 		}
-	} else {
-		if a.deckDrag {
-			// The cards behind give way by a fraction of the pull, lean
-			// with the stack and rise a hair: the pile moves as one object
-			// while keeping its hand behind the card that is leaving.
-			base.X = dx * (0.34 - 0.10*d)
-			base.Y = d*22 + 1.5*lift
-			base.Rotate = dx * (0.028 - 0.008*d)
-			base.Scale = 1 - 0.05*d + 0.006*lift
-			el.AnimatePose(base, design.Instant)
+		return dx * (0.34 - 0.10*d), d*22 + 1.5*lift,
+			dx * (0.028 - 0.008*d), 1 - 0.05*d + 0.006*lift, 1 - 0.05*d
+	}
+	applyPose := func(x, y, rot, sc, op float32) {
+		el.Translate(x, y)
+		if rot != 0 {
+			el.Rotate(rot)
+		}
+		if sc != 1 {
+			el.Scale(sc, sc)
+		}
+		if op < 0.999 {
+			el.Opacity(max(0, op))
+		}
+	}
+
+	ease := func(p float32) float32 {
+		p = min(1, max(0, p))
+		q := 1 - p
+		return 1 - q*q*q
+	}
+
+	// A carried card is held inside a generous reach: the pile can be pulled
+	// aside far enough to make a throw obvious, without leaving the page.
+	posed := true
+	switch {
+	case flying:
+		// Thrown out from the point it was released, in the direction the
+		// hand sent it, easing off as it goes.
+		dir := a.deckFlyDir
+		if dir == 0 {
+			dir = 1
+		}
+		p := min(1, max(0, float32(now.Sub(a.deckFlyAt))/float32(deckFly)))
+		e := ease(p)
+		fromX, fromY, fromRot, fromSc, _ := dragPose(0, a.deckFlyX, a.deckFlyLift)
+		x := fromX + (dir*580-fromX)*e
+		y := fromY - 16*e
+		rot := fromRot + dir*18*e
+		sc := fromSc + 0.02*e
+		applyPose(x, y, rot, sc, 1-e)
+		if p < 1 {
+			c.AnimationFrame()
+		}
+	case a.deckPhase == 1:
+		// The card behind has already come up to the top while the old one
+		// leaves, so no frame shows an empty place in the pile. It starts
+		// where the dragged pile had it and settles into its new depth.
+		p := min(1, max(0, float32(now.Sub(a.deckFlyAt))/float32(deckFly)))
+		e := ease(p)
+		fromX, fromY, fromRot, fromSc, fromOp := dragPose(d+1, a.deckFlyX, a.deckFlyLift)
+		toX, toY, toRot, toSc, toOp := basePose(d)
+		applyPose(fromX+(toX-fromX)*e, fromY+(toY-fromY)*e,
+			fromRot+(toRot-fromRot)*e, fromSc+(toSc-fromSc)*e,
+			fromOp+(toOp-fromOp)*e)
+		c.AnimationFrame()
+	case a.deckDrag:
+		lift := min(1, abs32(a.deckDX)/90)
+		x, y, rot, sc, op := dragPose(d, a.deckDX, lift)
+		applyPose(x, y, rot, sc, op)
+	case !a.deckSettleAt.IsZero():
+		if design.SettledSpring(a.deckSettleAt, 0.40, 0.64) {
+			// Come to rest: the card is back at its base from here on.
+			if top {
+				a.deckSettleAt = time.Time{}
+			}
+			toX, toY, toRot, toSc, toOp := basePose(d)
+			applyPose(toX, toY, toRot, toSc, toOp)
 		} else {
-			el.AnimatePose(base, design.Settle)
+			// A clamped spring with a little give, in the pointer's frame:
+			// the card returns from where it was let go and settles.
+			k := design.SpringIn(a.deckSettleAt, 0.40, 0.64)
+			r := 1 - k
+			fromX, fromY, fromRot, fromSc, fromOp := dragPose(d, a.deckSettleDX, a.deckSettleLift)
+			toX, toY, toRot, toSc, toOp := basePose(d)
+			applyPose(toX+(fromX-toX)*r, toY+(fromY-toY)*r,
+				toRot+(fromRot-toRot)*r, toSc+(fromSc-toSc)*r,
+				toOp+(fromOp-toOp)*r)
+			c.AnimationFrame()
+		}
+	default:
+		posed = false
+	}
+	if !posed {
+		if top && a.deckPrevStage != 0 {
+			// A previous card stepped back in from the left: the one pose
+			// animation left on the pile, because the keyboard walks it.
+			switch a.deckPrevStage {
+			case 1:
+				el.AnimatePose(ui.Pose{XPercent: -130, Fade: 1}, design.Instant)
+				a.deckPrevStage = 2
+				// One more frame to send it home: the first pose only placed
+				// the card off to the left.
+				c.Invalidate()
+			default:
+				el.AnimatePose(ui.Pose{}, ui.Animation{Spring: ui.SpringOptions{
+					Duration: deckBack - 80*time.Millisecond, Bounce: 0.16}})
+				if a.deckPrevStage == 2 {
+					a.deckPrevStage = 3
+					// The carousel was paused for the card; the frame at the
+					// end of the slide is what starts it again.
+					c.After(deckBack + 10*time.Millisecond)
+				}
+			}
+		} else {
+			x, y, rot, sc, op := basePose(d)
+			applyPose(x, y, rot, sc, op)
 		}
 	}
 
@@ -425,10 +495,25 @@ func (a *App) deckCard(c *ui.Context, tk design.Palette, id string, depth int) {
 				text(c, "掌握", design.SizeMicro, 500, tk.Faint)
 				track := ui.Box(c).Grow(1).Basis(0).Height(4).Radius(2).
 					Background(tk.Well)
+				if tk.Sketch {
+					track.Height(7).Radius(3.5)
+				}
 				track.Children(func() {
-					ui.Box(c).Height(4).Radius(2).WidthPercent(filled).
+					fill := ui.Box(c).Height(4).Radius(2).WidthPercent(filled).
 						Background(tk.Accent)
+					if tk.Sketch {
+						fill.Height(7).Radius(3.5)
+						fill.Draw(func(p *ui.Painter, r ui.Rect) {
+							skHatch(p, r, 3.5, 4.6, ui.RGBA(252, 247, 238, 0.24), 3.3)
+						})
+					}
 				})
+				if tk.Sketch {
+					seed := 4.1 + float32(int(strength*90))
+					track.DrawOver(func(p *ui.Painter, r ui.Rect) {
+						skTrackLine(p, r, 3.2, seed, tk)
+					})
+				}
 				text(c, itoa(int(math.Round(float64(strength*100))))+"%",
 					design.SizeMicro, 500, tk.Faint)
 			})
@@ -471,11 +556,29 @@ func deckStatus(card domain.Card, now time.Time) string {
 	return itoa(days) + " 天前到期"
 }
 
-// deckNext sends the top card away and brings the next one up.
+// deckNext sends the top card away and brings the next one up. A card
+// that was not being dragged starts its flight from rest.
 func (a *App) deckNext() {
 	if a.deckPhase != 0 || a.deckPrevStage != 0 {
 		return
 	}
+	a.deckFlyX, a.deckFlyLift, a.deckFlyDir = 0, 0, 1
+	a.deckSettleAt = time.Time{}
+	a.deckDX, a.deckVX = 0, 0
+	a.deckPhase = 1
+	a.deckFlyAt = time.Now()
+	a.deckAt = a.deckFlyAt
+}
+
+// deckNextFrom starts the same turn after a drag: dir is the way the hand
+// was carrying the top card, and the flying card continues from the offset
+// recorded in deckFlyX.
+func (a *App) deckNextFrom(dir float32) {
+	if a.deckPhase != 0 || a.deckPrevStage != 0 {
+		return
+	}
+	a.deckFlyDir = dir
+	a.deckSettleAt = time.Time{}
 	a.deckPhase = 1
 	a.deckFlyAt = time.Now()
 	a.deckAt = a.deckFlyAt
@@ -490,10 +593,14 @@ func (a *App) deckPrev() {
 	a.deckPrevStage = 1
 	a.deckPrevAt = time.Now()
 	a.deckAt = a.deckPrevAt
+	a.deckSettleAt = time.Time{}
 }
 
-// deckInput reads the pointer on the card pile. A short move is not a drag;
-// a real one follows the hand and is decided by distance or speed.
+// deckInput reads the pointer on the card pile. A short move is not a
+// drag; a real one follows the hand directly and is thrown or sprung back
+// on release by distance or speed. Both directions throw the card the way
+// the hand went and bring the next one up, the way a card is flicked off a
+// pile; the arrow keys still step back through the words.
 func (a *App) deckInput(ev ui.InputEvent) bool {
 	switch ev.Kind {
 	case ui.InputPointerDown:
@@ -505,22 +612,26 @@ func (a *App) deckInput(ev ui.InputEvent) bool {
 		a.deckDX, a.deckVX = 0, 0
 		a.deckLastAt = time.Now()
 		a.deckPressAt = a.deckLastAt
+		a.deckSettleAt = time.Time{}
 		return true
 	case ui.InputPointerMove:
 		if !a.deckPress || a.deckPhase != 0 {
 			return false
 		}
 		dx := ev.X - a.deckPressX
-		if !a.deckDrag && abs32(dx) > 4 {
+		if !a.deckDrag && abs32(dx) > 3 {
 			a.deckDrag = true
 		}
 		if a.deckDrag {
 			now := time.Now()
-			if dt := float32(now.Sub(a.deckLastAt).Milliseconds()); dt > 0 {
-				a.deckVX = (dx - a.deckDX) / dt
+			// Measure over the time since the last sample, in milliseconds:
+			// a fast flick of 0.6 px/ms is the hand asking for the next card.
+			if dt := float32(now.Sub(a.deckLastAt).Microseconds()) / 1000; dt > 0.05 {
+				inst := (dx - a.deckDX) / dt
+				a.deckVX = 0.72*inst + 0.28*a.deckVX
+				a.deckLastAt = now
 			}
 			a.deckDX = dx
-			a.deckLastAt = now
 		}
 		return true
 	case ui.InputPointerUp:
@@ -533,16 +644,28 @@ func (a *App) deckInput(ev ui.InputEvent) bool {
 		}
 		dx, vx := a.deckDX, a.deckVX
 		a.deckDrag = false
-		a.deckDX = 0
+		a.deckVX = 0
+		now := time.Now()
+		dir := float32(0)
 		switch {
-		case dx > 80 || vx > 0.6:
-			a.deckNext()
-		case dx < -80 || vx < -0.6:
-			a.deckPrev()
-		default:
-			// The spring back is the top card's resting pose next frame.
-			a.deckAt = time.Now()
+		case dx > 80 || vx > 0.55:
+			dir = 1
+		case dx < -80 || vx < -0.55:
+			dir = -1
 		}
+		if dir != 0 {
+			a.deckFlyX = dx
+			a.deckFlyLift = min(1, abs32(dx)/90)
+			a.deckDX = 0
+			a.deckNextFrom(dir)
+			return true
+		}
+		// Short of the threshold: spring back from the hand's offset.
+		a.deckSettleAt = now
+		a.deckSettleDX = dx
+		a.deckSettleLift = min(1, abs32(dx)/90)
+		a.deckDX = 0
+		a.deckAt = now
 		return true
 	}
 	return false
@@ -868,6 +991,11 @@ func forecastDayLabel(day time.Time, i int) string {
 	return day.Format("1月2日") + " " + names[int(day.Weekday())]
 }
 
+// forecastTipW is the width of the floating readout over the two memory
+// charts. It is wide enough for a date and a short tag on the same line
+// without either wrapping out of its box.
+const forecastTipW = 168
+
 // tipLeft keeps the floating readout inside the card: centred over the
 // middle columns, pulled inward at either edge.
 func tipLeft(i, days int) float32 {
@@ -875,9 +1003,9 @@ func tipLeft(i, days int) float32 {
 	case i < 6:
 		return -2
 	case i > days-7:
-		return -124
+		return -(forecastTipW - 26)
 	default:
-		return -64
+		return -(forecastTipW/2 - 11)
 	}
 }
 
@@ -900,7 +1028,7 @@ func oneDecimal(v float32) string {
 // It never takes the pointer, so the column under it keeps its hover.
 func (a *App) forecastTip(c *ui.Context, tk design.Palette, left, k float32, tip forecastTip) {
 	v := clamp01(k)
-	box := ui.Column(c).Absolute().Left(left).Top(3).Width(150).Padding(7, 9).
+	box := ui.Column(c).Absolute().Left(left).Top(3).Width(forecastTipW).Padding(7, 9).
 		Radius(10).Background(tk.Surface).Border(1, tk.Border).Gap(2).IgnoreInput(true)
 	if !tk.Dark && !tk.Sketch {
 		box.Shadow(0, 4, 12, -3, ui.RGBA(0, 0, 0, 0.16))
@@ -911,14 +1039,19 @@ func (a *App) forecastTip(c *ui.Context, tk design.Palette, left, k float32, tip
 	}
 	box.Opacity(v).Translate(0, 3*(1-v))
 	box.Children(func() {
-		text(c, tip.when, design.SizeMicro, 500, tk.Faint).SingleLine().NoWrap()
+		// The date and the tinted tag share the first line; the figure gets
+		// a line of its own, so neither can squeeze the other into a wrap.
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(5).Children(func() {
-			text(c, tip.value, design.SizeMicro, 650, tk.Text).SingleLine().NoWrap()
+			text(c, tip.when, design.SizeMicro, 500, tk.Faint).Grow(1).Basis(0).
+				SingleLine().NoWrap()
 			if tip.tag != "" {
-				ui.Spacer(c).Grow(1)
-				chip(c, tk, tip.tag, nil, tip.tone, tip.toneBg)
+				ui.Row(c).Height(19).PaddingX(7).Radius(9.5).Shrink(0).
+					AlignItems(ui.Center).Background(tip.toneBg).Children(func() {
+					text(c, tip.tag, 10, 650, tip.tone).SingleLine().NoWrap()
+				})
 			}
 		})
+		text(c, tip.value, design.SizeMicro, 650, tk.Text).SingleLine().NoWrap()
 	})
 }
 
@@ -1213,9 +1346,20 @@ func (a *App) dueRow(c *ui.Context, tk design.Palette, id string, now time.Time,
 
 		// And how well it is held, as a bar from nothing to settled.
 		s := card.Strength()
-		track := ui.Box(c).Width(56).Height(4).Radius(2).Background(tk.Well)
+		th := float32(4)
+		if tk.Sketch {
+			th = 6
+		}
+		track := ui.Box(c).Width(56).Height(th).Radius(th / 2).Background(tk.Well)
+		if tk.Sketch {
+			track = skBarTrack(track, tk, 3, skSeed(id)+4.2)
+		}
 		track.Children(func() {
-			ui.Box(c).Height(4).Radius(2).Width(max(2, 56*s)).Background(tk.Ink)
+			fill := ui.Box(c).Height(th).Radius(th / 2).Width(max(2, 56*s)).Background(tk.Ink)
+			if tk.Sketch {
+				fill = skBarFill(fill, tk, 3, 5.5)
+			}
+			_ = fill
 		})
 	})
 }

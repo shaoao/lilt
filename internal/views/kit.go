@@ -109,6 +109,11 @@ func tagButton(c *ui.Context, tk design.Palette, key, label string, icon *ui.SVG
 		bg = hoverWash(tk)
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	if tk.Sketch {
+		// A tag is still a drawn label: a light pencil edge as if the well
+		// under it were boxed in by hand.
+		skOutline(b, 8, withAlpha(tk.Ink, 0.42), 1.35, skSeed(key)+2.1)
+	}
 	pressPose(b)
 	b.Children(func() {
 		if icon != nil {

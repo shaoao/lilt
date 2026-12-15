@@ -227,30 +227,31 @@ func festiveGarland(c *ui.Context, tk design.Palette, height float32) {
 	baseY := height - 7
 	left := float32(30)
 	span := winW - left*2
-	lay := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Height(height).IgnoreInput(true)
+	lay := ui.Box(c).Absolute().Left(0).Top(0).Width(winW).Height(height).IgnoreInput(true)
 	lay.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := festiveSeconds()
-		// The wire is short bars turned along the curve rather than one long
-		// straight line: at this thickness the eye reads a drawn line, and
-		// the whole line breathes slowly as if a window were open.
-		const segs = 26
-		for i := 0; i < segs; i++ {
-			x1 := float32(i) / segs
-			x2 := float32(i+1) / segs
-			p1x := left + span*x1
-			p1y := baseY + float32(festiveWave(float64(x1), t))
-			p2x := left + span*x2
-			p2y := baseY + float32(festiveWave(float64(x2), t))
-			dx, dy := p2x-p1x, p2y-p1y
-			length := float32(math.Hypot(float64(dx), float64(dy)))
-			angle := float32(math.Atan2(float64(dy), float64(dx)) * 180 / math.Pi)
-			alpha := float32(0.20 + 0.10*festiveNoise(float64(i)*2.7))
-			mx, my := (p1x+p2x)/2, (p1y+p2y)/2
-			p.Transform(ui.Rotation(angle), mx, my, func() {
-				p.Fill(ui.Rect{X: -(length + 1) / 2, Y: -0.6, W: length + 1, H: 1.2},
-					withAlpha(tk.Gold, alpha), 0.6)
-			})
+		// One continuous gold thread along the same sag as the ornaments:
+		// sampled densely and stroked as a single path, so the wire reads as
+		// a drawn line that breathes as one piece instead of short dashes.
+		// A soft wider pass under it gives the wire a little glow.
+		wire := &ui.Path{}
+		const steps = 56
+		for i := 0; i <= steps; i++ {
+			xn := float64(i) / steps
+			x := left + span*float32(xn)
+			y := baseY + float32(festiveWave(xn, t))
+			if i == 0 {
+				wire.MoveTo(x, y)
+			} else {
+				wire.LineTo(x, y)
+			}
 		}
+		glowA, lineA := float32(0.07), float32(0.46)
+		if tk.Dark {
+			glowA, lineA = 0.11, 0.68
+		}
+		p.StrokePath(wire, 4.2, withAlpha(tk.Gold, glowA))
+		p.StrokePath(wire, 1.6, withAlpha(tk.Gold, lineA))
 
 		colours := [3]ui.Color{tk.Pine, tk.Gold, tk.Berry}
 		n := int(span / 66)

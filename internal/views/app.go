@@ -336,6 +336,11 @@ type App struct {
 	// findCopiedAt is when the translation was last put on the clipboard;
 	// the copy button reads "已复制" for a moment after.
 	findCopiedAt time.Time
+	// findCopied remembers, per copied value, when its button last said
+	// "已复制", so each result's button animates on its own.
+	findCopied map[string]time.Time
+	// skSelScrolls keeps each hand-drawn drop-down's list scrolled place.
+	skSelScrolls map[string]*ui.ScrollState
 
 	// hoverSaid is the word a lookup card last read aloud, so resting on a
 	// word says it once rather than on every frame the card is drawn.
@@ -577,6 +582,15 @@ type App struct {
 	deckVX        float32
 	deckLastAt    time.Time
 	deckPressAt   time.Time
+	// The release of a drag is animated here rather than by a pose channel:
+	// a thrown card keeps its hand's offset, direction and lean, and a card
+	// let go short of the threshold springs back from exactly where it was.
+	deckFlyX       float32
+	deckFlyDir     float32
+	deckFlyLift    float32
+	deckSettleAt   time.Time
+	deckSettleDX   float32
+	deckSettleLift float32
 
 	// forecastCurveHover and forecastLoadHover are the day (plus one) the
 	// pointer is resting on in the two memory charts, zero when it is

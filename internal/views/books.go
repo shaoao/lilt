@@ -204,8 +204,12 @@ func (a *App) studyingHero(c *ui.Context, tk design.Palette, d domain.Dict) {
 
 		box.Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(14).Children(func() {
-				ui.Box(c).Size(46, 46).Radius(13).Center().Shrink(0).
-					Background(tk.Well).Children(func() {
+				spine := ui.Box(c).Size(46, 46).Radius(13).Center().Shrink(0).
+					Background(tk.Well)
+				if tk.Sketch {
+					skOutline(spine, 12, withAlpha(tk.Ink, 0.45), 1.4, skSeed(d.ID)+1.6)
+				}
+				spine.Children(func() {
 					text(c, initial(d.Title), 17, 700, tk.Text)
 				})
 
@@ -232,6 +236,10 @@ func (a *App) studyingHero(c *ui.Context, tk design.Palette, d domain.Dict) {
 					// the page that matters would fade up out of the card
 					// every time the shelf is opened.
 					cta.Background(tk.Accent)
+					if tk.Sketch {
+						cta.Shadow(1.5, 2, 0, 0, ui.RGBA(43, 43, 43, 0.22))
+						skOutline(cta, 16, withAlpha(tk.Ink, 0.82), 1.6, skSeed(d.ID)+3.4)
+					}
 					pressPose(cta)
 					cta.Children(func() {
 						text(c, "继续", design.SizeCallout, 600, tk.AccentText)
@@ -250,13 +258,24 @@ func (a *App) studyingHero(c *ui.Context, tk design.Palette, d domain.Dict) {
 			// one row with a spacer between them, so neither can push the
 			// other into a second line on a narrow window.
 			ui.Column(c).FillWidth().Gap(7).Children(func() {
-				track := ui.Box(c).FillWidth().Height(5).Radius(3).
+				bh := float32(5)
+				if tk.Sketch {
+					bh = 7
+				}
+				track := ui.Box(c).FillWidth().Height(bh).Radius(bh / 2).
 					Background(tk.Well).Clip()
+				if tk.Sketch {
+					track = skBarTrack(track, tk, 3.5, 2.7)
+				}
 				track.Children(func() {
 					v := track.AnimateTo("hero-pct"+d.ID, pct, design.Settle)
 					if v > 0.002 {
-						ui.Box(c).Height(5).Radius(3).Background(tk.Accent).
+						fill := ui.Box(c).Height(bh).Radius(bh / 2).Background(tk.Accent).
 							WidthPercent(v * 100)
+						if tk.Sketch {
+							fill = skBarFill(fill, tk, 3.5, 4.9)
+						}
+						_ = fill
 					}
 				})
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
@@ -363,10 +382,13 @@ func (a *App) recentRow(c *ui.Context, tk design.Palette, e recentEntry) {
 		if e.online {
 			tileBg, tileFg = toneBg, toneFg
 		}
-		ui.Box(c).Size(42, 42).Radius(12).Center().Shrink(0).Background(tileBg).
-			Children(func() {
-				text(c, initial(e.d.Title), 15, 700, tileFg)
-			})
+		tile := ui.Box(c).Size(42, 42).Radius(12).Center().Shrink(0).Background(tileBg)
+		if tk.Sketch {
+			skOutline(tile, 11, withAlpha(tk.Ink, 0.45), 1.35, skSeed(e.d.ID)+2.2)
+		}
+		tile.Children(func() {
+			text(c, initial(e.d.Title), 15, 700, tileFg)
+		})
 
 		ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
@@ -465,6 +487,12 @@ func (a *App) bookRow(c *ui.Context, tk design.Palette, d domain.Dict, key strin
 		// are read.
 		spine := ui.Box(c).Size(44, 44).Radius(12).Center().Shrink(0)
 		spine.Background(tk.Well)
+		if tk.Sketch {
+			spine.Draw(func(p *ui.Painter, r ui.Rect) {
+				skHatch(p, r, 9, 5.0, withAlpha(tk.Ink, 0.08), skSeed(d.ID)+4.4)
+			})
+			skOutline(spine, 11, withAlpha(tk.Ink, 0.45), 1.35, skSeed(d.ID)+2.8)
+		}
 		spine.Children(func() {
 			text(c, initial(d.Title), 15, 700, tk.Muted)
 		})
@@ -863,8 +891,10 @@ func (a *App) allWordsHead(c *ui.Context, tk design.Palette, d domain.Dict, clos
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 			// The field carries its own clear button, so there is no second
 			// one beside it.
-			ui.SearchField(c, &a.dictQuery).Grow(1).Height(36).
+			search := ui.SearchField(c, &a.dictQuery).Grow(1).Height(36).
 				Placeholder("搜索单词、音标或中文").Label("搜索这本书的单词")
+			search = skSearchField(search, tk)
+			_ = search
 		})
 	})
 }
@@ -953,6 +983,17 @@ func (a *App) monogram(c *ui.Context, tk design.Palette, d domain.Dict, size flo
 		bg, fg = tk.Ink, tk.InkText
 	}
 	box.Background(bg)
+	if tk.Sketch {
+		box.Shadow(1.5, 2, 0, 0, ui.RGBA(43, 43, 43, 0.18))
+		if active {
+			box.Draw(func(p *ui.Painter, r ui.Rect) {
+				skHatch(p, r, 13, 5.2, ui.RGBA(252, 247, 238, 0.14), float32(d.Words)+1.9)
+			})
+			skOutline(box, 13, withAlpha(tk.Accent, 0.85), 1.6, skSeed(d.ID)+2.3)
+		} else {
+			skOutline(box, 13, withAlpha(tk.Ink, 0.45), 1.4, skSeed(d.ID)+2.3)
+		}
+	}
 	box.Children(func() {
 		text(c, initial(d.Title), size*0.36, 700, fg)
 	})
@@ -962,8 +1003,15 @@ func (a *App) monogram(c *ui.Context, tk design.Palette, d domain.Dict, size flo
 // statBox is one number with its label, on the well: the four facts a learner
 // compares books by.
 func (a *App) statBox(c *ui.Context, tk design.Palette, label, value string) {
-	ui.Column(c).Grow(1).Basis(0).Gap(2).Padding(12).Radius(design.RadiusField).
-		Background(tk.Well).Children(func() {
+	box := ui.Column(c).Grow(1).Basis(0).Gap(2).Padding(12).Radius(design.RadiusField).
+		Background(tk.Well)
+	if tk.Sketch {
+		box.Draw(func(p *ui.Painter, r ui.Rect) {
+			skHatch(p, r, 9, 5.4, withAlpha(tk.Ink, 0.07), skSeed(label+value)+1.7)
+		})
+		box = skFrame(box, tk, design.RadiusField)
+	}
+	box.Children(func() {
 		text(c, label, design.SizeMicro, 400, tk.Faint)
 		text(c, value, design.SizeBody, 600, tk.Text).SingleLine().NoWrap()
 	})

@@ -204,6 +204,10 @@ func (a *App) listenContinue(c *ui.Context, tk design.Palette) {
 			play := ui.ButtonBase(c).Key("listen-continue").Height(34).PaddingX(14).
 				Radius(10).Center().Background(tk.Accent).Cursor(ui.CursorPointer)
 			play.Label("继续")
+			if tk.Sketch {
+				play.Shadow(1.5, 2, 0, 0, ui.RGBA(43, 43, 43, 0.22))
+				skOutline(play, 9, withAlpha(tk.Ink, 0.82), 1.6, skSeed("listen-continue")+1.4)
+			}
 			pressPose(play)
 			play.Children(func() {
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -224,6 +228,19 @@ func (a *App) listenContinue(c *ui.Context, tk design.Palette) {
 	if !tk.Dark {
 		box.Shadow(0, 10, 28, -14, ui.RGBA(0, 0, 0, 0.18))
 	}
+	if tk.Sketch {
+		// A chalk frame on the dark board so the banner is drawn in the
+		// same hand as the rest of the page.
+		box.Shadow(2.5, 3, 0, 0, ui.RGBA(43, 43, 43, 0.20))
+		box.Draw(func(p *ui.Painter, r ui.Rect) {
+			if r.W < 8 || r.H < 8 {
+				return
+			}
+			rr := ui.Rect{X: r.X + 1.5, Y: r.Y + 1.5, W: r.W - 3, H: r.H - 3}
+			p.StrokePath(skWobbleRect(rr, 15, 1.0, 4.3), 1.6, ui.RGBA(255, 250, 238, 0.58))
+			p.StrokePath(skWobbleRect(rr, 16, 1.4, 11.2), 0.85, ui.RGBA(255, 250, 238, 0.28))
+		})
+	}
 	box.Children(func() {
 		text(c, "Listen, then say it back", design.SizeHeadline, 700, ui.RGB(255, 255, 255))
 		text(c, "从第一册的第一课开始。每一课都有逐句字幕，点一句就从那一句听起。",
@@ -233,6 +250,10 @@ func (a *App) listenContinue(c *ui.Context, tk design.Palette) {
 		goBtn.AlignSelf(ui.Start)
 		if goBtn.Hovered() {
 			goBtn.Background(ui.RGB(255, 255, 255))
+		}
+		if tk.Sketch {
+			goBtn.Shadow(1.5, 2, 0, 0, ui.RGBA(0, 0, 0, 0.26))
+			skOutline(goBtn, 9, ui.RGBA(24, 22, 26, 0.78), 1.5, 6.8)
 		}
 		pressPose(goBtn)
 		goBtn.Children(func() {
@@ -323,11 +344,29 @@ func (a *App) listenCover(c *ui.Context, tk design.Palette, b listening.Book, w,
 	if !tk.Dark {
 		cover.Shadow(0, 14, 34, -14, ui.RGBA(0, 0, 0, 0.30))
 	}
+	if tk.Sketch {
+		// A hand-bound cover: the colour board stays, and a pencil outline,
+		// a stitched spine and a little corner shading make it a drawn book
+		// rather than a flat swatch.
+		cover = skFrameStrong(cover, tk, 14)
+		seed := skSeed("cover:" + itoa(b.Number))
+		cover.Draw(func(p *ui.Painter, r ui.Rect) {
+			if r.W < 20 || r.H < 20 {
+				return
+			}
+			p.StrokePath(skWobbleLine(r.X+11, r.Y+8, r.X+11, r.Y+r.H-8, 0.7, seed), 1.3, ui.RGBA(255, 255, 255, 0.42))
+			p.StrokePath(skWobbleLine(r.X+14.5, r.Y+9, r.X+14.5, r.Y+r.H-9, 0.9, seed+3.3), 0.9, ui.RGBA(255, 255, 255, 0.22))
+			tri := ui.Rect{X: r.X + r.W - 34, Y: r.Y + r.H - 26, W: 24, H: 18}
+			skHatch(p, tri, 4, 4.6, ui.RGBA(255, 255, 255, 0.20), seed+5.1)
+		})
+	}
 	cover.Children(func() {
 		// A soft highlight across the top, so the board reads as a printed
 		// cover rather than a flat rectangle.
-		ui.Box(c).Absolute().Left(0).Top(0).Right(0).HeightPercent(52).
-			Radius(14).Gradient(ui.RGBA(255, 255, 255, 0.16), ui.RGBA(255, 255, 255, 0), 90)
+		if !tk.Sketch {
+			ui.Box(c).Absolute().Left(0).Top(0).Right(0).HeightPercent(52).
+				Radius(14).Gradient(ui.RGBA(255, 255, 255, 0.16), ui.RGBA(255, 255, 255, 0), 90)
+		}
 		ui.Column(c).Fill().Padding(16).Gap(0).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 				text(c, "NCE", 10, 700, ui.RGBA(255, 255, 255, 0.72)).LetterSpacing(1.2)
@@ -340,7 +379,15 @@ func (a *App) listenCover(c *ui.Context, tk design.Palette, b listening.Book, w,
 			text(c, b.Title, 19, 700, ui.RGB(255, 255, 255)).LetterSpacing(0.2)
 			text(c, b.English, 10, 500, ui.RGBA(255, 255, 255, 0.66)).MaxLines(1).Ellipsis("…")
 			ui.Spacer(c).Grow(1)
-			ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.20))
+			if tk.Sketch {
+				rule := ui.Box(c).FillWidth().Height(2)
+				rule.Draw(func(p *ui.Painter, r ui.Rect) {
+					y := r.Y + r.H/2
+					p.StrokePath(skWobbleLine(r.X, y, r.X+r.W, y, 0.7, 2.4+float32(b.Number)), 1.2, ui.RGBA(255, 255, 255, 0.30))
+				})
+			} else {
+				ui.Box(c).FillWidth().Height(1).Background(ui.RGBA(255, 255, 255, 0.20))
+			}
 			text(c, "新概念英语", 9, 500, ui.RGBA(255, 255, 255, 0.58)).PaddingTop(8)
 		})
 	})
@@ -863,21 +910,36 @@ func (a *App) listenTransport(c *ui.Context, tk design.Palette, ink listenInk) {
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
 		ui.Column(c).FillWidth().Gap(1).Children(func() {
 			track := ui.Box(c).FillWidth().Height(18).Center().Cursor(ui.CursorPointer)
+			bh := float32(4)
+			if tk.Sketch {
+				bh = 6
+			}
 			track.Children(func() {
-				ui.Box(c).FillWidth().Height(4).Radius(2).Background(tk.Well).Children(func() {
+				rail := ui.Box(c).FillWidth().Height(bh).Radius(bh / 2).Background(tk.Well)
+				if tk.Sketch {
+					rail = skBarTrack(rail, tk, 3, skSeed("listen-rail"))
+				}
+				rail.Children(func() {
 					// The line is a spring, not a ruler: a ten-second step or
 					// a sentence click moves the head there over a moment,
 					// so the ear and the eye arrive together.
 					target := frac * 100
-					fill := ui.Box(c).Height(4).Radius(2)
+					fill := ui.Box(c).Height(bh).Radius(bh / 2)
 					shown := fill.AnimateTo("w", target, design.Settle)
 					fill.WidthPercent(shown).Background(ink.bright)
+					if tk.Sketch {
+						fill = skBarFill(fill, tk, 3, 4.6)
+					}
 					if shown < target-0.05 || shown > target+0.05 {
 						c.AnimationFrame()
 					}
 					fill.Children(func() {
-						ui.Box(c).Absolute().Right(-5).Top(-5).Size(14, 14).Radius(7).
+						knob := ui.Box(c).Absolute().Right(-5).Top(-4).Size(14, 14).Radius(7).
 							Background(ink.bright).Border(2, tk.Surface).PassThrough()
+						if tk.Sketch {
+							knob.Border(0, ui.Transparent)
+							skOutline(knob, 7, withAlpha(tk.Ink, 0.72), 1.4, 5.8)
+						}
 					})
 				})
 			})
@@ -921,15 +983,22 @@ func (a *App) listenTransport(c *ui.Context, tk design.Palette, ink listenInk) {
 		// Three chips on one well, the way a segmented control holds its
 		// choices: they are one control that says how the lesson plays, not
 		// three loose labels.
-		ui.Row(c).AlignSelf(ui.Center).Padding(3).Radius(12).Background(tk.Well).
-			Children(func() {
-				ui.Row(c).Gap(2).Children(func() {
-					a.listenMenuButton(c, tk, listenMenuMode, listenModeShorts[a.listenMode],
-						listenModeIcon(a.listenMode))
-					a.listenMenuButton(c, tk, listenMenuSpeed, speedText(a.listenSpeed), lucide.CircleGauge())
-					a.listenMenuButton(c, tk, listenMenuText, listenTextShorts[a.listenText], lucide.Languages())
-				})
+		chips := ui.Row(c).AlignSelf(ui.Center).Padding(3).Radius(12).Background(tk.Well)
+		if tk.Sketch {
+			chips.Draw(func(p *ui.Painter, r ui.Rect) {
+				rr := ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}
+				p.StrokePath(skWobbleRect(rr, 11, 0.9, 7.1), 1.35, withAlpha(tk.Ink, 0.42))
+				p.StrokePath(skWobbleRect(rr, 12, 1.25, 14.3), 0.75, withAlpha(tk.Ink, 0.20))
 			})
+		}
+		chips.Children(func() {
+			ui.Row(c).Gap(2).Children(func() {
+				a.listenMenuButton(c, tk, listenMenuMode, listenModeShorts[a.listenMode],
+					listenModeIcon(a.listenMode))
+				a.listenMenuButton(c, tk, listenMenuSpeed, speedText(a.listenSpeed), lucide.CircleGauge())
+				a.listenMenuButton(c, tk, listenMenuText, listenTextShorts[a.listenText], lucide.Languages())
+			})
+		})
 	})
 }
 
@@ -978,6 +1047,10 @@ func (a *App) listenMenuButton(c *ui.Context, tk design.Palette, menu int,
 	pressPose(b)
 	if a.listenMenu == menu && !tk.Dark {
 		b.Shadow(0, 1, 4, -1, ui.RGBA(0, 0, 0, 0.12))
+	}
+	if a.listenMenu == menu && tk.Sketch {
+		b.Shadow(1.5, 2, 0, 0, ui.RGBA(43, 43, 43, 0.16))
+		skOutline(b, 8, withAlpha(tk.Ink, 0.7), 1.45, skSeed(label)+2.6)
 	}
 	b.Children(func() {
 		if icon != nil {
@@ -1228,6 +1301,10 @@ func (a *App) listenPlayButton(c *ui.Context, tk design.Palette, ink listenInk) 
 		Cursor(ui.CursorPointer).Background(ink.bright)
 	b.Label(pickTernary("播放", "暂停", playing))
 	smallTip(c, tk, b, pickTernary("播放 · 空格", "暂停 · 空格", playing))
+	if tk.Sketch {
+		b.Shadow(2.5, 3, 0, 0, ui.RGBA(43, 43, 43, 0.26))
+		skOutline(b, 25, withAlpha(tk.Ink, 0.82), 1.9, skSeed("listen-play")+1.8)
+	}
 	pressPose(b)
 	b.Children(func() {
 		iconCol := ui.RGB(255, 255, 255)
@@ -1270,6 +1347,9 @@ func (a *App) listenStepButton(c *ui.Context, tk design.Palette, icon *ui.SVG, t
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
 	b.Label(tip)
 	smallTip(c, tk, b, tip)
+	if tk.Sketch {
+		skOutlineHover(b, 9, withAlpha(tk.Ink, 0.5), 1.45, skSeed(tip)+1.1, b.Hovered() || b.Pressed())
+	}
 	pressPose(b)
 	b.Children(func() {
 		ui.Icon(c, icon).FontSize(17).TextColor(tk.Muted)
@@ -1300,9 +1380,17 @@ func (a *App) listenLoadingCard(c *ui.Context, tk design.Palette, ink listenInk)
 				text(c, itoa(int(pct*100))+"%", design.SizeCaption, 600, tk.Faint)
 			}
 		})
-		ui.Box(c).FillWidth().Height(5).Radius(3).Background(tk.Well).Children(func() {
-			ui.Box(c).Height(5).Radius(3).WidthPercent(pct * 100).Background(ink.bright)
-		})
+		if tk.Sketch {
+			rail := skBarTrack(ui.Box(c).FillWidth().Height(6).Radius(3).Background(tk.Well), tk, 3, 3.4)
+			rail.Children(func() {
+				fill := skBarFill(ui.Box(c).Height(6).Radius(3).WidthPercent(pct*100).Background(ink.bright), tk, 3, 5.2)
+				_ = fill
+			})
+		} else {
+			ui.Box(c).FillWidth().Height(5).Radius(3).Background(tk.Well).Children(func() {
+				ui.Box(c).Height(5).Radius(3).WidthPercent(pct * 100).Background(ink.bright)
+			})
+		}
 		text(c, "下载一次后就会留在本机，下次打开不用再等。", design.SizeMicro, 400, tk.Faint)
 	})
 	c.After(80 * time.Millisecond)
@@ -1347,6 +1435,11 @@ func (a *App) listenLyrics(c *ui.Context, tk design.Palette, ink listenInk) {
 		Radius(design.RadiusCard).ClipInset(0, 0, 0, 0, design.RadiusCard).
 		Background(tk.Well).
 		TrackScroll(&a.listenLyricScroll)
+	if tk.Sketch {
+		// The sentence list is one sheet of paper: hand-drawn edge and a
+		// hard pencil shadow instead of the plain well.
+		scroll = skFrame(scroll, tk, design.RadiusCard)
+	}
 	var rows []ui.Rect
 	mode, fade := a.listenTextFade(c)
 	scroll.Children(func() {
@@ -1361,6 +1454,9 @@ func (a *App) listenLyrics(c *ui.Context, tk design.Palette, ink listenInk) {
 			if a.listenHiH > 0 {
 				hl := ui.Box(c).Absolute().Left(8).Right(8).Radius(8).
 					Background(ink.tint).PassThrough()
+				if tk.Sketch {
+					skOutline(hl, 8, withAlpha(ink.text(tk), 0.36), 1.4, 6.4)
+				}
 				top := hl.AnimateTo("hy", a.listenHiY, design.Settle)
 				h := hl.AnimateTo("hh", a.listenHiH, design.Settle)
 				hl.Top(top).Height(h)
@@ -1515,7 +1611,13 @@ func (a *App) listenLineBody(c *ui.Context, tk design.Palette, ink listenInk, li
 		return e.Blur(b).Opacity(o)
 	}
 
-	ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
+	body := ui.Column(c).Grow(1).Basis(0).Gap(2)
+	if tk.Sketch {
+		// In the sketch theme the first line sits a little higher so its
+		// visual mass lines up with the small time on its left.
+		body.Translate(0, -2)
+	}
+	body.Children(func() {
 		switch mode {
 		case listenTextBlur:
 			if en != "" {
@@ -2408,6 +2510,9 @@ func (a *App) listenOfflinePage(c *ui.Context, tk design.Palette) {
 					// between the volumes, at a glance.
 					bar := ui.Row(c).FillWidth().Height(8).Radius(4).
 						ClipInset(0, 0, 0, 0, 4).Background(tk.Well)
+					if tk.Sketch {
+						bar = skBarTrack(bar, tk, 4, 8.3)
+					}
 					bar.Children(func() {
 						for _, b := range listening.Books() {
 							bs := sp.Books[b.Number]
@@ -2415,9 +2520,12 @@ func (a *App) listenOfflinePage(c *ui.Context, tk design.Palette) {
 								continue
 							}
 							ink := listenColors(tk, b.Number)
-							ui.Box(c).Height(8).
+							seg := ui.Box(c).Height(8).
 								WidthPercent(float32(bs.Bytes) / float32(sp.Total) * 100).
 								Background(ink.bright)
+							if tk.Sketch {
+								seg = skBarFill(seg, tk, 4, 2.6+float32(b.Number)*1.3)
+							}
 						}
 					})
 				})
@@ -2446,9 +2554,12 @@ func (a *App) listenOfflineBook(c *ui.Context, tk design.Palette, b listening.Bo
 	box.Opacity(k).Translate(0, 10*(1-k)).Scale(1-0.015*(1-k), 1-0.015*(1-k))
 	box.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(14).Children(func() {
-			ui.Box(c).Width(46).Height(58).Radius(10).Shrink(0).Center().
-				Gradient(lighten(ink.deep, 0.10), darken(ink.deep, 0.16), 150).
-				Children(func() { text(c, itoa(b.Number), 20, 700, ui.RGB(255, 255, 255)) })
+			mini := ui.Box(c).Width(46).Height(58).Radius(10).Shrink(0).Center().
+				Gradient(lighten(ink.deep, 0.10), darken(ink.deep, 0.16), 150)
+			if tk.Sketch {
+				mini = skFrameStrong(mini, tk, 10)
+			}
+			mini.Children(func() { text(c, itoa(b.Number), 20, 700, ui.RGB(255, 255, 255)) })
 			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
 				text(c, "第 "+itoa(b.Number)+" 册 · "+b.Title, design.SizeBody, 600, tk.Text)
 				sub := itoa(bs.Count) + " / " + itoa(len(b.Lessons)) + " 课"

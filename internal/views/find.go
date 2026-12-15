@@ -88,6 +88,7 @@ func (a *App) refreshFind() {
 	a.findSel = 0
 	a.findRun++
 	a.findCopiedAt = time.Time{}
+	a.findCopied = nil
 	a.findTypedAt = time.Now()
 	a.findResultAt = a.findTypedAt
 	a.clearFindWeb()
@@ -469,17 +470,28 @@ func (a *App) findWebView(c *ui.Context, tk design.Palette, q string) {
 			// the one line a learner is reading is not a summary of it.
 			// The phonetic and the two voices sit on their own row under
 			// the spelling, so neither pushes the other off the panel.
-			ui.Column(c).FillWidth().Gap(4).Children(func() {
-				text(c, res.Word, design.SizeTitle, 700, tk.Text).LineHeight(1.2)
-				if res.Phonetic != "" || res.Word != "" && !res.Sentence {
-					ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
-						if res.Phonetic != "" {
-							text(c, res.Phonetic, design.SizeCaption, 400, tk.Faint)
-						}
-						if res.Word != "" && !res.Sentence {
-							a.findVoiceButtons(c, tk, res.Word)
-						}
-					})
+			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(8).Children(func() {
+				ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
+					text(c, res.Word, design.SizeTitle, 700, tk.Text).LineHeight(1.2)
+					if res.Phonetic != "" || res.Word != "" && !res.Sentence {
+						ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
+							if res.Phonetic != "" {
+								text(c, res.Phonetic, design.SizeCaption, 400, tk.Faint)
+							}
+							if res.Word != "" && !res.Sentence {
+								a.findVoiceButtons(c, tk, res.Word)
+							}
+						})
+					}
+				})
+				if strings.TrimSpace(res.Word) != "" {
+					val := res.Word
+					if translated != "" && !sameAsWord {
+						val += "\n" + translated
+					} else if strings.TrimSpace(res.ZH) != "" {
+						val += "\n" + res.ZH
+					}
+					a.findCopyButton(c, tk, val)
 				}
 			})
 
@@ -621,43 +633,148 @@ func (a *App) findVoiceButtons(c *ui.Context, tk design.Palette, word string) {
 //
 // The copy control is an icon button with its word beside it: the icon is
 // what the eye finds, the word confirms what it did, and it is drawn in the
-// same hand as every other quiet control in every theme.
+// same hand as every other quiet control in every theme. Its two states —
+// 复制 and 已复制 — cross-fade through a spring, so the change reads as a
+// small acknowledgement rather than a swapped label.
 func (a *App) findCopyButton(c *ui.Context, tk design.Palette, value string) {
-	copied := !a.findCopiedAt.IsZero() && time.Since(a.findCopiedAt) < 1400*time.Millisecond
-	label, icon := "复制", lucide.Copy()
-	fg, bg := tk.Muted, tk.Well
-	if copied {
-		label, icon = "已复制", lucide.Check()
-		fg, bg = tk.Success, tk.SuccessTint
+	a.copyButton(c, tk, value, false)
+}
+
+// findCopyIcon is the compact copy control for a match row: the same two
+// states and the same spring, without the word beside the icon.
+func (a *App) findCopyIcon(c *ui.Context, tk design.Palette, value string) {
+	a.copyButton(c, tk, value, true)
+}
+
+func (a *App) copyButton(c *ui.Context, tk design.Palette, value string, compact bool) {
+	if strings.TrimSpace(value) == "" {
+		return
 	}
-	b := ui.ButtonBase(c).Key("find-copy").Height(28).PaddingX(9).Radius(14).
-		Row().AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer)
-	b.Label(label)
+	k, active := a.copyProgress(c, value)
+	raw := k
+	k = clamp01(k)
+	baseBg, baseFg := tk.Well, tk.Muted
+	if compact {
+		baseBg = ui.Transparent
+	}
+	b := ui.ButtonBase(c).Key("findcopy:" + value).Height(28).Radius(14).
+		Row().AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Cursor(ui.CursorPointer)
+	b.Label("复制")
+	if compact {
+		b.Width(28).PaddingX(0)
+	} else {
+		b.Width(72).PaddingX(0)
+	}
 	hot := b.Hovered() || b.Pressed()
-	if hot && !copied {
-		bg = hoverWash(tk)
-	}
-	b.Background(b.AnimateColor("bg", bg, design.Cross))
-	if tk.Sketch {
-		line := withAlpha(tk.Ink, 0.55)
-		if copied {
-			line = withAlpha(tk.Success, 0.8)
+	if hot && k < 0.5 {
+		baseBg = hoverWash(tk)
+		if compact {
+			baseBg = withAlpha(tk.Ink, 0.06)
 		}
+	}
+	fg := mixColor(baseFg, tk.Success, k)
+	bg := mixColor(baseBg, tk.SuccessTint, k)
+	b.Background(bg)
+	if tk.Sketch {
+		line := mixColor(withAlpha(tk.Ink, 0.55), withAlpha(tk.Success, 0.8), k)
 		b.Shadow(1.5, 2, 0, 0, ui.RGBA(43, 43, 43, 0.14))
+		seed := skSeed("find-copy:" + value)
 		b.Draw(func(p *ui.Painter, r ui.Rect) {
-			skStrokeOutline(p, r, 13, line, 1.4, skSeed("find-copy")+2.2)
+			skStrokeOutline(p, r, 13, line, 1.4, seed+2.2)
 		})
 	}
 	pressPose(b)
 	b.Children(func() {
-		ui.Icon(c, icon).FontSize(12).TextColor(b.AnimateColor("fg", fg, design.Cross))
-		text(c, label, design.SizeMicro, 600, b.AnimateColor("fg", fg, design.Cross))
+		stage := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
+		stage.Children(func() {
+			// The outgoing state: 复制, fading down and shrinking away.
+			if !active || k < 0.999 {
+				out := ui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+					AlignItems(ui.Center).Justify(ui.Center).Gap(5).
+					Opacity(clamp01(1-k)).Scale(1-0.14*k, 1-0.14*k)
+				out.Children(func() {
+					if compact {
+						ui.Icon(c, lucide.Copy()).FontSize(12).TextColor(fg)
+					} else {
+						ui.Icon(c, lucide.Copy()).FontSize(12).TextColor(fg)
+						text(c, "复制", design.SizeMicro, 600, fg)
+					}
+				})
+			}
+			// The incoming state: 已复制, popping up on the spring.
+			if active {
+				in := ui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+					AlignItems(ui.Center).Justify(ui.Center).Gap(5).
+					Opacity(k).Scale(0.72+0.28*raw, 0.72+0.28*raw)
+				in.Children(func() {
+					if compact {
+						ui.Icon(c, lucide.Check()).FontSize(12).TextColor(fg)
+					} else {
+						ui.Icon(c, lucide.Check()).FontSize(12).TextColor(fg)
+						text(c, "已复制", design.SizeMicro, 600, fg)
+					}
+				})
+			}
+		})
 	})
 	if b.Clicked() {
 		c.WriteClipboard(value)
-		a.findCopiedAt = time.Now()
+		now := time.Now()
+		if a.findCopied == nil {
+			a.findCopied = map[string]time.Time{}
+		}
+		a.findCopied[value] = now
+		a.findCopiedAt = now
 		c.Invalidate()
 		c.After(1400 * time.Millisecond)
+	}
+}
+
+// copyProgress is how far a copy control has turned into 已复制: 0 while it
+// is 复制, springing to 1 on a click, holding, and easing back after a
+// moment. active says whether its second state is drawn at all.
+func (a *App) copyProgress(c *ui.Context, value string) (k float32, active bool) {
+	copiedAt := a.findCopied[value]
+	if copiedAt.IsZero() {
+		return 0, false
+	}
+	const hold = 1400 * time.Millisecond
+	elapsed := time.Since(copiedAt)
+	if elapsed < hold {
+		k = design.SpringIn(copiedAt, 0.34, 0.78)
+		if !design.SettledSpring(copiedAt, 0.34, 0.78) {
+			c.AnimationFrame()
+		}
+		return k, true
+	}
+	backAt := copiedAt.Add(hold)
+	back := design.SpringIn(backAt, 0.34, 0.78)
+	if !design.SettledSpring(backAt, 0.34, 0.78) {
+		c.AnimationFrame()
+	}
+	if back >= 0.999 {
+		return 0, false
+	}
+	return 1 - back, true
+}
+
+// mixColor blends two colors in sRGB as t goes from 0 (a) to 1 (b).
+func mixColor(a, b ui.Color, t float32) ui.Color {
+	t = clamp01(t)
+	if t <= 0 {
+		return a
+	}
+	if t >= 1 {
+		return b
+	}
+	mix := func(x, y uint8) uint8 {
+		return uint8(float32(x) + (float32(y)-float32(x))*t + 0.5)
+	}
+	return ui.Color{
+		R: mix(a.R, b.R),
+		G: mix(a.G, b.G),
+		B: mix(a.B, b.B),
+		A: mix(a.A, b.A),
 	}
 }
 
@@ -721,8 +838,12 @@ func (a *App) findDetail(c *ui.Context, tk design.Palette, w domain.Word) {
 					a.findVoiceButtons(c, tk, w.EN)
 				})
 			})
-			if strings.TrimSpace(w.ZH) != "" {
-				a.findCopyButton(c, tk, w.EN+"\n"+w.ZH)
+			if strings.TrimSpace(w.EN) != "" {
+				val := w.EN
+				if strings.TrimSpace(w.ZH) != "" {
+					val += "\n" + w.ZH
+				}
+				a.findCopyButton(c, tk, val)
 			}
 		})
 
@@ -792,6 +913,13 @@ func (a *App) findRow(c *ui.Context, tk design.Palette, w domain.Word, slot, i i
 		})
 		if w.POS != "" {
 			text(c, w.POS, design.SizeMicro, 400, tk.Faint)
+		}
+		if compact := w.EN; strings.TrimSpace(compact) != "" {
+			val := w.EN
+			if strings.TrimSpace(w.ZH) != "" {
+				val += "\n" + w.ZH
+			}
+			a.findCopyIcon(c, tk, val)
 		}
 	})
 	if row.Clicked() {

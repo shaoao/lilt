@@ -253,6 +253,11 @@ func (a *App) listenWordsPanel(c *ui.Context, tk design.Palette) {
 		if !tk.Dark {
 			outer.Shadow(0, 12, 32, -10, ui.RGBA(0, 0, 0, 0.20))
 		}
+		if tk.Sketch {
+			// The word drawer is a pinned sheet too: wobbly double edge,
+			// hard pencil shadow, no soft blur.
+			outer = skFrame(outer, tk, 16)
+		}
 	}
 	if k == 0 {
 		return
@@ -304,6 +309,13 @@ func (a *App) listenLevelChips(c *ui.Context, tk design.Palette) {
 				bg = hoverFill(tk)
 			}
 			b.Background(b.AnimateColor("bg", bg, design.Cross))
+			if tk.Sketch {
+				col := withAlpha(tk.Ink, 0.32)
+				if on {
+					col = withAlpha(levelColor(tk, lv), 0.72)
+				}
+				skOutline(b, 12, col, 1.35, skSeed(levelName(lv))+float32(lv)*1.7+2.2)
+			}
 			pressPose(b)
 			b.Label(levelName(lv))
 			b.Children(func() {
@@ -375,6 +387,9 @@ func (a *App) listenWordsList(c *ui.Context, tk design.Palette, groups []listenW
 func (a *App) listenWordTile(c *ui.Context, tk design.Palette, w listenWordCard) {
 	box := ui.Column(c).FillWidth().Padding(10, 11).Radius(10).Gap(3).
 		Background(tk.Well)
+	if tk.Sketch {
+		box = skFrame(box, tk, 10)
+	}
 	box.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(5).Children(func() {
 			text(c, w.Word, design.SizeCallout, 650, tk.Text)

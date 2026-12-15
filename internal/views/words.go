@@ -52,8 +52,10 @@ func (a *App) wordsPage(c *ui.Context, tk design.Palette) {
 			// how many words "these" are.
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 				// The field carries its own clear button.
-				ui.SearchField(c, &a.wordsQuery).Grow(1).Height(36).
+				search := ui.SearchField(c, &a.wordsQuery).Grow(1).Height(36).
 					Placeholder("搜索单词或中文").Label("搜索学过的词")
+				search = skSearchField(search, tk)
+				_ = search
 			})
 
 			a.wordsFilters(c, tk, now, all)
@@ -193,6 +195,18 @@ func (a *App) wordsFilters(c *ui.Context, tk design.Palette, now time.Time, all 
 				bg = design.StageTint(tk.Dark, i-1)
 			}
 			ch.Background(ch.AnimateColor("bg", bg, design.Cross))
+			if tk.Sketch {
+				if active {
+					ch.Shadow(1.5, 2, 0, 0, ui.RGBA(43, 43, 43, 0.2))
+					skOutline(ch, 8, withAlpha(tk.Ink, 0.82), 1.55, skSeed(b.name)+3.1)
+				} else {
+					col := withAlpha(tk.Ink, 0.32)
+					if i >= 1 && i <= 4 {
+						col = withAlpha(design.StageColor(tk.Dark, i-1), 0.55)
+					}
+					skOutline(ch, 8, col, 1.3, skSeed(b.name)+3.1)
+				}
+			}
 			ch.Children(func() {
 				stage := i - 1
 				if i >= 1 && i <= 4 {
@@ -277,10 +291,21 @@ func (a *App) wordRow(c *ui.Context, tk design.Palette, id string, now time.Time
 			})
 
 			s := cw.Strength()
-			track := ui.Box(c).Width(48).Height(4).Radius(2).Background(tk.Well)
+			th := float32(4)
+			if tk.Sketch {
+				th = 6
+			}
+			track := ui.Box(c).Width(48).Height(th).Radius(th / 2).Background(tk.Well)
+			if tk.Sketch {
+				track = skBarTrack(track, tk, 3, skSeed(id)+5.7)
+			}
 			track.Children(func() {
-				ui.Box(c).Height(4).Radius(2).Width(max(2, 48*s)).
+				fill := ui.Box(c).Height(th).Radius(th / 2).Width(max(2, 48*s)).
 					Background(design.StageColor(tk.Dark, stage))
+				if tk.Sketch {
+					fill = skBarFill(fill, tk, 3, 3.9)
+				}
+				_ = fill
 			})
 
 			if open {

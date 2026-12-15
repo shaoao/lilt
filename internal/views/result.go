@@ -99,12 +99,15 @@ func (a *App) resultView(c *ui.Context, tk design.Palette) {
 						ui.Row(c).Wrap().Gap(6).Children(func() {
 							for _, id := range r.NewWords {
 								w := domain.MustWord(id)
-								ui.Row(c).Height(28).PaddingX(10).Radius(8).
-									AlignItems(ui.Center).Gap(6).Background(tk.Well).
-									Children(func() {
-										text(c, w.EN, design.SizeCaption, 600, tk.Text)
-										text(c, w.ZH, design.SizeCaption, 400, tk.Faint)
-									})
+								wc := ui.Row(c).Height(28).PaddingX(10).Radius(8).
+									AlignItems(ui.Center).Gap(6).Background(tk.Well)
+								if tk.Sketch {
+									skOutline(wc, 8, withAlpha(tk.Ink, 0.36), 1.3, skSeed(w.EN)+2.4)
+								}
+								wc.Children(func() {
+									text(c, w.EN, design.SizeCaption, 600, tk.Text)
+									text(c, w.ZH, design.SizeCaption, 400, tk.Faint)
+								})
 							}
 						})
 					})
@@ -142,6 +145,9 @@ func (a *App) jumpNote(c *ui.Context, tk design.Palette, r *Result) {
 	}
 	band := ui.Row(c).FillWidth().Padding(14).Radius(14).Gap(10).
 		AlignItems(ui.Center).Background(bg)
+	if tk.Sketch {
+		band = skFrame(band, tk, 13)
+	}
 	design.Enter(c, band, "jumpnote", ui.Pose{Y: 14, Fade: 1, Scale: 0.97}, design.Thrown)
 	band.Children(func() {
 		ui.Icon(c, icon).FontSize(16).TextColor(fg)
@@ -154,6 +160,9 @@ func (a *App) jumpNote(c *ui.Context, tk design.Palette, r *Result) {
 func (a *App) levelUp(c *ui.Context, tk design.Palette, r *Result) {
 	band := ui.Row(c).FillWidth().Padding(14).Radius(14).Gap(10).
 		AlignItems(ui.Center).Justify(ui.Center).Background(tk.SuccessTint)
+	if tk.Sketch {
+		band = skFrame(band, tk, 13)
+	}
 	design.Enter(c, band, "levelup", ui.Pose{Y: 18, Fade: 1, Scale: 0.96}, design.Thrown)
 	band.Children(func() {
 		ui.Icon(c, lucide.TrendingUp()).FontSize(17).TextColor(tk.Success)
@@ -190,15 +199,26 @@ func (a *App) streakCard(c *ui.Context, tk design.Palette) {
 		// One track, filled by the days walked towards the next rung.
 		// Segments would be prettier and would say less: what matters is
 		// how much of the way is behind you.
-		track := ui.Box(c).FillWidth().Height(5).Radius(3).Background(tk.Well).
+		th := float32(5)
+		if tk.Sketch {
+			th = 7
+		}
+		track := ui.Box(c).FillWidth().Height(th).Radius(th / 2).Background(tk.Well).
 			Clip()
+		if tk.Sketch {
+			track = skBarTrack(track, tk, 3.5, 4.4)
+		}
 		share := float32(1)
 		if next.Days > 0 {
 			share = float32(streak) / float32(next.Days)
 		}
 		share = min(1, max(0, share))
 		track.Children(func() {
-			ui.Box(c).Height(5).Radius(3).WidthPercent(share * 100).Background(tk.Ink)
+			fill := ui.Box(c).Height(th).Radius(th / 2).WidthPercent(share * 100).Background(tk.Ink)
+			if tk.Sketch {
+				fill = skBarFill(fill, tk, 3.5, 6.1)
+			}
+			_ = fill
 		})
 
 		line := "走完 " + itoa(domain.StreakGoals[0].Days) + " 天就有第一个名字。"
@@ -253,8 +273,12 @@ func (a *App) practiceCard(c *ui.Context, tk design.Palette, r *Result) {
 				}
 				w := domain.MustWord(id)
 				stage := a.Prog.Card(id).Stage(now)
-				ui.Row(c).Height(28).PaddingX(10).Radius(8).
-					AlignItems(ui.Center).Gap(6).Background(tk.Well).Children(func() {
+				wrongChip := ui.Row(c).Height(28).PaddingX(10).Radius(8).
+					AlignItems(ui.Center).Gap(6).Background(tk.Well)
+				if tk.Sketch {
+					skOutline(wrongChip, 8, withAlpha(tk.Ink, 0.36), 1.3, skSeed(w.EN)+3.6)
+				}
+				wrongChip.Children(func() {
 					text(c, w.EN, design.SizeCaption, 600, tk.Text)
 					text(c, domain.StageNames[stage], design.SizeMicro, 500, tk.Faint)
 				})

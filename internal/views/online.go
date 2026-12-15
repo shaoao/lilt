@@ -363,7 +363,11 @@ func (a *App) onlineHead(c *ui.Context, tk design.Palette) {
 	}
 	ui.Column(c).Shrink(0).Padding(20, 20, 8, 20).Gap(12).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-			ui.Box(c).Size(34, 34).Radius(11).Center().Background(tk.Well).Children(func() {
+			icon := ui.Box(c).Size(34, 34).Radius(11).Center().Background(tk.Well)
+			if tk.Sketch {
+				skOutline(icon, 10, withAlpha(tk.Ink, 0.45), 1.35, 3.8)
+			}
+			icon.Children(func() {
 				ui.Icon(c, lucide.Globe()).FontSize(17).TextColor(tk.Text)
 			})
 			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
@@ -378,8 +382,10 @@ func (a *App) onlineHead(c *ui.Context, tk design.Palette) {
 		})
 
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-			ui.SearchField(c, &a.onlineQuery).Grow(1).Height(36).
+			search := ui.SearchField(c, &a.onlineQuery).Grow(1).Height(36).
 				Placeholder("搜索词书、考试或标签").Label("搜索在线词库")
+			search = skSearchField(search, tk)
+			_ = search
 		})
 
 		// The categories arrive in the index's own order, which is the order
@@ -406,6 +412,14 @@ func (a *App) onlineHead(c *ui.Context, tk design.Palette) {
 					bg = hoverWash(tk)
 				}
 				b.Background(b.AnimateColor("bg", bg, design.Cross))
+				if tk.Sketch {
+					if sel {
+						b.Shadow(1.5, 2, 0, 0, ui.RGBA(43, 43, 43, 0.2))
+						skOutline(b, 13, withAlpha(tk.Ink, 0.82), 1.55, skSeed(label)+2.9)
+					} else {
+						skOutline(b, 13, withAlpha(tk.Ink, 0.32), 1.3, skSeed(label)+2.9)
+					}
+				}
 				pressPose(b)
 				b.Children(func() {
 					text(c, label, design.SizeMicro, weight, fg)
@@ -457,6 +471,9 @@ func (a *App) onlineRefreshButton(c *ui.Context, tk design.Palette) {
 		bg = hoverFill(tk)
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	if tk.Sketch {
+		skOutlineHover(b, 8, withAlpha(tk.Ink, 0.45), 1.35, 4.2, b.Hovered() || b.Pressed())
+	}
 	pressPose(b)
 	b.Label("刷新在线词库")
 	smallTip(c, tk, b, "刷新书单")
@@ -492,6 +509,9 @@ func (a *App) onlineFilterButton(c *ui.Context, tk design.Palette) (ui.Element, 
 		bg = hoverWash(tk)
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	if tk.Sketch {
+		skOutline(b, 13, withAlpha(tk.Ink, 0.34), 1.3, 5.1)
+	}
 	pressPose(b)
 	b.Children(func() {
 		ui.Icon(c, lucide.ListFilter()).FontSize(12).TextColor(fg)
@@ -593,7 +613,11 @@ func (a *App) onlineManageHead(c *ui.Context, tk design.Palette) {
 	ui.Column(c).Shrink(0).Padding(20, 20, 8, 20).Children(func() {
 		row := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10)
 		row.Children(func() {
-			ui.Box(c).Size(34, 34).Radius(11).Center().Background(tk.Well).Children(func() {
+			icon := ui.Box(c).Size(34, 34).Radius(11).Center().Background(tk.Well)
+			if tk.Sketch {
+				skOutline(icon, 10, withAlpha(tk.Ink, 0.45), 1.35, 5.6)
+			}
+			icon.Children(func() {
 				ui.Icon(c, lucide.Library()).FontSize(17).TextColor(tk.Text)
 			})
 			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
@@ -706,6 +730,9 @@ func (a *App) manageTabs(c *ui.Context, tk design.Palette, studying, downloaded 
 	labels := []string{"正在学 " + itoa(studying), "已下载 " + itoa(downloaded)}
 	ui.Row(c).FillWidth().Padding(16, 12, 8, 16).Children(func() {
 		bar := ui.Row(c).FillWidth().Padding(3).Radius(10).Background(tk.Well).Gap(3)
+		if tk.Sketch {
+			skOutline(bar, 9, withAlpha(tk.Ink, 0.42), 1.35, 6.3)
+		}
 		bar.Children(func() {
 			for i, label := range labels {
 				sel := a.onlineManageTab == i
@@ -723,6 +750,10 @@ func (a *App) manageTabs(c *ui.Context, tk design.Palette, studying, downloaded 
 					b.Background(b.AnimateColor("bg", bg, design.Cross))
 					if !tk.Dark {
 						b.Shadow(0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.10))
+					}
+					if tk.Sketch {
+						b.Shadow(1.5, 2, 0, 0, ui.RGBA(43, 43, 43, 0.16))
+						skOutline(b, 7, withAlpha(tk.Ink, 0.66), 1.4, skSeed(label)+2.0)
 					}
 				} else {
 					b.Background(b.AnimateColor("bg", ui.Transparent, design.Cross))
@@ -781,7 +812,11 @@ func (a *App) onlineManageRow(c *ui.Context, tk design.Palette, b online.Book) {
 		if studying {
 			tileBg, tileFg = tk.Accent, tk.AccentText
 		}
-		ui.Box(c).Size(38, 38).Radius(11).Center().Shrink(0).Background(tileBg).Children(func() {
+		mtile := ui.Box(c).Size(38, 38).Radius(11).Center().Shrink(0).Background(tileBg)
+		if tk.Sketch {
+			skOutline(mtile, 10, withAlpha(tk.Ink, 0.45), 1.35, skSeed(b.ID)+2.5)
+		}
+		mtile.Children(func() {
 			text(c, initial(b.Name), 14, 700, tileFg)
 		})
 
@@ -1057,6 +1092,9 @@ func bestTag(tags []string) string {
 func (a *App) onlineRow(c *ui.Context, tk design.Palette, b online.Book) {
 	row := ui.Row(c).Key("ob"+b.ID).FillWidth().Height(onlineRowHeight).
 		Padding(0, 10).Gap(12).AlignItems(ui.Center).Radius(12)
+	if tk.Sketch {
+		row = skFrame(row, tk, 12)
+	}
 	if row.Hovered() {
 		row.Background(tk.Well)
 	}
@@ -1209,10 +1247,13 @@ func (a *App) onlineSpine(c *ui.Context, tk design.Palette, b online.Book,
 	}
 	ui.Box(c).Size(48, 48).Center().Shrink(0).Children(func() {
 		inside := func() {
-			ui.Box(c).Size(40, 40).Radius(11).Center().Background(tile).
-				Children(func() {
-					text(c, initial(b.Name), 15, 700, tk.Text)
-				})
+			sp := ui.Box(c).Size(40, 40).Radius(11).Center().Background(tile)
+			if tk.Sketch {
+				skOutline(sp, 10, withAlpha(tk.Ink, 0.45), 1.35, skSeed(b.ID)+3.3)
+			}
+			sp.Children(func() {
+				text(c, initial(b.Name), 15, 700, tk.Text)
+			})
 		}
 		if downloading {
 			r := ring(c, tk, proportion, 48, 2.5)
@@ -1244,7 +1285,11 @@ func (a *App) onlinePreviewHead(c *ui.Context, tk design.Palette) {
 	ui.Column(c).Shrink(0).Padding(20, 20, 8, 20).Gap(12).Children(func() {
 		row := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10)
 		row.Children(func() {
-			ui.Box(c).Size(34, 34).Radius(11).Center().Background(tk.Well).Children(func() {
+			ptile := ui.Box(c).Size(34, 34).Radius(11).Center().Background(tk.Well)
+			if tk.Sketch {
+				skOutline(ptile, 10, withAlpha(tk.Ink, 0.45), 1.35, 7.4)
+			}
+			ptile.Children(func() {
 				text(c, initial(a.onlinePreviewName), 14, 700, tk.Text)
 			})
 			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
@@ -1257,8 +1302,10 @@ func (a *App) onlinePreviewHead(c *ui.Context, tk design.Palette) {
 				text(c, line, design.SizeCaption, 400, tk.Faint)
 			})
 		})
-		ui.SearchField(c, &a.onlinePreviewQ).Height(36).
+		ps := ui.SearchField(c, &a.onlinePreviewQ).Height(36).
 			Placeholder("在这本书里找词").Label("搜索这本书的词")
+		ps = skSearchField(ps, tk)
+		_ = ps
 	})
 }
 
@@ -1459,6 +1506,13 @@ func (a *App) onlineFilterSheet(c *ui.Context, tk design.Palette, x, y, w, h flo
 									bg = tk.Raised
 								}
 								b.Background(b.AnimateColor("bg", bg, design.Cross))
+								if tk.Sketch {
+									col := withAlpha(tk.Ink, 0.32)
+									if sel {
+										col = withAlpha(tk.Ink, 0.82)
+									}
+									skOutline(b, 12, col, 1.3, skSeed(t.Name)+1.8)
+								}
 								pressPose(b)
 								b.Children(func() {
 									text(c, t.Name, design.SizeMicro, 600, fg)
@@ -1604,6 +1658,14 @@ func miniButton(c *ui.Context, tk design.Palette, key, label string, solid bool,
 		bg = tk.Raised
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	if tk.Sketch {
+		if solid {
+			b.Shadow(1.5, 2, 0, 0, ui.RGBA(43, 43, 43, 0.22))
+			skOutline(b, 9, withAlpha(tk.Ink, 0.82), 1.55, skSeed(key)+2.4)
+		} else {
+			skOutline(b, 9, withAlpha(tk.Ink, 0.34), 1.3, skSeed(key)+2.4)
+		}
+	}
 	pressPose(b)
 	b.Children(func() {
 		text(c, label, 12, 600, fg)
@@ -1620,6 +1682,9 @@ func miniIcon(c *ui.Context, tk design.Palette, key string, icon *ui.SVG, h floa
 		bg = tk.Raised
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	if tk.Sketch {
+		skOutlineHover(b, 9, withAlpha(tk.Ink, 0.48), 1.4, skSeed(key)+1.7, b.Hovered() || b.Pressed())
+	}
 	pressPose(b)
 	b.Children(func() {
 		ui.Icon(c, icon).FontSize(14).TextColor(tk.Muted)
