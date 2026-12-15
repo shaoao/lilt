@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
@@ -118,7 +119,7 @@ func (a *App) typingShelf(c *ui.Context, tk design.Palette) {
 		ui.Column(c).FillWidth().MaxWidth(860).PaddingX(28).PaddingTop(24).PaddingBottom(64).
 			Gap(20).AlignSelf(ui.Center).Children(func() {
 			ui.Column(c).Gap(4).Children(func() {
-				text(c, "打字", design.SizeTitle, 700, tk.Text)
+				sketchPageTitle(c, tk, "打字", sketchPencil, 50, 19, -4)
 				text(c, "把认识的词，用键盘写出来。", design.SizeCallout, 400, tk.Muted)
 			})
 
@@ -345,8 +346,12 @@ func (a *App) typingBookPanel(c *ui.Context, tk design.Palette) {
 		a.typingBookOpen = false
 		return
 	}
+	// The page behind is frosted, on a layer of its own so the panel
+	// stacks after it and keeps its paper: a blur paints over everything
+	// painted before it.
 	ui.Overlay(c, func() {
 		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
+		back.Material(glass.Blur{Radius: 18})
 		back.OnClick(func() { a.closeTypingBooks(c) })
 	})
 	ui.Overlay(c, func() {
@@ -357,7 +362,7 @@ func (a *App) typingBookPanel(c *ui.Context, tk design.Palette) {
 		y := max(48, (winH-h)/2-10)
 		k := windowIn(a.typingBookAt, time.Time{}, false)
 		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(w).Height(h).
-			Radius(20).Modal()
+			Radius(design.RadiusPanel).Modal()
 		panel.OnClick(func() {})
 		panel.Transition(design.ExitTransition(design.CardPose))
 		windowSurface(c, tk, panel, k)
@@ -371,8 +376,14 @@ func (a *App) typingBookPanel(c *ui.Context, tk design.Palette) {
 							a.closeTypingBooks(c)
 						}
 					})
-					ui.SearchField(c, &a.typingBookQuery).FillWidth().Height(38).
+					fk := design.SpringIn(a.typingBookAt, 0.42, 0.66)
+					if !design.SettledSpring(a.typingBookAt, 0.42, 0.66) {
+						c.AnimationFrame()
+					}
+					search := ui.SearchField(c, &a.typingBookQuery).FillWidth().Height(40).Radius(13).
 						Placeholder("搜索词库").Label("搜索词库")
+					search = skField(search, tk, 13)
+					search.Scale(0.94+0.06*fk, 0.94+0.06*fk).Translate(0, 5*(1-fk))
 					ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
 						TrackScroll(&a.typingBookScroll).Children(func() {
 						ui.Column(c).FillWidth().Gap(4).Children(func() {
@@ -883,6 +894,11 @@ func (a *App) typingTarget(c *ui.Context, tk design.Palette, answer string, size
 					// a cut: the colour snaps into place and the letter the
 					// hands are on swells a touch, then settles.
 					el := a.latinText(c, string(ch), size, 600, col)
+					if tk.Sketch && a.Prog.Settings.TypingFontLatin == "" {
+						// The sketch theme writes the word to be typed in
+						// the same hand as the rest of its headings.
+						el.Font("Bradley Hand")
+					}
 					el.TextColor(el.AnimateColor("ink", col, typingSpring))
 					cur := float32(1)
 					if pos == len(typed) {
@@ -1077,6 +1093,9 @@ func (a *App) typingNeighbour(c *ui.Context, tk design.Palette, idx int, prev bo
 		bg = tk.Well
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	if tk.Sketch {
+		skOutline(b, 11, withAlpha(tk.Ink, 0.2), 1.2, skSeed(itoa(idx))+2.2)
+	}
 	b.Label(pickTernary("上一个词", "下一个词", prev))
 	pressPose(b)
 	// The two cards dissolve with the prompt, so the whole band changes as
@@ -1155,9 +1174,27 @@ func shortMeaning(s string) string {
 // under the word, a little above the bottom edge, where a hand resting on the
 // keyboard can see it without leaving the word.
 func (a *App) typingTrack(c *ui.Context, tk design.Palette, total int) {
+	frac := float32(a.typingIdx) / float32(max(total, 1))
+	if tk.Sketch {
+		// A pencil-ruled track with a terracotta marker stroke inside it.
+		track := ui.Box(c).FillWidth().Height(7).Radius(3.5).Shrink(0).
+			Background(tk.Well).Clip()
+		anim := track.AnimateTo("frac", frac*100, typingSpring)
+		track.Children(func() {
+			ui.Box(c).Height(7).Radius(3.5).WidthPercent(anim).Background(tk.Accent)
+		})
+		track.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if r.W < 12 {
+				return
+			}
+			rr := ui.Rect{X: r.X + 0.8, Y: r.Y + 0.9, W: r.W - 1.6, H: r.H - 1.8}
+			p.StrokePath(skWobbleRect(rr, 3, 0.65, 6.1), 1.35, withAlpha(tk.Ink, 0.58))
+			skHatch(p, rr, 3, 5.8, withAlpha(tk.Ink, 0.12), 3.7)
+		})
+		return
+	}
 	track := ui.Box(c).FillWidth().Height(3).Radius(2).Shrink(0).
 		Background(withAlpha(tk.Text, 0.09))
-	frac := float32(a.typingIdx) / float32(max(total, 1))
 	anim := track.AnimateTo("frac", frac*100, typingSpring)
 	track.Children(func() {
 		ui.Box(c).Height(3).Radius(2).WidthPercent(anim).Background(tk.Accent)
@@ -1223,8 +1260,17 @@ func (a *App) typingResult(c *ui.Context, tk design.Palette) {
 			design.Enter(c, head, "tres-head", ui.Pose{Y: 8, Fade: 1}, design.Thrown)
 			head.Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-					text(c, "这一组打完了", design.SizeTitle, 700, tk.Text)
+					if tk.Sketch {
+						ui.Image(c, sketchStar).Size(24, 24).TextColor(tk.Warm).Rotate(-10).IgnoreInput(true)
+					}
+					done := text(c, "这一组打完了", design.SizeTitle, 700, tk.Text)
+					if tk.Sketch {
+						done = done.Font("Bradley Hand")
+					}
 					ui.Spacer(c).Grow(1)
+					if tk.Sketch {
+						ui.Image(c, sketchSpark).Size(18, 18).TextColor(tk.Accent).Rotate(8).IgnoreInput(true)
+					}
 					pill(c, tk, ticketMotto(a.typingRunWPM), lucide.Sparkles(), tk.Warm, tk.WarmTint)
 				})
 				text(c, typingModeTitles[a.typingMode]+" · "+typingSourceTitles[a.typingSource],
@@ -1245,6 +1291,9 @@ func (a *App) typingResult(c *ui.Context, tk design.Palette) {
 						}
 					}
 					num := text(c, itoa(int(math.Round(shown))), design.SizeDisplay, 700, tk.Text)
+					if tk.Sketch {
+						num = num.Font("Bradley Hand")
+					}
 					if !design.Still() {
 						pop := num.Keyframes("pop", []ui.Keyframe{
 							{Value: 0.8},
@@ -1320,6 +1369,9 @@ func (a *App) typingResult(c *ui.Context, tk design.Palette) {
 func (a *App) typingResultStat(c *ui.Context, tk design.Palette, label, value string, slot int) {
 	box := ui.Column(c).Grow(1).Basis(0).Padding(14).Radius(12).Gap(2).
 		Background(tk.Well)
+	if tk.Sketch {
+		skOutline(box, 11, withAlpha(tk.Ink, 0.34), 1.3, skSeed(label)+1.1)
+	}
 	stagger(box, a.typingResultRun, slot)
 	box.Children(func() {
 		text(c, label, design.SizeMicro, 500, tk.Faint)
@@ -1327,59 +1379,24 @@ func (a *App) typingResultStat(c *ui.Context, tk design.Palette, label, value st
 	})
 }
 
-// typingBurst throws a small ring of paper dots from the middle of the page
-// when the result lands. It lasts about a second, is skipped entirely for a
-// still capture, and stops asking for frames the moment it is over.
+// typingBurst throws a handful of torn paper scraps into the air when the
+// result lands. Everything is painted by one callback on one surface: a
+// scrap is a polygon, not an element with a keyframe of its own, so sixty of
+// them cost no layout and no style work per frame and the burst leaves as
+// smoothly as it arrived. A still capture skips it entirely.
 func (a *App) typingBurst(c *ui.Context, tk design.Palette) {
-	if design.Still() || a.typingResultAt.IsZero() {
+	if design.Still() || a.typingResultAt.IsZero() || len(a.burstPieces) == 0 {
 		return
 	}
-	const dur = 1050 * time.Millisecond
-	if time.Since(a.typingResultAt) > dur {
+	if time.Since(a.typingResultAt) >= confettiDur {
 		return
 	}
 	c.AnimationFrame()
-	winW, _ := c.Size()
-	cx, cy := float32(winW)/2, float32(250)
 	ui.Overlay(c, func() {
-		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough().Children(func() {
-			for i := 0; i < 22; i++ {
-				ang := float64(i)*2*math.Pi/22 + 0.35
-				dist := float32(110 + (i*37)%70)
-				dx := float32(math.Cos(ang)) * dist
-				dy := float32(math.Sin(ang)) * dist * 0.62
-				col := tk.Text
-				switch i % 4 {
-				case 1:
-					col = tk.Success
-				case 2:
-					col = tk.Warm
-				case 3:
-					col = tk.Muted
-				}
-				sz := float32(4 + (i%3)*2)
-				p := ui.Box(c).Absolute().Left(cx-sz/2).Top(cy-sz/2).Size(sz, sz)
-				if i%2 == 0 {
-					p.Radius(sz / 2)
-				} else {
-					p.Radius(1.5)
-				}
-				p.Background(col)
-				move := p.Keyframes("move", []ui.Keyframe{
-					{Value: 0},
-					{At: 620 * time.Millisecond, Value: 1, Ease: ui.EaseOut},
-					{At: dur, Value: 1},
-				}, ui.KeyframeOptions{Run: a.typingResultRun})
-				fade := p.Keyframes("fade", []ui.Keyframe{
-					{Value: 0},
-					{At: 90 * time.Millisecond, Value: 1, Ease: ui.EaseOut},
-					{At: 580 * time.Millisecond, Value: 0.9},
-					{At: dur, Value: 0, Ease: ui.EaseIn},
-				}, ui.KeyframeOptions{Run: a.typingResultRun})
-				p.Translate(dx*move, dy*move+46*move*move).Opacity(fade).
-					Rotate((float32(i%2)*2 - 1) * 140 * move)
-			}
-		})
+		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough().
+			Draw(func(p *ui.Painter, r ui.Rect) {
+				drawConfetti(p, r, tk, a.burstPieces, time.Since(a.typingResultAt), confettiDur)
+			})
 	})
 }
 
@@ -2055,6 +2072,7 @@ func (a *App) typingFinish() {
 	a.save()
 	a.typingResultAt = time.Now()
 	a.typingResultRun++
+	a.tossConfetti()
 	a.ticketNote, a.ticketNoteAt = "", time.Time{}
 	a.typingView = 2
 	if a.Prog.Settings.Sound {
@@ -2438,7 +2456,7 @@ func (a *App) typingSettingsBody(c *ui.Context, tk design.Palette) {
 			a.closeTypingSettings(c)
 		}
 	})
-	ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+	hairline(c, tk)
 
 	a.typingToggle(c, tk, "tskey", "按键音", s.TypingKeyOn(), func(v bool) {
 		s.TypingKeySound = &v
@@ -2491,7 +2509,7 @@ func (a *App) typingSettingsBody(c *ui.Context, tk design.Palette) {
 		c.Invalidate()
 	})
 
-	ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+	hairline(c, tk)
 	text(c, "单个词循环", design.SizeMicro, 500, tk.Faint)
 	if v, ok := choiceRow(c, tk, "tsloop",
 		[]string{"1 遍", "3 遍", "5 遍", "无限"}, s.TypingRepeat); ok {
@@ -2523,7 +2541,7 @@ func (a *App) typingSettingsBody(c *ui.Context, tk design.Palette) {
 		})
 	}
 
-	ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+	hairline(c, tk)
 	a.typingFontRow(c, tk, "外语字体", &s.TypingFontLatin, typingLatinFonts,
 		&s.TypingWordSize, 30, 96)
 	a.typingFontRow(c, tk, "中文字体", &s.TypingFontCJK, typingCJKFonts,

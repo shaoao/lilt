@@ -153,7 +153,7 @@ func (a *App) listenShelf(c *ui.Context, tk design.Palette) {
 			Gap(22).AlignSelf(ui.Center).Children(func() {
 
 			ui.Column(c).Gap(5).Children(func() {
-				text(c, "听力", design.SizeTitle, 700, tk.Text)
+				sketchPageTitle(c, tk, "听力", sketchMusic, 30, 30, -5)
 				text(c, "新概念英语 · 全四册 · 美音", design.SizeCallout, 400, tk.Muted)
 			})
 

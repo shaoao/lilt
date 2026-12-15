@@ -20,7 +20,7 @@ func (a *App) profile(c *ui.Context, tk design.Palette) {
 		ui.Column(c).FillWidth().MaxWidth(680).PaddingX(24).PaddingTop(20).PaddingBottom(64).
 			Gap(18).AlignSelf(ui.Center).Children(func() {
 			ui.Column(c).Gap(4).Children(func() {
-				text(c, "我的", design.SizeTitle, 700, tk.Text)
+				sketchPageTitle(c, tk, "我的", sketchHeart, 30, 30, 5)
 				text(c, "学习的形状，一天一天长出来。", design.SizeCallout, 400, tk.Muted)
 			})
 

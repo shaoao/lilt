@@ -35,6 +35,12 @@ func (a *App) today(c *ui.Context, tk design.Palette) {
 	design.RiseIn(c, box)
 
 	box.Children(func() {
+		if tk.Sketch {
+			// A strip of washi tape holds the day's card to the page, with a
+			// terracotta spark in the far corner.
+			skPin(c, sketchTape, 78, 23, 20, -12, false, tk.Warm, 0.9, -7)
+			skPin(c, sketchSpark, 20, 20, 16, 16, true, tk.Accent, 0.62, 10)
+		}
 		ui.Row(c).FillWidth().Gap(20).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).Basis(0).Gap(6).Children(func() {
 				text(c, "继续学习", design.SizeCaption, 600, tk.Faint).LetterSpacing(0.6)
@@ -105,6 +111,7 @@ func (a *App) todayActions(c *ui.Context, tk design.Palette, nextID string, due 
 				Row().AlignItems(ui.Center).Justify(ui.Center).Gap(8).
 				Cursor(ui.CursorPointer)
 			out.Border(1, tk.Border).Background(tk.Surface)
+			out = skFrame(out, tk, 14)
 			pressPose(out)
 			out.Children(func() {
 				ui.Icon(c, lucide.Repeat()).FontSize(15).TextColor(tk.Text)
@@ -141,6 +148,10 @@ func (a *App) path(c *ui.Context, tk design.Palette) {
 		// to change it. It is the only control at this level, so it sits
 		// above the units rather than inside any one of them.
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			if tk.Sketch {
+				ui.Image(c, sketchStar).Size(14, 14).TextColor(tk.Accent).Opacity(0.75).
+					Rotate(-8).IgnoreInput(true)
+			}
 			text(c, "学习路径", design.SizeCaption, 600, tk.Faint).LetterSpacing(0.6)
 			ui.Spacer(c).Grow(1)
 			b := ui.ButtonBase(c).Key("books").Height(30).PaddingX(10).Radius(9).
@@ -188,6 +199,11 @@ func (a *App) unitCard(c *ui.Context, tk design.Palette, u domain.Unit, done, to
 	row.Background(row.AnimateColor("bg", bg, design.Cross))
 	if row.Hovered() {
 		row.Background(row.AnimateColor("bg", hoverFill(tk), design.Cross))
+	}
+	if current {
+		row = skFrameStrong(row, tk, 15)
+	} else {
+		row = skFrame(row, tk, 15)
 	}
 	pressPose(row)
 
@@ -244,6 +260,20 @@ func (a *App) unitProgress(u domain.Unit) (done, total int) {
 // stackRing draws a ring with a number in its middle.
 func stackRing(c *ui.Context, tk design.Palette, p float32, size, width float32, label string) ui.Element {
 	box := ui.Box(c).Size(size, size).Center()
+	if tk.Sketch {
+		box.Draw(func(pt *ui.Painter, r ui.Rect) {
+			cx, cy := r.X+r.W/2, r.Y+r.H/2
+			rad := r.W/2 - width/2 - 1
+			pt.StrokePath(skOval(cx, cy, rad, 0, 376, 2.1), width*0.8, tk.Well)
+			pt.StrokePath(skOval(cx, cy, rad+0.8, 3.2, 370, 5.6), width*0.42, withAlpha(tk.Ink, 0.18))
+			v := box.AnimateTo("ring", min(max(p, 0), 1), design.Settle)
+			if v > 0.002 {
+				pt.StrokePath(skOval(cx, cy, rad, -90, -90+360*v, 4.4), width, tk.Accent)
+				pt.StrokePath(skOval(cx, cy, rad, -88, -90+360*v, 9.7), width*0.42, withAlpha(tk.Ink, 0.34))
+			}
+		})
+		return stackRingText(box, c, tk, label)
+	}
 	box.Draw(func(pt *ui.Painter, r ui.Rect) {
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
 		rad := r.W/2 - width/2
@@ -253,6 +283,11 @@ func stackRing(c *ui.Context, tk design.Palette, p float32, size, width float32,
 			pt.StrokePath(arc(cx, cy, rad, -90, -90+360*v), width, tk.Accent)
 		}
 	})
+	return stackRingText(box, c, tk, label)
+}
+
+// stackRingText puts the caption in the middle of a stack ring.
+func stackRingText(box ui.Element, c *ui.Context, tk design.Palette, label string) ui.Element {
 	box.Children(func() {
 		ui.Box(c).Fill().Center().Children(func() {
 			text(c, label, design.SizeCaption, 600, tk.Muted)

@@ -28,7 +28,7 @@ func (a *App) review(c *ui.Context, tk design.Palette) {
 			ui.Column(c).Gap(4).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 					ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
-						text(c, "复习", design.SizeTitle, 700, tk.Text)
+						sketchPageTitle(c, tk, "复习", sketchBulb, 30, 36, 4)
 						text(c, "按记忆曲线到期，越久没见越先出现。", design.SizeCallout, 400, tk.Muted)
 					})
 					if _, clicked := tagButton(c, tk, "reviewwords", "学过的词", lucide.ChevronRight()); clicked {
@@ -281,7 +281,9 @@ func (a *App) deckCard(c *ui.Context, tk design.Palette, id string, depth int) {
 	el := ui.Column(c).Key("deck:"+id).Absolute().Left(0).Top(0).Right(0).
 		Height(deckCardH).Padding(20).Gap(2).Radius(20).Background(bg).
 		Border(1, tk.Border)
-	if top || flying {
+	if tk.Sketch {
+		el = skFrame(el, tk, 16)
+	} else if top || flying {
 		el.Shadow(0, 22, 48, -24, ui.RGBA(0, 0, 0, 0.35))
 	} else {
 		el.Shadow(0, 12, 30, -20, ui.RGBA(0, 0, 0, 0.22))
@@ -355,7 +357,7 @@ func (a *App) deckCard(c *ui.Context, tk design.Palette, id string, depth int) {
 		text(c, w.ZH, design.SizeHeadline, 500, tk.Muted).LineHeight(1.32)
 		ui.Spacer(c).Grow(1)
 
-		ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+		hairline(c, tk)
 		if w.Example != "" {
 			ui.Column(c).Gap(2).PaddingTop(10).Children(func() {
 				text(c, w.Example, design.SizeCaption, 400, tk.Muted).
@@ -529,53 +531,130 @@ func (a *App) reviewBatchRow(c *ui.Context, tk design.Palette, preview []string)
 	})
 }
 
-// forecast is the memory curve made visible: how many words come back on
-// each of the next fourteen days. It is not a chart for its own sake; it is
-// the answer to "is this a wave I can sit through, or a mountain?"
-//
-// It is drawn as a curve rather than a row of bars because the thing being
-// shown is a shape: the load rises and falls. Bars turn that shape into a
-// barcode, and a learner reads a barcode one day at a time.
+// forecast is the memory and load card: how much of the vocabulary is held
+// now, how it would fade over the next thirty days without review, and what
+// each of those days asks for. Two quiet charts in one card — the retention
+// curve above, the load bars below — share a palette of ink, accent and one
+// warm mark for today. The card is the answer to two questions a learner
+// actually has: "am I holding what I learned?" and "is the coming month a
+// wave I can sit through?"
 func (a *App) forecast(c *ui.Context, tk design.Palette, now time.Time) {
-	const days = 14
+	const days = 30
 	counts := a.Prog.Forecast(now, days)
-	peak := 1
-	total := 0
-	for _, n := range counts {
-		peak = max(peak, n)
+	total, peak, peakDay := 0, 0, 0
+	for i, n := range counts {
 		total += n
+		if n > peak {
+			peak, peakDay = n, i
+		}
 	}
+	avg := float32(total) / float32(days)
+	curve := a.Prog.RetentionCurve(now, days)
+	buckets := a.Prog.RetentionBuckets(now)
+	learned := buckets[0] + buckets[1] + buckets[2]
+	hold := a.Prog.AverageRetrievability(now)
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 
-	box := card(c, tk).Padding(18).Gap(10)
+	// An empty record gets one compact line rather than two blank charts;
+	// the page's empty state stays above the fold.
+	if learned == 0 && total == 0 {
+		box := card(c, tk).Padding(16).Gap(4)
+		design.RiseIn(c, box)
+		box.Children(func() {
+			text(c, "记忆与负载", design.SizeCaption, 600, tk.Muted)
+			text(c, "学几课之后，这里会画出保持率的走势与未来 30 天的复习负载。",
+				design.SizeCaption, 400, tk.Faint)
+		})
+		return
+	}
+
+	box := card(c, tk).Padding(16, 18, 16, 18).Gap(10)
 	design.RiseIn(c, box)
 	box.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			text(c, "记忆曲线", design.SizeCaption, 600, tk.Muted)
+		// ---- Memory retention -----------------------------------------
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			text(c, "记忆保持率", design.SizeCaption, 600, tk.Muted)
 			ui.Spacer(c).Grow(1)
-			text(c, "未来两周 · 共 "+itoa(total)+" 次复习", design.SizeMicro, 400, tk.Faint)
+			target := int(design.TargetRetentionPct())
+			col, bg := tk.Success, tk.SuccessTint
+			if learned > 0 && hold < design.TargetRetention {
+				col, bg = tk.Warm, tk.WarmTint
+			}
+			chip(c, tk, "目标 "+itoa(target)+"%", nil, col, bg)
+		})
+		if learned == 0 {
+			text(c, "学过词之后，这里会画出保持率的走势与未来负载。",
+				design.SizeCaption, 400, tk.Faint)
+		} else {
+			ui.Row(c).FillWidth().AlignItems(ui.End).Gap(12).Children(func() {
+				ui.Column(c).Gap(1).Children(func() {
+					ui.Row(c).AlignItems(ui.End).Gap(4).Children(func() {
+						text(c, itoa(int(math.Round(float64(hold)*100))), 26, 700, tk.Text)
+						text(c, "%", design.SizeCallout, 600, tk.Muted).PaddingBottom(4)
+					})
+					text(c, "现在 · 未来 30 天若不复习", design.SizeMicro, 400, tk.Faint)
+				})
+				ui.Spacer(c).Grow(1)
+				ui.Row(c).AlignItems(ui.Center).Gap(12).PaddingBottom(2).Children(func() {
+					legend := func(label string, n int, col ui.Color) {
+						ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+							ui.Box(c).Size(7, 7).Radius(4).Background(col)
+							text(c, label+" "+itoa(n), design.SizeMicro, 500, tk.Muted)
+						})
+					}
+					legend("稳固", buckets[0], tk.Success)
+					legend("松动", buckets[1], tk.Warm)
+					legend("危险", buckets[2], tk.Error)
+				})
+			})
+
+			chart := ui.Box(c).FillWidth().Height(100)
+			chart.Draw(func(p *ui.Painter, r ui.Rect) {
+				drawRetention(p, r, curve, tk)
+			})
+
+			ui.Row(c).FillWidth().Children(func() {
+				text(c, "今天", design.SizeMicro, 500, tk.Muted)
+				ui.Spacer(c).Grow(1)
+				text(c, "虚线为目标 90%", design.SizeMicro, 400, tk.Faint)
+				ui.Spacer(c).Grow(1)
+				text(c, "30 天后", design.SizeMicro, 400, tk.Faint)
+			})
+		}
+
+		hairline(c, tk)
+
+		// ---- Coming load ----------------------------------------------
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			text(c, "未来 30 天负载", design.SizeCaption, 600, tk.Muted)
+			ui.Spacer(c).Grow(1)
+			if total > 0 {
+				text(c, "共 "+itoa(total)+" 次 · 日均 "+
+					itoa(int(math.Round(float64(avg*10))/10))+" 个",
+					design.SizeMicro, 400, tk.Faint)
+			}
 		})
 
-		chart := ui.Box(c).FillWidth().Height(128)
-		chart.Draw(func(p *ui.Painter, r ui.Rect) {
-			drawForecast(p, r, counts, peak, tk)
+		load := ui.Box(c).FillWidth().Height(94)
+		load.Draw(func(p *ui.Painter, r ui.Rect) {
+			drawLoad(p, r, counts, avg, peakDay, tk)
 		})
-		chart.Children(func() {
-			// One strip a day, laid over the curve. The strip is what the
+		load.Children(func() {
+			// One strip a day, laid over the bars. The strip is what the
 			// pointer can find, and what names the day it is standing on.
 			strips := ui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
 			strips.Children(func() {
 				for i, n := range counts {
 					col := ui.Row(c).Grow(1).Basis(0).OnClick(func() {}).Cursor(ui.CursorPointer)
 					if col.Hovered() {
-						col.Background(ui.RGBA(120, 120, 128, 0.10)).Radius(6)
+						col.Background(ui.RGBA(120, 120, 128, 0.08)).Radius(5)
 					}
 					day := today.AddDate(0, 0, i)
 					when := day.Format("1月2日")
 					if i == 0 {
 						when = "今天"
 					}
-					smallTip(c, tk, col, when+" · "+itoa(n)+" 个词")
+					smallTip(c, tk, col, when+" · "+itoa(n)+" 个词到期")
 				}
 			})
 		})
@@ -583,47 +662,79 @@ func (a *App) forecast(c *ui.Context, tk design.Palette, now time.Time) {
 		ui.Row(c).FillWidth().Children(func() {
 			text(c, "今天", design.SizeMicro, 500, tk.Muted)
 			ui.Spacer(c).Grow(1)
-			text(c, "+7 天", design.SizeMicro, 400, tk.Faint)
+			text(c, "第 15 天", design.SizeMicro, 400, tk.Faint)
 			ui.Spacer(c).Grow(1)
 			text(c, today.AddDate(0, 0, days-1).Format("1月2日"), design.SizeMicro, 400, tk.Faint)
 		})
-		if total == 0 {
-			text(c, "两周内没有安排。学几课，这条曲线就会长出来。",
+
+		// One quiet sentence of advice, chosen by what the card actually
+		// shows: a spike worth splitting, a slope worth catching, or the
+		// ordinary rhythm of a schedule being followed.
+		switch {
+		case learned == 0:
+			text(c, "学几课之后，这里会告诉你复习的节奏。", design.SizeCaption, 400, tk.Faint)
+		case peakDay > 0 && counts[peakDay] >= 10 && float32(counts[peakDay]) >= avg*2.2:
+			text(c, today.AddDate(0, 0, peakDay).Format("1月2日")+"有 "+
+				itoa(counts[peakDay])+" 个词到期，可以提前巩固或分两天复习。",
+				design.SizeCaption, 400, tk.Muted)
+		case hold < 0.78:
+			text(c, "平均保持率偏低：先复习「危险」里的词，再安排新词。",
+				design.SizeCaption, 400, tk.Muted)
+		case total == 0:
+			text(c, "三十天内没有到期安排。学几课，这条负载就会长出来。",
+				design.SizeCaption, 400, tk.Faint)
+		default:
+			text(c, "按计划复习，到期时保持率会回到 90% 附近；曲线下探越快，词忘得越快。",
 				design.SizeCaption, 400, tk.Faint)
 		}
 	})
 }
 
-// drawForecast paints the curve, its area and its points. Everything is
-// placed in the painter's box, so the chart resizes with the card.
-func drawForecast(p *ui.Painter, r ui.Rect, counts []int, peak int, tk design.Palette) {
-	if r.W <= 0 || r.H <= 0 || len(counts) < 2 {
+// drawRetention paints the projected forgetting curve: three quiet rules,
+// the 90% target line dashed, and the curve with a soft wash beneath it.
+// The vertical scale is fixed at 0–100% so the slope reads at a glance, not
+// rescaled to whatever the data happens to span.
+func drawRetention(p *ui.Painter, r ui.Rect, curve []float32, tk design.Palette) {
+	if r.W <= 0 || r.H <= 0 || len(curve) < 2 {
 		return
 	}
-	const padTop, padBottom, padX = 10.0, 8.0, 6.0
+	const padTop, padBottom, padX = 8.0, 6.0, 6.0
 	w := r.W - padX*2
 	h := r.H - padTop - padBottom
 	if w <= 0 || h <= 0 {
 		return
 	}
-
-	// Three quiet rules: enough to read height, not enough to look like a
-	// spreadsheet.
-	for i := 0; i <= 3; i++ {
-		y := r.Y + padTop + h*float32(i)/3
-		p.Line(r.X+padX, y, r.X+padX+w, y, 1, tk.Border)
+	yOf := func(v float32) float32 {
+		return r.Y + padTop + h*(1-min(max(v, 0), 1))
+	}
+	if tk.Sketch {
+		// Ruled in pencil rather than printed: each guide is a slightly
+		// uneven line and the target is a hand-dashed pencil rule.
+		for _, frac := range []float32{0, 0.5, 1} {
+			y := r.Y + padTop + h*frac
+			p.StrokePath(skWobbleLine(r.X+padX, y, r.X+padX+w, y, 0.8, 3.1+frac*9.7), 1.1, withAlpha(tk.Ink, 0.14))
+		}
+		target := skWobbleLine(r.X+padX, yOf(0.90), r.X+padX+w, yOf(0.90), 0.7, 14.2).Dash(0, 5, 5)
+		p.StrokePath(target, 1.2, withAlpha(tk.Muted, 0.5))
+	} else {
+		for _, frac := range []float32{0, 0.5, 1} {
+			y := r.Y + padTop + h*frac
+			p.Line(r.X+padX, y, r.X+padX+w, y, 1, tk.Border)
+		}
+		// The 90% target: one dashed line, quiet enough to sit behind the curve.
+		target := (&ui.Path{}).MoveTo(r.X+padX, yOf(0.90)).LineTo(r.X+padX+w, yOf(0.90))
+		target.Dash(0, 4, 5)
+		p.StrokePath(target, 1, withAlpha(tk.Muted, 0.55))
 	}
 
-	pts := make([][2]float32, len(counts))
-	for i, n := range counts {
-		x := r.X + padX + w*float32(i)/float32(len(counts)-1)
-		y := r.Y + padTop + h*(1-float32(n)/float32(peak))
-		pts[i] = [2]float32{x, y}
+	pts := make([][2]float32, len(curve))
+	for i, v := range curve {
+		x := r.X + padX + w*float32(i)/float32(len(curve)-1)
+		pts[i] = [2]float32{x, yOf(v)}
 	}
-
-	curve := smoothLine(pts)
+	sampled := sampledCurve(pts)
 	area := (&ui.Path{}).MoveTo(pts[0][0], r.Y+padTop+h)
-	for _, q := range sampledCurve(pts) {
+	for _, q := range sampled {
 		area.LineTo(q[0], q[1])
 	}
 	area.LineTo(pts[len(pts)-1][0], r.Y+padTop+h).Close()
@@ -631,22 +742,113 @@ func drawForecast(p *ui.Painter, r ui.Rect, counts []int, peak int, tk design.Pa
 	p.FillPathGradient(area, ui.LinearGradient{
 		Angle: 180,
 		Stops: []ui.GradientStop{
-			{Color: ui.RGBA(accent.R, accent.G, accent.B, 0.20), At: 0},
+			{Color: ui.RGBA(accent.R, accent.G, accent.B, 0.18), At: 0},
 			{Color: ui.RGBA(accent.R, accent.G, accent.B, 0.01), At: 1},
 		},
 	})
-	p.StrokePath(curve, 2.2, tk.Ink)
-
-	// The points are what a learner rests the pointer on; today's is warm,
-	// because it is the one day that can still be acted on.
-	for i, q := range pts {
-		dot := circlePath(q[0], q[1], 3.4)
-		col := tk.Surface
-		if i == 0 {
-			col = tk.Warm
+	line := (&ui.Path{}).MoveTo(sampled[0][0], sampled[0][1])
+	for _, q := range sampled[1:] {
+		line.LineTo(q[0], q[1])
+	}
+	p.StrokePath(line, 2.2, tk.Ink)
+	if tk.Sketch {
+		// A second, lighter pass just below the first: the line reads as
+		// gone over in pencil rather than plotted.
+		ghost := (&ui.Path{}).MoveTo(sampled[0][0]+1.2, sampled[0][1]+1.7)
+		for _, q := range sampled[1:] {
+			ghost.LineTo(q[0]+1.2, q[1]+1.7)
 		}
-		p.FillPath(dot, col)
-		p.StrokePath(circlePath(q[0], q[1], 3.4), 1.6, tk.Ink)
+		p.StrokePath(ghost, 1.0, withAlpha(tk.Ink, 0.32))
+	}
+
+	// Today's point is warm; the last point is a quiet dot marking where
+	// the projection ends.
+	p.FillPath(circlePath(pts[0][0], pts[0][1], 3.6), tk.Warm)
+	p.StrokePath(circlePath(pts[0][0], pts[0][1], 3.6), 1.6, tk.Surface)
+	last := pts[len(pts)-1]
+	p.FillPath(circlePath(last[0], last[1], 2.8), tk.Surface)
+	p.StrokePath(circlePath(last[0], last[1], 2.8), 1.5, tk.Ink)
+}
+
+// drawLoad paints one thin bar per day for the coming month, with a dashed
+// line for the daily average. Today is warm, the busiest day takes the
+// accent, and the rest are ink: the shape of the month is read before any
+// single bar is counted.
+func drawLoad(p *ui.Painter, r ui.Rect, counts []int, avg float32, peakDay int, tk design.Palette) {
+	if r.W <= 0 || r.H <= 0 || len(counts) == 0 {
+		return
+	}
+	const padTop, padBottom = 8.0, 6.0
+	w := r.W
+	h := r.H - padTop - padBottom
+	if w <= 0 || h <= 0 {
+		return
+	}
+	peak := 1
+	for _, n := range counts {
+		if n > peak {
+			peak = n
+		}
+	}
+	base := r.Y + padTop + h
+	if tk.Sketch {
+		for _, frac := range []float32{0, 0.5, 1} {
+			y := r.Y + padTop + h*frac
+			p.StrokePath(skWobbleLine(r.X, y, r.X+w, y, 0.8, 5.3+frac*8.1), 1.1, withAlpha(tk.Ink, 0.14))
+		}
+	} else {
+		for _, frac := range []float32{0, 0.5, 1} {
+			y := r.Y + padTop + h*frac
+			p.Line(r.X, y, r.X+w, y, 1, tk.Border)
+		}
+	}
+	slot := w / float32(len(counts))
+	barW := min(float32(9), max(float32(3), slot*0.46))
+	if tk.Sketch {
+		barW = min(float32(11), max(float32(4), slot*0.52))
+	}
+	for i, n := range counts {
+		if n <= 0 {
+			continue
+		}
+		cx := r.X + slot*(float32(i)+0.5)
+		bh := h * float32(n) / float32(peak)
+		if bh < 2 {
+			bh = 2
+		}
+		col := withAlpha(tk.Ink, 0.78)
+		switch {
+		case i == 0:
+			col = tk.Warm
+		case i == peakDay:
+			col = tk.Accent
+		}
+		rect := ui.Rect{X: cx - barW/2, Y: base - bh, W: barW, H: bh}
+		if tk.Sketch {
+			// Coloured-pencil columns: a translucent wash, hatching over it
+			// and a wobbly outline, so the busiest day reads as shaded in.
+			rad := min(barW/2, 3)
+			p.Fill(rect, withAlpha(col, 0.26), rad)
+			skHatch(p, rect, rad, 3.9, withAlpha(col, 0.62), float32(i)*1.7+1.3)
+			if rect.H > 3 && rect.W > 2 {
+				p.StrokePath(skWobbleRect(ui.Rect{X: rect.X + 0.7, Y: rect.Y + 0.7, W: rect.W - 1.4, H: rect.H - 1.4}, rad, 0.7, float32(i)*2.3+1.1), 1.25, col)
+			}
+		} else {
+			p.Fill(rect, col, min(barW/2, 3))
+		}
+	}
+	if avg > 0.05 {
+		y := base - h*avg/float32(peak)
+		if y < r.Y+padTop {
+			y = r.Y + padTop
+		}
+		if tk.Sketch {
+			p.StrokePath(skWobbleLine(r.X, y, r.X+w, y, 0.8, 21.4).Dash(0, 5, 5), 1.2, withAlpha(tk.Muted, 0.7))
+		} else {
+			line := (&ui.Path{}).MoveTo(r.X, y).LineTo(r.X+w, y)
+			line.Dash(0, 4, 5)
+			p.StrokePath(line, 1, withAlpha(tk.Muted, 0.65))
+		}
 	}
 }
 
@@ -807,7 +1009,7 @@ func (a *App) stats(c *ui.Context, tk design.Palette) {
 		ui.Column(c).FillWidth().MaxWidth(820).PaddingX(24).PaddingTop(20).PaddingBottom(64).
 			Gap(20).AlignSelf(ui.Center).Children(func() {
 			ui.Column(c).Gap(4).Children(func() {
-				text(c, "统计", design.SizeTitle, 700, tk.Text)
+				sketchPageTitle(c, tk, "统计", sketchSun, 30, 30, 6)
 				text(c, "学习的形状，不是分数。", design.SizeCallout, 400, tk.Muted)
 			})
 
@@ -832,6 +1034,10 @@ func (a *App) stats(c *ui.Context, tk design.Palette) {
 			// Overview first, then the one thing on this page that is a
 			// to-do: what the vocabulary looks like, then what to shore up.
 			a.mastery(c, tk, now)
+			// The memory projection and the coming month belong on the
+			// record as well as on the review page: the shape of what is
+			// held is part of the stats, not only a preview of work.
+			a.forecast(c, tk, now)
 		})
 	})
 }
@@ -852,6 +1058,7 @@ func (a *App) bigStat(c *ui.Context, tk design.Palette, value, label string, ope
 		box.Background(box.AnimateColor("bg", hoverFill(tk), design.Cross))
 		box.BorderColor(tk.BorderStrong)
 	}
+	box = skFrame(box, tk, 15)
 	box.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
 			text(c, value, 26, 700, tk.Text)
@@ -956,14 +1163,30 @@ func (a *App) mastery(c *ui.Context, tk design.Palette, now time.Time) {
 			text(c, "还没有学过任何词。", design.SizeCallout, 400, tk.Faint)
 			return
 		}
-		// One bar, four segments: the proportions are the message.
-		row := ui.Row(c).FillWidth().Height(12).Radius(6).Clip()
+		// One bar, four segments: the proportions are the message. In the
+		// sketch theme it is pencil-outlined and hatched like every other bar.
+		barH, barRad := float32(12), float32(6)
+		if tk.Sketch {
+			barH, barRad = 15, 7.5
+		}
+		row := ui.Row(c).FillWidth().Height(barH).Radius(barRad).Clip()
+		if tk.Sketch {
+			row.DrawOver(func(p *ui.Painter, r ui.Rect) {
+				if r.W < 12 || r.H < 6 {
+					return
+				}
+				rr := ui.Rect{X: r.X + 0.8, Y: r.Y + 0.9, W: r.W - 1.6, H: r.H - 1.8}
+				skHatch(p, rr, 7, 5.4, withAlpha(tk.Ink, 0.17), 8.3)
+				p.StrokePath(skWobbleRect(rr, 6.5, 0.8, 4.9), 1.5, withAlpha(tk.Ink, 0.62))
+				p.StrokePath(skWobbleRect(rr, 7, 1.1, 11.2), 0.8, withAlpha(tk.Ink, 0.28))
+			})
+		}
 		row.Children(func() {
 			for i, n := range buckets {
 				if n == 0 {
 					continue
 				}
-				seg := ui.Box(c).Height(12).WidthPercent(float32(n) / float32(total) * 100)
+				seg := ui.Box(c).Height(barH).WidthPercent(float32(n) / float32(total) * 100)
 				// The four fixed stage colours, in order. They mean the
 				// same thing on every page that shows a word's state.
 				seg.Background(design.StageColor(tk.Dark, i)).Opacity(0.9)

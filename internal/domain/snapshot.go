@@ -42,6 +42,16 @@ type snapshot struct {
 	// forecast counts the next weeks, today first.
 	forecast []int
 	avg      float32
+	// retention is the projected average recall over the next 30 days if
+	// nothing is reviewed (today first), and retBuckets counts learned
+	// words by how well they are held now: solid, slipping, at risk. They
+	// are worked out on first ask for a revision and day, not on every
+	// frame, because a card's power curve is not free to repeat.
+	retention  []float32
+	retBuckets [3]int
+	retReady   bool
+	retRev     uint64
+	retDay     string
 	// dicts is done, total and known for each book, by book id.
 	dicts map[string][3]int
 	// smart caches a review queue by size. The queue is asked for three

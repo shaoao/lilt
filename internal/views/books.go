@@ -46,11 +46,9 @@ func (a *App) booksPage(c *ui.Context, tk design.Palette) {
 			Gap(16).AlignSelf(ui.Center).Children(func() {
 
 			ui.Row(c).FillWidth().AlignItems(ui.End).Gap(12).Children(func() {
-				ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
-					text(c, "书架 · "+itoa(total)+" 本", design.SizeMicro, 650, tk.Faint).
-						LetterSpacing(1.4)
-					text(c, "词库", design.SizeTitle, 700, tk.Text)
-					text(c, "一本书一个文件。选一本开始，换回来还在原处。",
+				ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
+					sketchPageTitle(c, tk, "词库", sketchBook, 34, 28, -4)
+					text(c, itoa(total)+" 本书，一本书一个文件。选一本开始，换回来还在原处。",
 						design.SizeCallout, 400, tk.Muted)
 				})
 				btn, clicked := tagButton(c, tk, "online", "查看在线词库", lucide.Globe())
@@ -99,7 +97,7 @@ func (a *App) mineSection(c *ui.Context, tk design.Palette, current string) {
 	if len(mine) == 0 {
 		return
 	}
-	run := uint64(2)
+	run := uint64(1)
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		a.sectionHead(c, tk, "已下载", lampMine(tk), itoa(len(mine))+" 本")
 		for i, d := range mine {
@@ -153,13 +151,10 @@ func (a *App) recentBooks(limit int) []recentEntry {
 // recently studied, amber for the kept ones and violet for the rest. A glance
 // down the page then sorts it before any word is read.
 func (a *App) sectionHead(c *ui.Context, tk design.Palette, label string, lamp ui.Color, trailing string) {
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).PaddingTop(4).Children(func() {
-		// A short upright tick instead of a dot: it reads as a margin mark
-		// beside the heading, so the heading outweighs the rows under it
-		// without needing a larger type size.
-		ui.Box(c).Size(3, 12).Radius(2).Background(lamp).Shrink(0)
-		text(c, label, design.SizeCaption, 650, tk.Text).LetterSpacing(0.4)
-		ui.Box(c).Grow(1).Height(1).Background(tk.Border)
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Children(func() {
+		ui.Box(c).Size(6, 6).Radius(3).Background(lamp)
+		text(c, label, design.SizeMicro, 600, tk.Faint).LetterSpacing(1.2)
+		ui.Box(c).Grow(1)
 		if trailing != "" {
 			text(c, trailing, design.SizeMicro, 400, tk.Faint).SingleLine().NoWrap()
 		}
@@ -194,47 +189,42 @@ func (a *App) studyingHero(c *ui.Context, tk design.Palette, d domain.Dict) {
 		a.sectionHead(c, tk, "正在学", lampStudying(tk), "")
 
 		box := ui.ButtonBase(c).Key("hero"+d.ID).FillWidth().
-			Padding(20, 22, 18, 22).Gap(16).Radius(20).Column().Cursor(ui.CursorPointer)
+			Padding(20, 22, 18, 22).Gap(15).Radius(20).Column().Cursor(ui.CursorPointer)
 		box.Label(d.Title + " · 点开看这本书的详情")
 		box.Background(tk.Surface).Border(1, tk.Border)
-		if !tk.Dark {
+		if !tk.Dark && !tk.Sketch {
 			// A card on a grey page needs the shadow to lift it; on black
 			// the hairline and the value step already do the work.
 			box.Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.04)).
 				Shadow(0, 10, 28, -12, ui.RGBA(0, 0, 0, 0.12))
 		}
-		box.BorderColor(box.AnimateColor("bd", tk.Border, design.Cross))
-		if box.Hovered() {
-			box.BorderColor(box.AnimateColor("bd", tk.BorderStrong, design.Cross))
-		}
+		box = skFrame(box, tk, 17)
 		pressPose(box)
 		design.RiseIn(c, box)
 
 		box.Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(14).Children(func() {
-				ui.Box(c).Size(52, 52).Radius(15).Center().Shrink(0).
-					Background(tk.Ink).Children(func() {
-					text(c, initial(d.Title), 19, 700, tk.InkText)
+				ui.Box(c).Size(46, 46).Radius(13).Center().Shrink(0).
+					Background(tk.Well).Children(func() {
+					text(c, initial(d.Title), 17, 700, tk.Text)
 				})
 
 				ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-						text(c, d.Title, design.SizeHeadline, 700, tk.Text).
-							SingleLine().NoWrap()
-					})
+					text(c, d.Title, design.SizeHeadline, 650, tk.Text).
+						SingleLine().NoWrap()
 					line := d.Sub
 					if hasNext {
 						line = "下一课 · " + next.Title
 					}
 					if line != "" {
-						text(c, line, design.SizeCallout, 450, tk.Muted).
-							SingleLine().MaxLines(1).Ellipsis("…")
+						text(c, line, design.SizeCaption, 400, tk.Muted).
+							SingleLine().NoWrap()
 					}
 				})
 
 				if hasNext {
-					cta := ui.ButtonBase(c).Key("herogo" + d.ID).Height(36).PaddingX(16).
-						Radius(18).Row().AlignItems(ui.Center).Gap(4).
+					cta := ui.ButtonBase(c).Key("herogo" + d.ID).Height(34).PaddingX(14).
+						Radius(17).Row().AlignItems(ui.Center).Gap(4).
 						Cursor(ui.CursorPointer).Shrink(0)
 					cta.Label("继续 " + d.Title)
 					// Painted, not animated in: a colour that eases in from
@@ -244,7 +234,7 @@ func (a *App) studyingHero(c *ui.Context, tk design.Palette, d domain.Dict) {
 					cta.Background(tk.Accent)
 					pressPose(cta)
 					cta.Children(func() {
-						text(c, "继续", design.SizeCallout, 650, tk.AccentText)
+						text(c, "继续", design.SizeCallout, 600, tk.AccentText)
 						ui.Icon(c, lucide.ChevronRight()).FontSize(14).TextColor(tk.AccentText)
 					})
 					if cta.Clicked() {
@@ -255,31 +245,25 @@ func (a *App) studyingHero(c *ui.Context, tk design.Palette, d domain.Dict) {
 				}
 			})
 
-			// The progress block: a large numeral on the right carries the
-			// figure at a glance, while the line and the two captions under
-			// it keep the exact counts. One reading for the eye, one for the
-			// ledger.
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(16).Children(func() {
-				ui.Column(c).Grow(1).Basis(0).Gap(8).Children(func() {
-					track := ui.Box(c).FillWidth().Height(6).Radius(3).
-						Background(tk.Well).Clip()
-					track.Children(func() {
-						v := track.AnimateTo("hero-pct"+d.ID, pct, design.Settle)
-						if v > 0.002 {
-							ui.Box(c).Height(6).Radius(3).Background(tk.Accent).
-								WidthPercent(v * 100)
-						}
-					})
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-						text(c, itoa(done)+" / "+itoa(total)+" 课", design.SizeMicro, 550, tk.Muted)
-						ui.Spacer(c).Grow(1)
-						text(c, "已认识 "+itoa(min(known, d.Words))+" 词",
-							design.SizeMicro, 400, tk.Faint)
-					})
+			// The line and the two numbers under it: how far, out of how
+			// much, and how many words came with it. The numbers sit on
+			// one row with a spacer between them, so neither can push the
+			// other into a second line on a narrow window.
+			ui.Column(c).FillWidth().Gap(7).Children(func() {
+				track := ui.Box(c).FillWidth().Height(5).Radius(3).
+					Background(tk.Well).Clip()
+				track.Children(func() {
+					v := track.AnimateTo("hero-pct"+d.ID, pct, design.Settle)
+					if v > 0.002 {
+						ui.Box(c).Height(5).Radius(3).Background(tk.Accent).
+							WidthPercent(v * 100)
+					}
 				})
-				ui.Column(c).Shrink(0).AlignItems(ui.End).Gap(0).Children(func() {
-					text(c, itoa(int(pct*100+0.5))+"%", 24, 700, tk.Text).SingleLine().NoWrap()
-					text(c, "已完成", design.SizeMicro, 400, tk.Faint)
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+					text(c, itoa(done)+" / "+itoa(total)+" 课", design.SizeMicro, 500, tk.Faint)
+					ui.Spacer(c).Grow(1)
+					text(c, "已认识 "+itoa(min(known, d.Words))+" 词 · "+
+						itoa(int(pct*100+0.5))+"%", design.SizeMicro, 400, tk.Faint)
 				})
 			})
 		})
@@ -365,6 +349,7 @@ func (a *App) recentRow(c *ui.Context, tk design.Palette, e recentEntry) {
 		bg = tk.Well
 	}
 	row.Background(row.AnimateColor("fill", bg, design.Cross))
+	row = skFrame(row, tk, 15)
 	smallTip(c, tk, row, "查看详情")
 	pressPose(row)
 
@@ -375,9 +360,6 @@ func (a *App) recentRow(c *ui.Context, tk design.Palette, e recentEntry) {
 
 	row.Children(func() {
 		tileBg, tileFg := tk.Well, tk.Muted
-		if row.Hovered() {
-			tileBg, tileFg = tk.Ink, tk.InkText
-		}
 		if e.online {
 			tileBg, tileFg = toneBg, toneFg
 		}
@@ -425,14 +407,14 @@ func (a *App) recentRow(c *ui.Context, tk design.Palette, e recentEntry) {
 // same book twice on one screen is the clutter this page exists to avoid.
 func (a *App) shelf(c *ui.Context, tk design.Palette, current string) {
 	groups := []string{"起步", "升学", "大学", "经典", "留学", "进阶", "兴趣"}
-	run := uint64(3)
+	run := uint64(1)
 	ui.Column(c).FillWidth().Gap(14).Children(func() {
 		// A rule, not a fourth heading: the three parts above are what the
 		// learner is in the middle of, and everything under this line is
 		// the catalogue. A heading here used to say "我的 · 12 本", which
 		// counted the books on the shelf under a word that named a group
 		// further down the page.
-		ui.Box(c).FillWidth().Height(1).Background(tk.Border).MarginBottom(2)
+		hairline(c, tk).MarginBottom(2)
 		for _, g := range groups {
 			var in []domain.Dict
 			for _, d := range domain.Dicts() {
@@ -444,11 +426,7 @@ func (a *App) shelf(c *ui.Context, tk design.Palette, current string) {
 				continue
 			}
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-					text(c, g, design.SizeCaption, 650, tk.Muted).LetterSpacing(0.6)
-					ui.Box(c).Grow(1).Height(1).Background(tk.Border)
-					text(c, itoa(len(in))+" 本", design.SizeMicro, 400, tk.Faint)
-				})
+				text(c, g, design.SizeMicro, 600, tk.Faint).LetterSpacing(1.2)
 				for i, d := range in {
 					row := a.bookRow(c, tk, d, "book")
 					stagger(row, run, i)
@@ -475,28 +453,20 @@ func (a *App) bookRow(c *ui.Context, tk design.Palette, d domain.Dict, key strin
 	smallTip(c, tk, row, "打开 "+d.Title)
 	row.Border(1, tk.Border).Background(tk.Surface)
 	row.Background(row.AnimateColor("bg", tk.Surface, design.Cross))
-	row.BorderColor(row.AnimateColor("bd", tk.Border, design.Cross))
-	spineBg, spineFg := tk.Well, tk.Muted
-	slide := float32(0)
 	if row.Hovered() {
 		row.Background(row.AnimateColor("bg", tk.Raised, design.Cross))
 		row.BorderColor(row.AnimateColor("bd", tk.BorderStrong, design.Cross))
-		// The spine turns over to ink under the pointer, the way a book
-		// pulled half off the shelf shows its cover. One strong local
-		// change marks the row without tinting the whole surface.
-		spineBg, spineFg = tk.Ink, tk.InkText
-		slide = 3
 	}
+	row = skFrame(row, tk, 15)
 	pressPose(row)
 
 	row.Children(func() {
 		// The spine: a monogram, so thirteen rows are told apart before they
 		// are read.
 		spine := ui.Box(c).Size(44, 44).Radius(12).Center().Shrink(0)
-		spine.Background(spine.AnimateColor("spbg", spineBg, design.Cross))
+		spine.Background(tk.Well)
 		spine.Children(func() {
-			text(c, initial(d.Title), 15, 700,
-				spine.AnimateColor("spfg", spineFg, design.Cross))
+			text(c, initial(d.Title), 15, 700, tk.Muted)
 		})
 
 		ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
@@ -519,8 +489,7 @@ func (a *App) bookRow(c *ui.Context, tk design.Palette, d domain.Dict, key strin
 				text(c, itoa(int(100*float32(done)/float32(max(1, total))))+"%",
 					design.SizeCaption, 600, tk.Text)
 			}
-			chev := ui.Icon(c, lucide.ChevronRight()).FontSize(15).TextColor(tk.Faint)
-			chev.Translate(chev.AnimateTo("nudge", slide, design.Spring), 0)
+			ui.Icon(c, lucide.ChevronRight()).FontSize(15).TextColor(tk.Faint)
 		})
 	})
 
@@ -548,7 +517,11 @@ func (a *App) difficultyBar(c *ui.Context, tk design.Palette, d domain.Dict, key
 	for _, n := range d.Stages {
 		total += n
 	}
-	box := ui.Box(c).FillWidth().Height(6).Radius(3).Clip()
+	bh, brad := float32(6), float32(3)
+	if tk.Sketch {
+		bh, brad = 9, 4.5
+	}
+	box := ui.Box(c).FillWidth().Height(bh).Radius(brad).Clip()
 	if total == 0 {
 		return box
 	}
@@ -576,8 +549,20 @@ func (a *App) difficultyBar(c *ui.Context, tk design.Palette, d domain.Dict, key
 			if seen < present {
 				draw -= 2
 			}
-			p.Fill(ui.Rect{X: x, Y: r.Y, W: max(1, draw), H: r.H}, tones[i], 2)
+			if tk.Sketch {
+				p.Fill(ui.Rect{X: x, Y: r.Y, W: max(1, draw), H: r.H}, tones[i], 3)
+			} else {
+				p.Fill(ui.Rect{X: x, Y: r.Y, W: max(1, draw), H: r.H}, tones[i], 2)
+			}
 			x += seg
+		}
+		if tk.Sketch {
+			// The same pencil treatment the plain bars wear: hatch across
+			// the filled stretch and two uneven ink lines around the strip.
+			skHatch(p, ui.Rect{X: r.X, Y: r.Y, W: max(1, w), H: r.H}, 4.5, 4.8, withAlpha(tk.Ink, 0.16), skSeed(key)+1.6)
+			rr := ui.Rect{X: r.X + 0.9, Y: r.Y + 0.9, W: r.W - 1.8, H: r.H - 1.8}
+			p.StrokePath(skWobbleRect(rr, 4, 0.75, skSeed(key)), 1.4, withAlpha(tk.Ink, 0.58))
+			p.StrokePath(skWobbleRect(rr, 4.5, 1.05, skSeed(key)+5.3), 0.7, withAlpha(tk.Ink, 0.26))
 		}
 	})
 	return box
@@ -995,6 +980,7 @@ func (a *App) unitRow(c *ui.Context, tk design.Palette, u domain.Unit) bool {
 	if row.Hovered() {
 		row.Background(row.AnimateColor("bg", tk.Raised, design.Cross))
 	}
+	row = skFrame(row, tk, 11)
 	pressPose(row)
 
 	row.Children(func() {

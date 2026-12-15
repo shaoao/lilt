@@ -33,7 +33,7 @@ func (a *App) wordsPage(c *ui.Context, tk design.Palette) {
 			}
 
 			ui.Column(c).Gap(4).Children(func() {
-				text(c, "学过的词", design.SizeTitle, 700, tk.Text)
+				sketchPageTitle(c, tk, "学过的词", sketchLeaf, 30, 30, 6)
 				if len(all) == 0 {
 					text(c, "学完第一课，这里会慢慢长成你的词库。", design.SizeCallout, 400, tk.Muted)
 				} else {
@@ -86,9 +86,18 @@ func (a *App) wordsPage(c *ui.Context, tk design.Palette) {
 			// full: thousands of rows a frame is a page that stutters, and
 			// the filters are the way to reach the rest.
 			const shown = 240
+			lrad := float32(design.RadiusCard)
+			if tk.Sketch {
+				lrad = 15
+			}
 			list := ui.Column(c).FillWidth().
-				Radius(design.RadiusCard).Background(tk.Surface).Border(1, tk.Border).
-				ClipInset(1, 1, 1, 1, design.RadiusCard)
+				Radius(lrad).Background(tk.Surface).Border(1, tk.Border)
+			if tk.Sketch {
+				list.ClipInset(0, 0, 0, 0, lrad)
+			} else {
+				list.ClipInset(1, 1, 1, 1, lrad)
+			}
+			list = skFrame(list, tk, 15)
 			list.Children(func() {
 				for i, id := range filtered {
 					if i >= shown {

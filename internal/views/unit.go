@@ -36,6 +36,7 @@ func (a *App) unitPage(c *ui.Context, tk design.Palette) {
 			Gap(18).AlignSelf(ui.Center).Children(func() {
 			head := ui.Column(c).FillWidth().Gap(14).Padding(20).Radius(design.RadiusCard).
 				Background(tk.Surface).Border(1, tk.Border)
+			head = skFrame(head, tk, 15)
 			design.RiseIn(c, head)
 			head.Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(16).Children(func() {
@@ -69,6 +70,7 @@ func (a *App) unitPage(c *ui.Context, tk design.Palette) {
 					}
 					block.Background(block.AnimateColor("bg", bg, design.Cross)).
 						Border(1, tk.Border)
+					block = skFrame(block, tk, 12)
 					if hint {
 						nudge := block.Keyframes("jump-hint", []ui.Keyframe{
 							{Value: 0},

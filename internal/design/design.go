@@ -25,6 +25,11 @@ type Palette struct {
 	// warm hairlines ask this rather than comparing a name.
 	Festive bool
 
+	// Sketch marks the hand-drawn theme: an off-white page, ink lines and
+	// pencil doodles. The view asks this for wobbly borders, hand-set
+	// headings and the paper ornaments rather than comparing a name.
+	Sketch bool
+
 	// Bg is the window behind everything.
 	Bg ui.Color
 	// Surface is a card, a row, a field.
@@ -211,6 +216,36 @@ func Christmas(dark bool) Palette {
 	}
 }
 
+// Sketch is the hand-drawn appearance: an off-white paper page with ink
+// lines, a warm terracotta accent and flat, muted fills chosen to sit
+// beside the charcoal without competing with the three feedback colours.
+// The palette is the one part of the theme that does not change; the rest
+// of the look is drawn wherever the view asks for tk.Sketch.
+func Sketch() Palette {
+	return Palette{
+		Sketch:       true,
+		Bg:           ui.RGB(250, 245, 235),
+		Surface:      ui.RGB(255, 252, 245),
+		Raised:       ui.RGB(255, 255, 250),
+		Well:         ui.RGB(241, 233, 217),
+		Border:       ui.RGBA(43, 43, 43, 0.16),
+		BorderStrong: ui.RGBA(43, 43, 43, 0.52),
+		Text:         ui.RGB(43, 43, 43),
+		Muted:        ui.RGB(112, 100, 86),
+		Faint:        ui.RGB(154, 142, 126),
+		Ink:          ui.RGB(45, 43, 40),
+		InkText:      ui.RGB(252, 247, 238),
+		Accent:       ui.RGB(226, 108, 70),
+		AccentText:   ui.RGB(255, 250, 244),
+		Success:      ui.RGB(74, 138, 96),
+		SuccessTint:  ui.RGBA(123, 160, 91, 0.16),
+		Error:        ui.RGB(194, 72, 62),
+		ErrorTint:    ui.RGBA(194, 72, 62, 0.13),
+		Warm:         ui.RGB(201, 138, 46),
+		WarmTint:     ui.RGBA(242, 193, 78, 0.20),
+	}
+}
+
 // Stage colours are the one place the interface spends colour on state.
 // They are fixed for good: 待加固 is warm, 初识 blue, 熟练 green and 稳固
 // violet, in both appearances. Reusing the same four everywhere a word's
@@ -364,6 +399,9 @@ func (p Palette) Theme() *ui.Theme {
 		// A field's focus ring and its selected text take the season's gold,
 		// so the controls MyGo draws belong to the same theme as the cards.
 		focus, selection = p.Gold, p.GoldTint
+	}
+	if p.Sketch {
+		focus, selection = p.Accent, p.WarmTint
 	}
 	return &ui.Theme{
 		Dark:            p.Dark,
@@ -680,6 +718,14 @@ func PageIn(c *ui.Context, e ui.Element, dir int, page int) {
 	}
 	Enter(c, e, "page·"+strconv.Itoa(page), p, Settle)
 }
+
+// TargetRetention is the recall probability the schedule aims for, mirrored
+// from the learning model so a chart can draw its goal line without the
+// design package importing the scheduler.
+const TargetRetention = 0.90
+
+// TargetRetentionPct is TargetRetention as a whole percent.
+func TargetRetentionPct() int { return int(math.Round(TargetRetention * 100)) }
 
 // Star is a check mark, drawn rather than typed so it can be trimmed in.
 // The path is in a 24-unit box scaled to size.

@@ -489,6 +489,10 @@ func (a *App) headword(c *ui.Context, tk design.Palette, word, ipa, say string) 
 	col.Children(func() {
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			head := text(c, word, design.SizeDisplay, 700, tk.Text).LineHeight(1.05)
+			if tk.Sketch {
+				// The word itself is set by hand in the sketch theme.
+				head = head.Font("Bradley Hand")
+			}
 			a.hoverWord(c, tk, word, "head:"+word, head)
 			if say != "" {
 				spk, ok := speakerButton(c, tk, 40)
@@ -499,6 +503,12 @@ func (a *App) headword(c *ui.Context, tk design.Palette, word, ipa, say string) 
 				}
 			}
 		})
+		if tk.Sketch {
+			// A terracotta squiggle ruled under the headword instead of a
+			// straight underline.
+			ui.Image(c, sketchSquiggle).Size(min(168, max(96, float32(len([]rune(word)))*26)), 15).
+				TextColor(tk.Accent).Opacity(0.75).IgnoreInput(true)
+		}
 		if ipa != "" {
 			text(c, ipa, design.SizeCallout, 400, tk.Muted)
 		}
@@ -719,7 +729,7 @@ func (a *App) lookupCard(c *ui.Context, tk design.Palette, hit domain.Hit) {
 		}
 
 		if w.Example != "" {
-			ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+			hairline(c, tk)
 			text(c, w.Example, design.SizeCaption, 400, tk.Text).MaxLines(2).Ellipsis("…")
 			if w.ExampleZH != "" {
 				text(c, w.ExampleZH, design.SizeMicro, 400, tk.Muted).MaxLines(2).Ellipsis("…")
@@ -816,9 +826,10 @@ func (a *App) answerChoice(j int) {
 func (a *App) shIntro(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 	w := domain.MustWord(ex.WordID)
 	a.headword(c, tk, ex.Head, ex.Sub, ex.Say)
-	st := domain.StudyOf(w)
-	ui.Column(c).Gap(12).Padding(18).Radius(design.RadiusCard).Background(tk.Surface).
-		Border(1, tk.Border).Children(func() {
+	info := ui.Column(c).Gap(12).Padding(18).Radius(design.RadiusCard).Background(tk.Surface).
+		Border(1, tk.Border)
+	info = skFrame(info, tk, 15)
+	info.Children(func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			pill(c, tk, w.POS, nil, tk.Muted, tk.Raised)
 			text(c, w.ZH, design.SizeHeadline, 600, tk.Text)
@@ -829,7 +840,9 @@ func (a *App) shIntro(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 				text(c, w.ExampleZH, design.SizeCaption, 400, tk.Muted)
 			})
 		}
-		a.studyNotes(c, tk, w, st)
+		if a.Prog.Settings.StudyNotesOn() {
+			a.studyNotes(c, tk, w, domain.StudyOf(w))
+		}
 	})
 }
 
@@ -844,7 +857,7 @@ func (a *App) studyNotes(c *ui.Context, tk design.Palette, w domain.Word, st dom
 		len(st.Similar) == 0 && len(st.Phrases) == 0 {
 		return
 	}
-	ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+	hairline(c, tk)
 	ui.Column(c).Gap(8).Children(func() {
 		noteRow := func(label string, body func()) {
 			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(10).Children(func() {
@@ -911,6 +924,7 @@ func (a *App) shChoose(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 func (a *App) shSentence(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 	box := ui.Column(c).FillWidth().Gap(10).Padding(18, 20).Radius(design.RadiusCard).
 		Background(tk.Surface).Border(1, tk.Border)
+	box = skFrame(box, tk, 15)
 	box.Children(func() {
 		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
 			line := a.englishLine(c, tk, ex.Head, design.SizeHeadline, 500, tk.Text, "sent:"+ex.ID)
@@ -949,6 +963,7 @@ func (a *App) shType(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 		input := ui.TextInput(c, &a.sess.Typed).FillWidth().Height(58).PaddingX(16).
 			Radius(design.RadiusField).FontSize(21).Placeholder("用英文写出来")
 		input.Background(tk.Surface).Border(1, tk.Border)
+		input = skField(input, tk, design.RadiusField)
 		// The field's own caret is a hard blink; the one drawn under this
 		// one breathes, so a learner typing sees a cursor that follows the
 		// letters softly rather than a line snapping in and out.
@@ -1195,6 +1210,7 @@ func (a *App) shBuild(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 						// places for a frame before the flight began, which
 						// is what made the move look cut rather than slid.
 						slot.Background(tk.Raised).Border(1, tk.Border)
+						slot = skFrame(slot, tk, 9)
 					} else {
 						slot.Opacity(0)
 					}
@@ -1824,6 +1840,7 @@ func tokenChip(c *ui.Context, tk design.Palette, label string, bank bool, key st
 		bg = tk.Raised
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross)).Border(1, tk.Border)
+	b = skFrame(b, tk, 9)
 	pressPose(b)
 	b.Children(func() {
 		text(c, label, design.SizeBody, 500, tk.Text)
@@ -1959,13 +1976,18 @@ func (a *App) exitSheet(c *ui.Context, tk design.Palette) {
 				card := ui.Column(c).Width(348).Padding(28, 26).Gap(18).
 					Radius(design.RadiusPanel).Background(tk.Surface).
 					Border(1, tk.Border).Modal()
+				if tk.Sketch {
+					card = skFrame(card, tk, 18)
+				}
 				card.Opacity(k).Translate(0, 12*(1-k))
 				// The shadow is fixed: Opacity(k) fades it with the card, so
 				// it arrives with the sheet rather than after it.
-				if tk.Dark {
-					card.Shadow(0, 30, 70, -22, ui.RGBA(0, 0, 0, 0.80))
-				} else {
-					card.Shadow(0, 26, 60, -24, ui.RGBA(0, 0, 0, 0.30))
+				if !tk.Sketch {
+					if tk.Dark {
+						card.Shadow(0, 30, 70, -22, ui.RGBA(0, 0, 0, 0.80))
+					} else {
+						card.Shadow(0, 26, 60, -24, ui.RGBA(0, 0, 0, 0.30))
+					}
 				}
 				card.OnClick(func() {})
 				if a.exitClosing {
@@ -2264,10 +2286,18 @@ func (a *App) verdict(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 
 	band := ui.Column(c).FillWidth().Padding(14, 16).Radius(16).Gap(8)
 	band.Background(band.AnimateColor("bg", tint, design.Cross))
-	// A tint alone is almost the page's own grey; a shallow shadow lifts the
-	// band off it so the verdict reads as an answer arriving, not as part of
-	// the question. On black a shadow would only muddy the page.
-	if !tk.Dark {
+	if tk.Sketch {
+		// The verdict is a torn slip from a notebook: tinted paper edged in
+		// the verdict's colour, with a hand-circled tick or cross.
+		band.Shadow(2.5, 3, 0, 0, ui.RGBA(43, 43, 43, 0.14))
+		seed := skSeed("verdict" + title)
+		band.Draw(func(p *ui.Painter, r ui.Rect) {
+			skStrokeOutline(p, r, 13, withAlpha(accent, 0.82), 1.9, seed)
+		})
+	} else if !tk.Dark {
+		// A tint alone is almost the page's own grey; a shallow shadow lifts the
+		// band off it so the verdict reads as an answer arriving, not as part of
+		// the question. On black a shadow would only muddy the page.
 		band.Shadow(0, 2, 6, -2, ui.RGBA(0, 0, 0, 0.06)).
 			Shadow(0, 10, 26, -10, ui.RGBA(0, 0, 0, 0.12))
 	}
@@ -2275,15 +2305,28 @@ func (a *App) verdict(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 
 	band.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(14).Children(func() {
-			mark := ui.Box(c).Size(44, 44).Radius(22).Center().Shrink(0)
-			mark.Background(accent)
-			mark.Children(func() {
-				if correct {
-					check(c, tk, 22, true, tk.InkText)
-				} else {
-					ui.Icon(c, lucide.X()).FontSize(20).TextColor(tk.InkText)
-				}
-			})
+			if tk.Sketch {
+				// A hand-scribbled circle around the mark, in the verdict's
+				// own colour, instead of a solid disc.
+				mark := ui.Box(c).Size(44, 44).Center().Shrink(0)
+				mark.Children(func() {
+					art := sketchCheck
+					if !correct {
+						art = sketchCross
+					}
+					ui.Image(c, art).Size(44, 44).TextColor(accent).Opacity(0.95).IgnoreInput(true)
+				})
+			} else {
+				mark := ui.Box(c).Size(44, 44).Radius(22).Center().Shrink(0)
+				mark.Background(accent)
+				mark.Children(func() {
+					if correct {
+						check(c, tk, 22, true, tk.InkText)
+					} else {
+						ui.Icon(c, lucide.X()).FontSize(20).TextColor(tk.InkText)
+					}
+				})
+			}
 
 			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
 				text(c, title, design.SizeBody, 700, accent)
@@ -2308,7 +2351,7 @@ func (a *App) verdict(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 				// the learner has just thought hard about it: a phrase it
 				// lives in, a word sharing its root, or a look-alike to keep
 				// apart from it. Only one, so the verdict stays a verdict.
-				if line := verdictInsight(ex); line != "" {
+				if line := verdictInsight(ex, a.Prog.Settings.StudyNotesOn()); line != "" {
 					ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
 						ui.Icon(c, lucide.BookOpen()).FontSize(11).TextColor(tk.Faint)
 						text(c, line, design.SizeMicro, 450, tk.Muted).SingleLine().
@@ -2344,6 +2387,12 @@ func filledAt(c *ui.Context, tk design.Palette, label string, icon *ui.SVG,
 	b := ui.ButtonBase(c).Height(height).Radius(min(16, height/2)).
 		Row().AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	if tk.Sketch {
+		// The verdict's way forward is drawn like the primary button: a flat
+		// fill, two pencil passes around it and a hard shadow on the paper.
+		b.Shadow(2, 2.5, 0, 0, ui.RGBA(43, 43, 43, 0.22))
+		skOutline(b, min(13, height/2-1), withAlpha(tk.Ink, 0.85), 1.9, skSeed(label))
+	}
 	pressPose(b)
 	b.Children(func() {
 		if icon != nil {
@@ -2380,7 +2429,10 @@ func verdictGloss(ex domain.Exercise) string {
 // the meaning on a verdict. Phrases come first because they put the word in
 // a sentence; then the root family; then a look-alike; then the beats of a
 // long spelling. An empty string leaves the band as it was.
-func verdictInsight(ex domain.Exercise) string {
+func verdictInsight(ex domain.Exercise, on bool) string {
+	if !on {
+		return ""
+	}
 	switch ex.Kind {
 	case domain.KindIntro, domain.KindMatch:
 		return ""

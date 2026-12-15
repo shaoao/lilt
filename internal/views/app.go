@@ -160,6 +160,11 @@ type App struct {
 	// stat cards count and deal themselves in from that instant.
 	typingResultAt  time.Time
 	typingResultRun uint64
+	// burstPieces are the paper scraps of the current settlement. They are
+	// tossed once when the result lands, from a fresh seed every round, and
+	// painted by one draw callback: no element per scrap, no keyframes.
+	burstPieces []confettiPiece
+	burstSeed   uint64
 	// The share card's artwork is built once per round and kept until the
 	// numbers change, so drawing the card costs one image lookup per frame
 	// and saving it encodes the same artwork the learner just saw.
@@ -327,6 +332,9 @@ type App struct {
 	// again rather than inheriting the previous list's settled poses.
 	findRun      uint64
 	findResultAt time.Time
+	// findCopiedAt is when the translation was last put on the clipboard;
+	// the copy button reads "已复制" for a moment after.
+	findCopiedAt time.Time
 
 	// hoverSaid is the word a lookup card last read aloud, so resting on a
 	// word says it once rather than on every frame the card is drawn.
@@ -1075,6 +1083,14 @@ func (a *App) palette(c *ui.Context) design.Palette {
 		// night after that, whatever the Mac's appearance is set to.
 		hour := time.Now().Hour()
 		return design.Christmas(hour < 7 || hour >= 18)
+	case "sketch":
+		// The hand-drawn theme is paper in every light; the terracotta
+		// accent is the default, and a chosen colour may still replace it.
+		p := design.Sketch()
+		if acc := a.Prog.Settings.Accent; acc != "" && acc != "ink" {
+			p = design.WithAccent(p, acc)
+		}
+		return p
 	}
 	return design.WithAccent(design.For(dark), a.Prog.Settings.Accent)
 }
@@ -1153,6 +1169,9 @@ func (a *App) flameLostNotice(c *ui.Context, tk design.Palette) {
 			Background(tk.Surface).Border(1, tk.Border).
 			Shadow(0, 16, 36, -12, ui.RGBA(0, 0, 0, 0.28)).
 			Opacity(fade).Translate(0, -8*(1-fade)).PassThrough()
+		if tk.Sketch {
+			card = skFrame(card, tk, 14)
+		}
 		card.Children(func() {
 			glow := ui.Box(c).Size(40, 40).Radius(13).Center().Shrink(0).
 				Background(tk.WarmTint).PassThrough()
@@ -1202,7 +1221,7 @@ func (a *App) topBar(c *ui.Context, tk design.Palette) {
 		// The festival look is chosen once and lived in; a sun/moon toggle
 		// would quietly take it away, so the control is not offered while
 		// it is on. The settings page still holds the way out.
-		if !tk.Festive {
+		if !tk.Festive && !tk.Sketch {
 			if _, ok := iconButton(c, tk, appearanceIcon(tk.Dark), 16, 32, tk.Muted); ok {
 				a.flipAppearance(tk.Dark)
 			}
@@ -1535,13 +1554,32 @@ func (a *App) navItem(c *ui.Context, tk design.Palette, label string, s Screen, 
 	// The hover here is the same ground every quiet control takes, so the
 	// tabs, the corner and the round icons all answer the pointer alike in
 	// both appearances.
-	if b.Hovered() && !active {
+	hot := b.Hovered()
+	if hot && !active {
 		bg = hoverFill(tk)
 	}
-	if active {
+	if active && !tk.Sketch {
 		bg = tk.Raised
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	if tk.Sketch {
+		// The chosen tab is marked with a terracotta marker stroke under its
+		// name instead of a raised pill; an unhovered neighbour is left bare,
+		// and the pointer draws a light pencil box around it. The hover is
+		// read at build time because a Draw callback may replay later.
+		seed := skSeed(label)
+		b.Draw(func(p *ui.Painter, r ui.Rect) {
+			if active {
+				y := r.Y + r.H - 5.5
+				x0, x1 := r.X+9, r.X+r.W-9
+				p.StrokePath(skWobbleLine(x0, y, x1+2, y-0.8, 1.4, seed), 3.2, withAlpha(tk.Accent, 0.88))
+				p.StrokePath(skWobbleLine(x0+5, y+2.8, x1-7, y+2.1, 1.1, seed+4.2), 1.0, withAlpha(tk.Ink, 0.34))
+			} else if hot {
+				rr := ui.Rect{X: r.X + 4, Y: r.Y + 4, W: r.W - 8, H: r.H - 8}
+				p.StrokePath(skWobbleRect(rr, 8, 0.9, seed), 1.3, withAlpha(tk.Ink, 0.3))
+			}
+		})
+	}
 	b.Children(func() {
 		text(c, label, design.SizeCaption, weight, b.AnimateColor("fg", col, design.Cross))
 		if badge > 0 {
@@ -2399,7 +2437,7 @@ func (a *App) DebugXP(xp int) {
 // the theme without touching the system setting.
 func (a *App) DebugAppearance(name string) {
 	switch name {
-	case "light", "dark", "system", "christmas":
+	case "light", "dark", "system", "christmas", "sketch":
 		a.appearance = name
 	}
 }

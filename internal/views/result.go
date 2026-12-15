@@ -43,9 +43,20 @@ func (a *App) resultView(c *ui.Context, tk design.Palette) {
 						complete = "跳级测试"
 					}
 					text(c, complete, design.SizeCaption, 600, tk.Faint).LetterSpacing(1.2)
-					text(c, r.Title, design.SizeTitle, 700, tk.Text).TextAlign(ui.Center)
+					title := text(c, r.Title, design.SizeTitle, 700, tk.Text).TextAlign(ui.Center)
+					if tk.Sketch {
+						title = title.Font("Bradley Hand")
+					}
 					if r.Perfect {
 						pill(c, tk, "全对", lucide.Check(), tk.Success, tk.SuccessTint)
+					}
+					if tk.Sketch {
+						// A few pencil stars scattered above the score ring.
+						ui.Row(c).Gap(10).AlignItems(ui.Center).PaddingTop(2).Children(func() {
+							ui.Image(c, sketchStar).Size(20, 20).TextColor(tk.Warm).Rotate(-11).IgnoreInput(true)
+							ui.Image(c, sketchSpark).Size(15, 15).TextColor(tk.Accent).Rotate(9).IgnoreInput(true)
+							ui.Image(c, sketchStar).Size(13, 13).TextColor(tk.Accent).Rotate(15).IgnoreInput(true)
+						})
 					}
 				})
 
@@ -80,8 +91,10 @@ func (a *App) resultView(c *ui.Context, tk design.Palette) {
 				a.streakCard(c, tk)
 
 				if len(r.NewWords) > 0 {
-					ui.Column(c).FillWidth().Gap(8).Padding(16).Radius(design.RadiusCard).
-						Background(tk.Surface).Border(1, tk.Border).Children(func() {
+					wordsBox := ui.Column(c).FillWidth().Gap(8).Padding(16).Radius(design.RadiusCard).
+						Background(tk.Surface).Border(1, tk.Border)
+					wordsBox = skFrame(wordsBox, tk, 15)
+					wordsBox.Children(func() {
 						text(c, "今天新学的 "+itoa(len(r.NewWords))+" 个词", design.SizeCaption, 500, tk.Muted)
 						ui.Row(c).Wrap().Gap(6).Children(func() {
 							for _, id := range r.NewWords {
@@ -159,6 +172,7 @@ func (a *App) streakCard(c *ui.Context, tk design.Palette) {
 
 	box := ui.Column(c).FillWidth().Padding(16).Radius(design.RadiusCard).
 		Background(tk.Surface).Border(1, tk.Border).Gap(10)
+	box = skFrame(box, tk, 15)
 	design.RiseIn(c, box)
 	box.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
@@ -202,12 +216,13 @@ func (a *App) streakCard(c *ui.Context, tk design.Palette) {
 
 // statCell is one of the three numbers under the ring.
 func (a *App) statCell(c *ui.Context, tk design.Palette, value, label string) {
-	ui.Column(c).Grow(1).Basis(0).PaddingY(14).Radius(design.RadiusCard).
-		Background(tk.Surface).Border(1, tk.Border).Gap(2).AlignItems(ui.Center).
-		Children(func() {
-			text(c, value, 20, 700, tk.Text)
-			text(c, label, design.SizeMicro, 500, tk.Faint)
-		})
+	cell := ui.Column(c).Grow(1).Basis(0).PaddingY(14).Radius(design.RadiusCard).
+		Background(tk.Surface).Border(1, tk.Border).Gap(2).AlignItems(ui.Center)
+	cell = skFrame(cell, tk, 15)
+	cell.Children(func() {
+		text(c, value, 20, 700, tk.Text)
+		text(c, label, design.SizeMicro, 500, tk.Faint)
+	})
 }
 
 // practiceCard is the end of a review run, told in words rather than in a
@@ -218,6 +233,7 @@ func (a *App) practiceCard(c *ui.Context, tk design.Palette, r *Result) {
 	now := time.Now()
 	box := ui.Column(c).FillWidth().Padding(16).Radius(design.RadiusCard).
 		Background(tk.Surface).Border(1, tk.Border).Gap(8)
+	box = skFrame(box, tk, 15)
 	design.RiseIn(c, box)
 	box.Children(func() {
 		if len(r.Wrong) == 0 {

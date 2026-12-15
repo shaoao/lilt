@@ -11,7 +11,7 @@ import (
 
 // Settings are the choices a learner keeps.
 type Settings struct {
-	// Appearance is "system", "light" or "dark".
+	// Appearance is "system", "light", "dark", "christmas" or "sketch".
 	Appearance string `json:"appearance"`
 	// Voice is the system voice used to speak English, empty for the
 	// system default.
@@ -21,6 +21,11 @@ type Settings struct {
 	Rate int `json:"rate"`
 	// SpeakOnOpen reads a new word aloud as its card appears.
 	SpeakOnOpen bool `json:"speak_on_open"`
+	// StudyNotes shows the extra learning card on a first-meeting card:
+	// syllables, word parts, root family, look-alikes and phrases, plus one
+	// extra fact after each verdict. A pointer so a record written before
+	// the switch existed reads as on: nil is the default, which is yes.
+	StudyNotes *bool `json:"study_notes,omitempty"`
 	// HoverSpeak reads a word aloud as its lookup card shows. It is a
 	// pointer rather than a bool so a record written before the switch
 	// existed still reads as on: nil is the default, which is yes.
@@ -141,6 +146,9 @@ type Settings struct {
 // stored index outside it is from a build with a shorter list.
 const typingKeyCount = 14
 
+// StudyNotesOn reports whether the extra learning card is shown.
+func (s Settings) StudyNotesOn() bool { return s.StudyNotes == nil || *s.StudyNotes }
+
 // DeckAutoOn reports whether the review deck turns itself.
 func (s Settings) DeckAutoOn() bool {
 	return s.DeckAuto == nil || *s.DeckAuto
@@ -177,6 +185,7 @@ func (s Settings) TypingRepeatCount() int {
 // DefaultSettings is what a new learner starts with.
 func DefaultSettings() Settings {
 	hover := true
+	studyNotes := true
 	deckAuto := true
 	keySound := true
 	typingGloss := true
@@ -184,7 +193,7 @@ func DefaultSettings() Settings {
 	peek := false
 	return Settings{
 		Appearance: "system", Rate: 150, SpeakOnOpen: true, Sound: true,
-		HoverSpeak: &hover, DeckAuto: &deckAuto,
+		HoverSpeak: &hover, StudyNotes: &studyNotes, DeckAuto: &deckAuto,
 		TypingKeySound: &keySound, TypingGloss: &typingGloss,
 		TypingNeighbours: &neighbours, TypingPeek: &peek,
 		TypingWordSize: 56, TypingGlossSize: 15,
@@ -225,6 +234,9 @@ func (s *Settings) fillDefaults() {
 	}
 	if s.HoverSpeak == nil {
 		s.HoverSpeak = d.HoverSpeak
+	}
+	if s.StudyNotes == nil {
+		s.StudyNotes = d.StudyNotes
 	}
 	if s.DeckAuto == nil {
 		s.DeckAuto = d.DeckAuto
@@ -975,6 +987,86 @@ func (p *Progress) DueBuckets(now time.Time) (late, today, later int) {
 // right now, on the memory model's own terms.
 func (p *Progress) AverageRetrievability(now time.Time) float32 {
 	return p.ensure(now).avg
+}
+
+// retentionDays is the horizon of the memory projection: four weeks plus a
+// couple of days, matching the load forecast on the same card.
+const retentionDays = 30
+
+// RetentionCurve projects how much of the learned vocabulary will be held
+// on each of the next days, today first, if nothing is reviewed in between.
+// It is the forgetting curve of the whole vocabulary rather than of one
+// card: day 0 is today's average recall and every later point is the mean
+// of all learned cards' retrievability at that future moment. A learner can
+// see the slope they are on and decide whether to review before it dips
+// under the 90% target.
+func (p *Progress) RetentionCurve(now time.Time, days int) []float32 {
+	if days <= 0 {
+		days = 1
+	}
+	s := p.ensure(now)
+	p.ensureRetention(s, now)
+	out := make([]float32, days)
+	copy(out, s.retention[:min(days, len(s.retention))])
+	return out
+}
+
+// RetentionBuckets counts learned words by how well they are held now:
+// solid at 90% recall or better, slipping between 75% and 90%, and at risk
+// below 75%. Together they add up to the learned words in the record.
+func (p *Progress) RetentionBuckets(now time.Time) [3]int {
+	s := p.ensure(now)
+	p.ensureRetention(s, now)
+	return s.retBuckets
+}
+
+// ensureRetention fills the projection for the snapshot if it belongs to an
+// older revision or day. It is lazy so a page that never asks for the curve
+// never pays for the power functions, and cached so a page that does ask
+// pays once.
+func (p *Progress) ensureRetention(s *snapshot, now time.Time) {
+	if s.retReady && s.retRev == p.rev && s.retDay == s.day {
+		return
+	}
+	curve := make([]float32, retentionDays)
+	var buckets [3]int
+	n := 0
+	for _, c := range p.Cards {
+		if c.State == StateNew || c.Stability <= 0 {
+			continue
+		}
+		n++
+		r0 := c.RetrievabilityAt(now)
+		switch {
+		case r0 >= TargetRetention:
+			buckets[0]++
+		case r0 >= 0.75:
+			buckets[1]++
+		default:
+			buckets[2]++
+		}
+		if c.Last == 0 {
+			continue
+		}
+		last := time.Unix(c.Last, 0)
+		// R(t) = (1 + factor*t/S)^decay, in days since the last answer at
+		// each future day. Day 0 uses the same elapsed time as r0 so the
+		// first point matches AverageRetrievability.
+		for d := 0; d < retentionDays; d++ {
+			elapsed := now.Add(time.Duration(d)*24*time.Hour).Sub(last).Hours() / 24
+			curve[d] += float32(c.Retrievability(elapsed))
+		}
+	}
+	if n > 0 {
+		for d := range curve {
+			curve[d] /= float32(n)
+		}
+	}
+	s.retention = curve
+	s.retBuckets = buckets
+	s.retReady = true
+	s.retRev = p.rev
+	s.retDay = s.day
 }
 
 // StageCounts counts the learned words in the four buckets.

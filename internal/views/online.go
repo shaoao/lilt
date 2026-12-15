@@ -770,6 +770,7 @@ func (a *App) onlineManageRow(c *ui.Context, tk design.Palette, b online.Book) {
 
 	row := ui.Row(c).FillWidth().Padding(10).Gap(12).Radius(12).
 		Background(tk.Surface).Border(1, tk.Border).AlignItems(ui.Center)
+	row = skFrame(row, tk, 11)
 	if removing {
 		e := t * t
 		row.Opacity(1-e).Translate(0, -5*e).Rotate(-1.4*e).Scale(1-0.03*e, 1)
@@ -1420,6 +1421,9 @@ func (a *App) onlineFilterSheet(c *ui.Context, tk design.Palette, x, y, w, h flo
 	card := ui.Column(c).Absolute().Left(x).Top(y).Width(w).Height(h).Radius(14).
 		Background(tk.Surface).Border(1, tk.Border).
 		Shadow(0, 18, 40, -16, ui.RGBA(0, 0, 0, 0.45)).Modal()
+	if tk.Sketch {
+		card = skFrame(card, tk, 13)
+	}
 	card.OnClick(func() {})
 	design.Enter(c, card, "ofilter", ui.Pose{Y: 6, Scale: 0.98, Fade: 1}, design.Snap)
 	card.Children(func() {

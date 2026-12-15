@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
@@ -85,6 +86,7 @@ func (a *App) refreshFind() {
 	a.findKey = q
 	a.findSel = 0
 	a.findRun++
+	a.findCopiedAt = time.Time{}
 	a.findTypedAt = time.Now()
 	a.findResultAt = a.findTypedAt
 	a.clearFindWeb()
@@ -104,8 +106,10 @@ func (a *App) refreshFind() {
 	a.findHits = hits
 }
 
-// findPanel is the window itself: a dimmed page behind, the small panel in
-// front, and the field already waiting for a word.
+// findPanel is the window itself: the page behind is frosted, the panel
+// floats on it, and the field is already waiting for a word or a line. The
+// frost and the panel live on separate layers: a blur paints over whatever
+// came before it, so the panel must be stacked after it to keep its paper.
 func (a *App) findPanel(c *ui.Context, tk design.Palette) {
 	if !a.findOpen {
 		return
@@ -120,22 +124,18 @@ func (a *App) findPanel(c *ui.Context, tk design.Palette) {
 
 	ui.Overlay(c, func() {
 		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
-		dim := ui.RGBA(0, 0, 0, 0.16)
-		if tk.Dark {
-			dim = ui.RGBA(0, 0, 0, 0.38)
-		}
-		back.Background(dim)
+		back.Material(glass.Blur{Radius: 18})
 		back.OnClick(func() { a.closeFind() })
 	})
 	ui.Overlay(c, func() {
 		winW, winH := c.Size()
-		w := min(620, winW-32)
-		h := min(620, winH-100)
+		w := min(640, winW-32)
+		h := min(640, winH-100)
 		x := (winW - w) / 2
-		y := max(56, (winH-h)/2-12)
+		y := max(64, (winH-h)/2-14)
 		k := windowIn(a.findAt, time.Time{}, false)
 		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(w).Height(h).
-			Radius(20).Modal()
+			Radius(design.RadiusPanel).Modal()
 		panel.OnClick(func() {})
 		panel.Transition(design.ExitTransition(design.CardPose))
 		windowSurface(c, tk, panel, k)
@@ -266,6 +266,12 @@ func (a *App) startFindWeb(q string) {
 		if err != nil || quick.Word == "" {
 			return
 		}
+		// A sentence or a passage has its translation already; asking a
+		// word dictionary about a whole line would only add noise.
+		if quick.Sentence {
+			a.sendFindWeb(findWebOutcome{key: q, stage: 2, res: quick})
+			return
+		}
 		detail, err := dictionary.Details(ctx, quick.Word)
 		if err != nil {
 			a.sendFindWeb(findWebOutcome{key: q, stage: 2, err: err})
@@ -310,24 +316,35 @@ drain:
 }
 
 // findBody is the panel's inside: the title, the one field, and the results.
+// It is deliberately sparse: a quiet caption, one large field that springs
+// into place, a hairline, then the answer.
 func (a *App) findBody(c *ui.Context, tk design.Palette) {
-	ui.Column(c).FillWidth().FillHeight().Padding(16, 18, 18, 18).Gap(12).Children(func() {
+	ui.Column(c).FillWidth().FillHeight().Padding(18, 20, 20, 20).Gap(14).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Icon(c, lucide.Search()).FontSize(15).TextColor(tk.Faint)
-			text(c, "查词", design.SizeBody, 700, tk.Text)
+			ui.Icon(c, lucide.Search()).FontSize(13).TextColor(tk.Faint)
+			text(c, "查词", design.SizeCallout, 650, tk.Text)
 			ui.Spacer(c).Grow(1)
-			text(c, "中英双向", design.SizeMicro, 500, tk.Faint)
-			if _, clicked := iconButton(c, tk, lucide.X(), 14, 26, tk.Muted); clicked {
+			text(c, "中英互查 · 整句翻译", design.SizeMicro, 450, tk.Faint)
+			if _, clicked := iconButton(c, tk, lucide.X(), 14, 28, tk.Muted); clicked {
 				a.closeFind()
 			}
 		})
-		field := ui.SearchField(c, &a.findQuery).FillWidth().Height(40).
-			Placeholder("输入英文或中文，例如 fragile、脆弱").Label("查词")
+		// The field arrives on a spring with a little bounce, so opening
+		// the lookup feels like something landing in hand rather than a
+		// panel blinking on. It asks for frames only while settling.
+		k := design.SpringIn(a.findAt, 0.42, 0.64)
+		if !design.SettledSpring(a.findAt, 0.42, 0.64) {
+			c.AnimationFrame()
+		}
+		field := ui.SearchField(c, &a.findQuery).FillWidth().Height(46).Radius(14).
+			Placeholder("输入英文或中文，或粘贴一整句…").Label("查词")
+		field = skField(field, tk, 14)
+		field.Scale(0.92+0.08*k, 0.92+0.08*k).Translate(0, 6*(1-k))
 		if a.findFocus {
 			field.Focus()
 			a.findFocus = false
 		}
-		ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+		hairline(c, tk)
 		ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.findScroll).
 			Children(func() {
 				// The bar sits over the right edge of the scroll area; the
@@ -362,7 +379,7 @@ func (a *App) findResults(c *ui.Context, tk design.Palette) {
 	if rest <= 0 {
 		return
 	}
-	ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+	hairline(c, tk)
 	text(c, "其他匹配 · "+itoa(rest), design.SizeMicro, 600, tk.Faint).
 		LetterSpacing(0.5)
 	shown := 0
@@ -378,15 +395,16 @@ func (a *App) findResults(c *ui.Context, tk design.Palette) {
 	}
 }
 
-// findWebView is the answer from the general dictionary: the word, how it
-// sounds, its Chinese meaning, and the English senses with examples. It is
-// what makes the window a dictionary rather than an index of the shelf.
+// findWebView is the answer from the general dictionary: a translated line
+// or passage, or the word, how it sounds in American and British English,
+// its Chinese meaning, and the English senses with examples. It is what
+// makes the window a dictionary and a translator in one field.
 func (a *App) findWebView(c *ui.Context, tk design.Palette, q string) {
 	if a.findWebErr != "" {
 		ui.Column(c).FillWidth().PaddingY(24).AlignItems(ui.Center).Gap(10).Children(func() {
 			ui.Icon(c, lucide.BookOpen()).FontSize(24).TextColor(tk.Faint)
 			text(c, a.findWebErr, design.SizeBody, 600, tk.Text).TextAlign(ui.Center)
-			text(c, "词库里也没有这个词，联网后可以查任何单词。",
+			text(c, "词库里也没有这个词，联网后可以查词、也可以翻译整句。",
 				design.SizeCaption, 400, tk.Faint).TextAlign(ui.Center)
 			if _, clicked := tagButton(c, tk, "find-retry", "重试", lucide.RotateCcw()); clicked {
 				a.findWebErr = ""
@@ -399,7 +417,7 @@ func (a *App) findWebView(c *ui.Context, tk design.Palette, q string) {
 	if a.findWeb == nil && (a.findWebLoading || time.Since(a.findTypedAt) < 240*time.Millisecond) {
 		ui.Column(c).FillWidth().PaddingY(30).AlignItems(ui.Center).Gap(6).Children(func() {
 			text(c, "正在查「"+q+"」…", design.SizeCallout, 500, tk.Muted)
-			text(c, "词库里没有，正在联网查。", design.SizeMicro, 400, tk.Faint)
+			text(c, "词库里没有，正在联网查词或翻译。", design.SizeMicro, 400, tk.Faint)
 		})
 		return
 	}
@@ -409,49 +427,89 @@ func (a *App) findWebView(c *ui.Context, tk design.Palette, q string) {
 		return
 	}
 
+	heroWord := strings.TrimSpace(res.Word)
+	translated := strings.TrimSpace(res.Translation)
+	sameAsWord := translated != "" && strings.EqualFold(translated, heroWord)
+	// A line read as a translation rather than as a dictionary entry: the
+	// source sits quietly above, the translation is the large answer.
+	translationHero := translated != "" && !sameAsWord &&
+		(res.Sentence || res.ChineseQuery && (heroWord == "" || hasHanRunes(heroWord)))
+
 	ui.Column(c).FillWidth().Gap(10).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			text(c, res.Word, design.SizeTitle, 700, tk.Text).SingleLine().MaxLines(1).
-				Ellipsis("…")
-			if res.Phonetic != "" {
-				text(c, res.Phonetic, design.SizeCaption, 400, tk.Faint).SingleLine()
+		if translationHero {
+			lang := "英文 → 中文"
+			if res.TranslatedTo == "en" {
+				lang = "中文 → 英文"
 			}
-			// The speaker sits beside the word it speaks, not at the far
-			// edge of the panel where the scroll bar runs.
-			if _, ok := speakerButton(c, tk, 28); ok {
-				a.say(res.Word)
-			}
-			ui.Spacer(c).Grow(1)
-		})
+			ui.Column(c).FillWidth().Gap(9).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+					text(c, "翻译", design.SizeCaption, 600, tk.Muted)
+					chip(c, tk, lang, nil, tk.Faint, tk.Well)
+					ui.Spacer(c).Grow(1)
+					a.findCopyButton(c, tk, res.Translation)
+				})
+				text(c, res.Query, design.SizeCallout, 400, tk.Muted).LineHeight(1.5)
+				hairline(c, tk)
+				big := text(c, res.Translation, design.SizeHeadline, 600, tk.Text).LineHeight(1.4)
+				if tk.Sketch {
+					big = big.Font("Bradley Hand")
+				}
+			})
+		} else {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+				word := text(c, res.Word, design.SizeTitle, 700, tk.Text).SingleLine().MaxLines(1).
+					Ellipsis("…")
+				if tk.Sketch {
+					word.Font("Bradley Hand")
+				}
+				if res.Phonetic != "" {
+					text(c, res.Phonetic, design.SizeCaption, 400, tk.Faint).SingleLine()
+				}
+				ui.Spacer(c).Grow(1)
+				if res.Word != "" && !res.Sentence {
+					a.findVoiceButtons(c, tk, res.Word)
+				}
+			})
 
-		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
-			switch {
-			case res.ChineseQuery:
-				chip(c, tk, "中文「"+res.Query+"」→ 英文", nil, tk.Muted, tk.Well)
-			case res.Sentence && len(strings.Fields(res.Word)) < 4:
-				chip(c, tk, "短语 · 组合查询", nil, tk.Muted, tk.Well)
-			case res.Sentence:
-				chip(c, tk, "整句 · 翻译", nil, tk.Muted, tk.Well)
-			default:
-				chip(c, tk, "通用词典", nil, tk.Muted, tk.Well)
-			}
-			if len(res.Definitions) > 0 {
-				chip(c, tk, itoa(len(res.Definitions))+" 条英文释义", nil, tk.Faint, tk.Well)
-			}
-			for _, tag := range res.Tags {
-				chip(c, tk, tag, nil, tk.Faint, tk.Well)
-			}
-		})
+			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
+				switch {
+				case res.ChineseQuery:
+					chip(c, tk, "中文「"+res.Query+"」→ 英文", nil, tk.Muted, tk.Well)
+				case res.Sentence && len(strings.Fields(res.Word)) < 4:
+					chip(c, tk, "短语 · 组合查询", nil, tk.Muted, tk.Well)
+				case res.Sentence:
+					chip(c, tk, "整句 · 翻译", nil, tk.Muted, tk.Well)
+				default:
+					chip(c, tk, "通用词典", nil, tk.Muted, tk.Well)
+				}
+				if len(res.Definitions) > 0 {
+					chip(c, tk, itoa(len(res.Definitions))+" 条英文释义", nil, tk.Faint, tk.Well)
+				}
+				for _, tag := range res.Tags {
+					chip(c, tk, tag, nil, tk.Faint, tk.Well)
+				}
+			})
 
-		// The Chinese meaning is the line a learner reads first; the English
-		// senses under it are there for the shade of meaning a translation
-		// cannot carry alone. For a whole line it is the translation itself,
-		// so it is set as the answer rather than as a gloss.
-		if res.ZH != "" && !res.ChineseQuery {
-			text(c, res.ZH, design.SizeHeadline, 600, tk.Text).LineHeight(1.4)
+			// The Chinese meaning is the line a learner reads first; the
+			// English senses under it are there for the shade of meaning a
+			// translation cannot carry alone. A Chinese query's ZH is the
+			// query itself, which the chip already shows.
+			if translated != "" && !sameAsWord {
+				ui.Column(c).FillWidth().Padding(10, 12).Radius(10).Background(tk.Well).
+					Gap(4).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+						text(c, "翻译", design.SizeMicro, 600, tk.Faint)
+						ui.Spacer(c).Grow(1)
+						a.findCopyButton(c, tk, translated)
+					})
+					text(c, translated, design.SizeHeadline, 600, tk.Text).LineHeight(1.4)
+				})
+			} else if res.ZH != "" && !res.ChineseQuery {
+				text(c, res.ZH, design.SizeHeadline, 600, tk.Text).LineHeight(1.4)
+			}
 		}
 
-		if res.Sentence && len(a.findWords) > 0 {
+		if len(a.findWords) > 0 && res.Sentence {
 			a.findLineWords(c, tk)
 		}
 
@@ -470,7 +528,7 @@ func (a *App) findWebView(c *ui.Context, tk design.Palette, q string) {
 			extra.Scale(0.994+0.006*clamp01(v), 0.994+0.006*clamp01(v))
 			extra.Children(func() {
 				if len(res.Definitions) > 0 {
-					ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+					hairline(c, tk)
 					text(c, "英文释义", design.SizeMicro, 600, tk.Faint).LetterSpacing(0.5)
 					for i, d := range res.Definitions {
 						if i >= 6 {
@@ -493,7 +551,7 @@ func (a *App) findWebView(c *ui.Context, tk design.Palette, q string) {
 				}
 
 				if len(res.Examples) > 0 {
-					ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+					hairline(c, tk)
 					text(c, "例句", design.SizeMicro, 600, tk.Faint).LetterSpacing(0.5)
 					for i, pair := range res.Examples {
 						ui.Column(c).FillWidth().Padding(10, 12).Radius(10).Background(tk.Well).
@@ -509,7 +567,7 @@ func (a *App) findWebView(c *ui.Context, tk design.Palette, q string) {
 			})
 		}
 
-		if res.Sentence {
+		if res.Sentence || translationHero {
 			text(c, "有道词典 · 机器翻译", design.SizeMicro, 400, tk.Faint)
 		} else {
 			text(c, "有道词典 · WordNet", design.SizeMicro, 400, tk.Faint)
@@ -517,15 +575,86 @@ func (a *App) findWebView(c *ui.Context, tk design.Palette, q string) {
 	})
 }
 
-// findEmpty is the page before a query: what the field is for, in two lines.
-func (a *App) findEmpty(c *ui.Context, tk design.Palette) {
-	ui.Column(c).FillWidth().PaddingY(30).AlignItems(ui.Center).Gap(10).Children(func() {
-		ui.Box(c).Size(44, 44).Radius(14).Center().Background(tk.Well).Children(func() {
-			ui.Icon(c, lucide.Search()).FontSize(20).TextColor(tk.Faint)
+// findVoiceButtons are the two recorded pronunciations beside a word: 美
+// for American, 英 for British. Each fetches Youdao's dictvoice clip once
+// and caches it, so the second listen is immediate.
+func (a *App) findVoiceButtons(c *ui.Context, tk design.Palette, word string) {
+	for _, v := range []struct {
+		label string
+		us    bool
+		tip   string
+	}{{"美", true, "美式发音"}, {"英", false, "英式发音"}} {
+		b := ui.ButtonBase(c).Key("voice" + v.label + ":" + word).Height(26).PaddingX(9).
+			Radius(13).Row().AlignItems(ui.Center).Gap(4).Cursor(ui.CursorPointer).Shrink(0)
+		bg := tk.Well
+		if b.Hovered() {
+			bg = hoverWash(tk)
+		}
+		b.Background(b.AnimateColor("bg", bg, design.Cross))
+		b.Label("查词发音 " + v.tip)
+		smallTip(c, tk, b, v.tip)
+		pressPose(b)
+		b.Children(func() {
+			ui.Icon(c, lucide.Volume2()).FontSize(11).TextColor(tk.Muted)
+			text(c, v.label, design.SizeMicro, 600, tk.Muted)
 		})
-		text(c, "查一个词，或查一个意思", design.SizeBody, 650, tk.Text)
-		text(c, "输入英文或中文，直接开始。", design.SizeCaption, 400, tk.Muted).
-			TextAlign(ui.Center)
+		if b.Clicked() {
+			a.Voice.PlayURL(dictionary.VoiceURL(word, v.us))
+		}
+	}
+}
+
+// findCopyButton puts a translation on the clipboard and says so for a
+// moment, so a line read here can be carried straight into another app.
+func (a *App) findCopyButton(c *ui.Context, tk design.Palette, value string) {
+	copied := !a.findCopiedAt.IsZero() && time.Since(a.findCopiedAt) < 1400*time.Millisecond
+	label, icon := "复制", lucide.Copy()
+	if copied {
+		label, icon = "已复制", lucide.Check()
+	}
+	if _, clicked := tagButton(c, tk, "find-copy", label, icon); clicked {
+		c.WriteClipboard(value)
+		a.findCopiedAt = time.Now()
+		c.Invalidate()
+		c.After(1400 * time.Millisecond)
+	}
+}
+
+// findEmpty is the page before a query: what the field is for, and a few
+// examples that can be tapped to try it.
+func (a *App) findEmpty(c *ui.Context, tk design.Palette) {
+	ui.Column(c).FillWidth().PaddingY(26).AlignItems(ui.Center).Gap(10).Children(func() {
+		if tk.Sketch {
+			// A little open book with a pencil resting beside it.
+			ui.Row(c).AlignItems(ui.Center).Gap(4).PaddingBottom(2).Children(func() {
+				ui.Image(c, sketchBook).Size(62, 51).TextColor(tk.Muted).Opacity(0.8).Rotate(-4).IgnoreInput(true)
+				ui.Image(c, sketchPencil).Size(66, 25).TextColor(tk.Accent).Opacity(0.8).Rotate(4).IgnoreInput(true)
+			})
+		} else {
+			ui.Box(c).Size(44, 44).Radius(14).Center().Background(tk.Well).Children(func() {
+				ui.Icon(c, lucide.Search()).FontSize(20).TextColor(tk.Faint)
+			})
+		}
+		text(c, "查词，也可以翻译", design.SizeBody, 650, tk.Text)
+		text(c, "英文单词、中文词语、整句或整段，输入后直接得到释义与翻译。",
+			design.SizeCaption, 400, tk.Muted).TextAlign(ui.Center).MaxLines(2)
+		ui.Row(c).Gap(6).Wrap().Justify(ui.Center).Children(func() {
+			for _, ex := range []string{"fragile", "脆弱", "Hello, how are you?"} {
+				b := ui.ButtonBase(c).Key("findex:" + ex).Height(26).PaddingX(10).Radius(13).
+					Center().Cursor(ui.CursorPointer)
+				b.Background(b.AnimateColor("bg", pick(tk.Well, hoverWash(tk), b.Hovered()), design.Cross))
+				b.Label("试试 " + ex)
+				b.Children(func() {
+					text(c, ex, design.SizeMicro, 500, tk.Muted)
+				})
+				if b.Clicked() {
+					a.findQuery = ex
+					a.findKey = "\x00"
+					a.findFocus = true
+					a.findTypedAt = time.Now()
+				}
+			}
+		})
 	})
 }
 
@@ -540,16 +669,16 @@ func (a *App) findDetail(c *ui.Context, tk design.Palette, w domain.Word) {
 	col.Opacity(clamp01(k)).Translate(0, (1-k)*12)
 	col.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			text(c, w.EN, design.SizeTitle, 700, tk.Text).SingleLine().MaxLines(1).
+			head := text(c, w.EN, design.SizeTitle, 700, tk.Text).SingleLine().MaxLines(1).
 				Ellipsis("…")
+			if tk.Sketch {
+				head.Font("Bradley Hand")
+			}
 			if w.IPA != "" {
 				text(c, w.IPA, design.SizeCaption, 400, tk.Faint).SingleLine()
 			}
-			// Beside the word, where the scroll bar cannot run over it.
-			if _, ok := speakerButton(c, tk, 28); ok {
-				a.say(w.EN)
-			}
 			ui.Spacer(c).Grow(1)
+			a.findVoiceButtons(c, tk, w.EN)
 		})
 
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
@@ -631,7 +760,7 @@ func (a *App) findRow(c *ui.Context, tk design.Palette, w domain.Word, slot, i i
 // knows, so a sentence read at a glance can also be read word by word. It is
 // a reading aid, not a set of results: nothing here is a target.
 func (a *App) findLineWords(c *ui.Context, tk design.Palette) {
-	ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+	hairline(c, tk)
 	text(c, "逐词", design.SizeMicro, 600, tk.Faint).LetterSpacing(0.5)
 	ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
 		for _, w := range a.findWords {

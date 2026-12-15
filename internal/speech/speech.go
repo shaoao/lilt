@@ -41,6 +41,9 @@ type Speaker struct {
 	rate  int
 	stop  func()
 	muted bool
+	// gen counts every new sound asked for, so a clip that was still
+	// downloading when the learner moved on does not play over the newer one.
+	gen uint64
 }
 
 // New returns a speaker reading at a teacher's pace.
@@ -115,6 +118,7 @@ func (s *Speaker) Say(text string) {
 		stop()
 	}
 	s.mu.Lock()
+	s.gen++
 	s.stop = speak(text, voice, rate)
 	s.mu.Unlock()
 }

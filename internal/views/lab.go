@@ -20,11 +20,12 @@ func (a *App) labPage(c *ui.Context, tk design.Palette) {
 			Gap(18).AlignSelf(ui.Center).Children(func() {
 			head := ui.Column(c).FillWidth().Gap(10).Padding(20).Radius(design.RadiusCard).
 				Background(tk.Surface).Border(1, tk.Border)
+			head = skFrame(head, tk, 15)
 			design.RiseIn(c, head)
 			head.Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(16).Children(func() {
 					ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
-						text(c, "题型测试", design.SizeTitle, 700, tk.Text)
+						sketchPageTitle(c, tk, "题型测试", sketchBulb, 30, 36, 4)
 						text(c, "一次生成全部题型，或逐种试玩。这里的答题不计入学习记录。",
 							design.SizeCallout, 400, tk.Muted)
 					})
@@ -51,6 +52,7 @@ func (a *App) labPage(c *ui.Context, tk design.Palette) {
 func (a *App) kindRow(c *ui.Context, tk design.Palette, k domain.Kind) {
 	row := ui.Row(c).FillWidth().Padding(16).Radius(design.RadiusCard).
 		AlignItems(ui.Center).Gap(14).Background(tk.Surface).Border(1, tk.Border)
+	row = skFrame(row, tk, 15)
 	row.Children(func() {
 		ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {

@@ -56,6 +56,13 @@ type Result struct {
 	// like "look forward to", or a whole line. The window labels the answer
 	// accordingly and skips the word-level parts, which mean nothing here.
 	Sentence bool
+	// Translation is the translated line or passage, in the direction the
+	// query asked for: Chinese for English text, English for Chinese text.
+	// It is set for whole lines and paragraphs in either language, and for
+	// a Chinese phrase whose English reading was found.
+	Translation string
+	// TranslatedTo names the language Translation is in: "zh" or "en".
+	TranslatedTo string
 	// Tags are the exams the word is listed for, such as 高中 or CET6.
 	Tags []string
 	// Definitions are the English senses, which arrive with Details.
@@ -84,19 +91,59 @@ func Quick(ctx context.Context, query string) (Result, error) {
 		return res, fmt.Errorf("没有可查的词")
 	}
 	if hasHan(q) {
-		sug, err := suggest(ctx, q)
-		if err != nil {
-			return res, err
-		}
 		res.ChineseQuery = true
 		res.ZH = q
-		res.Word = firstEnglish(sug.Explain)
+		res.Sentence = isLine(q)
+		// The suggestion endpoint gives the English headword and the
+		// translation endpoint gives the whole meaning; they are two small
+		// requests, so they run together and whichever answers is used.
+		type sugOut struct {
+			s   suggestion
+			err error
+		}
+		type trOut struct {
+			text string
+			err  error
+		}
+		sugCh := make(chan sugOut, 1)
+		trCh := make(chan trOut, 1)
+		go func() { s, err := suggest(ctx, q); sugCh <- sugOut{s, err} }()
+		go func() { t, err := translate(ctx, q); trCh <- trOut{t, err} }()
+		so, to := <-sugCh, <-trCh
+		if to.err == nil && to.text != "" {
+			res.Translation = to.text
+			res.TranslatedTo = "en"
+		}
+		if so.err == nil {
+			res.Word = firstEnglish(so.s.Explain)
+		}
 		if res.Word == "" {
-			return res, fmt.Errorf("没有找到「%s」", q)
+			if res.Translation == "" {
+				if so.err != nil {
+					return res, so.err
+				}
+				return res, fmt.Errorf("没有找到「%s」", q)
+			}
+			// A sentence or a phrase with no single-word equivalent: the
+			// translated line itself is the answer.
+			res.Word = strings.TrimSpace(res.Translation)
+			res.Sentence = true
 		}
 		return res, nil
 	}
-	res.Sentence = len(strings.Fields(q)) > 1
+	res.Sentence = isLine(q)
+	if res.Sentence {
+		if zh, err := translate(ctx, q); err == nil && zh != "" {
+			res.Word = q
+			res.ZH = zh
+			res.Translation = zh
+			res.TranslatedTo = "zh"
+			return res, nil
+		}
+		// Translation may be out of reach; the dictionary still gets its
+		// chance below.
+		res.Sentence = false
+	}
 	sug, err := suggest(ctx, q)
 	if err == nil {
 		res.Word = strings.TrimSpace(sug.Entry)
@@ -106,10 +153,13 @@ func Quick(ctx context.Context, query string) (Result, error) {
 		res.ZH = clean(sug.Explain)
 		return res, nil
 	}
-	if res.Sentence {
-		if zh, terr := translateText(ctx, q); terr == nil {
+	if len(strings.Fields(q)) > 1 {
+		if zh, terr := translate(ctx, q); terr == nil && zh != "" {
 			res.Word = q
 			res.ZH = zh
+			res.Translation = zh
+			res.TranslatedTo = "zh"
+			res.Sentence = true
 			return res, nil
 		}
 	}
@@ -118,6 +168,17 @@ func Quick(ctx context.Context, query string) (Result, error) {
 	// giving up on the first request.
 	res.Word = q
 	return res, nil
+}
+
+// VoiceURL is the address of a spoken clip of a word or line. Youdao's
+// dictvoice endpoint reads the text aloud in a natural recorded voice:
+// type 2 is American and type 1 is British.
+func VoiceURL(text string, us bool) string {
+	t := "1"
+	if us {
+		t = "2"
+	}
+	return "https://dict.youdao.com/dictvoice?audio=" + url.QueryEscape(strings.TrimSpace(text)) + "&type=" + t
 }
 
 // Details fills in a Quick answer with phonetics, exam tags, English senses
@@ -182,13 +243,55 @@ func suggest(ctx context.Context, query string) (suggestion, error) {
 	}, nil
 }
 
-// translateText asks for the meaning of a whole line. It is the last resort
-// for a sentence the dictionary keeps no entry for: a reader who has pasted a
-// line wants the line's meaning, not four unknown words. The answer arrives
-// as rows of [translation, detected language], one row per sentence.
-func translateText(ctx context.Context, text string) (string, error) {
-	u := "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=zh-CN&q=" +
-		url.QueryEscape(text)
+// translate translates a word, a line or a whole passage in either
+// direction: Chinese becomes English, anything else becomes Chinese. Long
+// text is split at newlines and then at sentence or word boundaries so a
+// paragraph does not overflow one request, and the pieces come back in
+// their original order and shape.
+func translate(ctx context.Context, text string) (string, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return "", fmt.Errorf("没有可翻译的内容")
+	}
+	target := "zh-CN"
+	if hasHan(text) {
+		target = "en"
+	}
+	lines := strings.Split(text, "\n")
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			out = append(out, "")
+			continue
+		}
+		parts := make([]string, 0, 2)
+		for _, chunk := range chunkText(line, 450) {
+			tr, err := translateChunk(ctx, chunk, target)
+			if err != nil {
+				return "", err
+			}
+			parts = append(parts, tr)
+		}
+		if target == "zh-CN" {
+			out = append(out, strings.Join(parts, ""))
+		} else {
+			out = append(out, strings.Join(parts, " "))
+		}
+	}
+	res := strings.TrimSpace(strings.Join(out, "\n"))
+	if res == "" {
+		return "", fmt.Errorf("没有找到这段内容的翻译")
+	}
+	return res, nil
+}
+
+// translateChunk asks for one short piece of text. The response is rows of
+// [translation, detected language], one row per sentence; nested shapes
+// from older variants of the endpoint are read too.
+func translateChunk(ctx context.Context, text, target string) (string, error) {
+	u := "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=" +
+		url.QueryEscape(target) + "&q=" + url.QueryEscape(text)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return "", err
@@ -206,20 +309,93 @@ func translateText(ctx context.Context, text string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("翻译服务暂时不可用")
 	}
-	var rows [][]string
-	if err := json.Unmarshal(body, &rows); err != nil {
-		return "", fmt.Errorf("没有找到这句话的翻译")
+	var raw any
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return "", fmt.Errorf("没有找到这段内容的翻译")
 	}
 	var parts []string
-	for _, row := range rows {
-		if len(row) > 0 && strings.TrimSpace(row[0]) != "" {
-			parts = append(parts, strings.TrimSpace(row[0]))
+	collectTranslations(raw, &parts)
+	if len(parts) == 0 {
+		return "", fmt.Errorf("没有找到这段内容的翻译")
+	}
+	sep := " "
+	if target != "en" {
+		sep = ""
+	}
+	return strings.TrimSpace(strings.Join(parts, sep)), nil
+}
+
+// collectTranslations walks the translation response for rows shaped
+// [translation, source language] and appends each translation.
+func collectTranslations(v any, out *[]string) {
+	list, ok := v.([]any)
+	if !ok || len(list) == 0 {
+		return
+	}
+	if len(list) >= 2 {
+		if s, ok := list[0].(string); ok {
+			if _, ok := list[1].(string); ok {
+				if t := strings.TrimSpace(s); t != "" {
+					*out = append(*out, t)
+				}
+				return
+			}
 		}
 	}
-	if len(parts) == 0 {
-		return "", fmt.Errorf("没有找到这句话的翻译")
+	for _, item := range list {
+		switch x := item.(type) {
+		case string:
+			if t := strings.TrimSpace(x); t != "" && len(list) == 1 {
+				*out = append(*out, t)
+			}
+		default:
+			collectTranslations(item, out)
+		}
 	}
-	return strings.Join(parts, ""), nil
+}
+
+// chunkText cuts a line into pieces of at most limit runes, preferring a
+// sentence mark, then a comma, then a space, and only cutting mid-word when
+// there is no other way. Chinese has no spaces, so it breaks at punctuation
+// or at the limit.
+func chunkText(line string, limit int) []string {
+	r := []rune(line)
+	if len(r) <= limit {
+		return []string{line}
+	}
+	var out []string
+	for len(r) > limit {
+		cut := -1
+		// Look back from the limit for the best break.
+		for i := limit; i > limit/2; i-- {
+			switch r[i-1] {
+			case '。', '！', '？', '；', '，', '.', '!', '?', ';', ',':
+				cut = i
+			}
+			if cut > 0 {
+				break
+			}
+		}
+		if cut < 0 {
+			for i := limit; i > limit/2; i-- {
+				if r[i-1] == ' ' || r[i-1] == '\t' {
+					cut = i
+					break
+				}
+			}
+		}
+		if cut < 0 {
+			cut = limit
+		}
+		if piece := strings.TrimSpace(string(r[:cut])); piece != "" {
+			out = append(out, piece)
+		}
+		r = []rune(strings.TrimLeft(string(r[cut:]), " \t"))
+	}
+	if piece := strings.TrimSpace(string(r)); piece != "" {
+		out = append(out, piece)
+	}
+	return out
 }
 
 // entry is the part of a dictionary answer the window needs.
@@ -459,9 +635,30 @@ func firstEnglish(s string) string {
 }
 
 // isLine reports whether a query reads as a whole line rather than as a word
-// or a collocation: four words is already a sentence ("I am very happy").
+// or a collocation: four English words is already a sentence ("I am very
+// happy"), punctuation marks a sentence in either language, and Chinese has
+// no spaces, so length and punctuation stand in for word count.
 func isLine(q string) bool {
-	return len(strings.Fields(q)) >= 4
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return false
+	}
+	if hasHan(q) {
+		n := 0
+		for _, r := range q {
+			if unicode.Is(unicode.Han, r) {
+				n++
+			}
+			if strings.ContainsRune("。！？；，、.!?;,", r) {
+				return true
+			}
+		}
+		return n > 8
+	}
+	if strings.ContainsAny(q, ".!?;,") {
+		return true
+	}
+	return len(strings.Fields(q)) >= 4 || len([]rune(q)) > 48
 }
 
 // hasHan reports whether a query is Chinese.

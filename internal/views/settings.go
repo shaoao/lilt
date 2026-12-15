@@ -21,7 +21,7 @@ func (a *App) settingsPage(c *ui.Context, tk design.Palette) {
 		ui.Column(c).FillWidth().MaxWidth(660).PaddingX(24).PaddingTop(20).PaddingBottom(64).
 			Gap(20).AlignSelf(ui.Center).Children(func() {
 			ui.Column(c).Gap(4).Children(func() {
-				text(c, "设置", design.SizeTitle, 700, tk.Text)
+				sketchPageTitle(c, tk, "设置", sketchPencil, 50, 19, -4)
 				text(c, "只放真正会影响学习体验的选项。", design.SizeCallout, 400, tk.Muted)
 			})
 
@@ -60,9 +60,11 @@ func (a *App) setAppearance(c *ui.Context, tk design.Palette) {
 			idx = 2
 		case "christmas":
 			idx = 3
+		case "sketch":
+			idx = 4
 		}
 		if chosen, picked := choiceRow(c, tk, "appearance",
-			[]string{"跟随系统", "浅色", "深色", "圣诞"}, idx); picked {
+			[]string{"跟随系统", "浅色", "深色", "圣诞", "手绘"}, idx); picked {
 			switch chosen {
 			case 0:
 				a.appearance = "system"
@@ -75,12 +77,20 @@ func (a *App) setAppearance(c *ui.Context, tk design.Palette) {
 				// The festival palette is fixed, so a colour picker left
 				// open behind the switch has nothing left to choose.
 				a.accentPop = false
+			case 4:
+				a.appearance = "sketch"
+				a.accentPop = false
 			}
 			a.Prog.Settings.Appearance = a.appearance
 			a.save()
 		}
 		if a.appearance == "christmas" {
 			text(c, "圣诞主题按本地时间切换昼夜：白天是松绿与暖纸，夜里是常青与金色；配色固定，顶栏的明暗按钮会暂时收起。",
+				design.SizeMicro, 400, tk.Faint)
+			return
+		}
+		if a.appearance == "sketch" {
+			text(c, "手绘主题是奶油纸、墨线、手写字与铅笔涂鸦：卡片带手抖描边，顶栏的明暗按钮暂时收起；默认陶土橙强调色，也可自选。",
 				design.SizeMicro, 400, tk.Faint)
 			return
 		}
@@ -179,7 +189,7 @@ func (a *App) accentPicker(c *ui.Context, tk design.Palette) {
 					})
 				}
 				if recent := a.Prog.Settings.AccentRecent; len(recent) > 0 {
-					ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+					hairline(c, tk)
 					text(c, "最近用过", design.SizeMicro, 500, tk.Faint)
 					ui.Row(c).FillWidth().Gap(8).Children(func() {
 						for _, hex := range recent {
@@ -340,7 +350,7 @@ func (a *App) setStudy(c *ui.Context, tk design.Palette) {
 			a.save()
 		}
 
-		ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+		hairline(c, tk)
 
 		hover := a.Prog.Settings.SpeakOnHover()
 		a.switchRow(c, tk, &hover, "悬停朗读",
@@ -353,7 +363,7 @@ func (a *App) setStudy(c *ui.Context, tk design.Palette) {
 		// A hairline rather than more space: two switches with a line
 		// between them read as two settings, where two switches next to
 		// each other read as one setting with a long caption.
-		ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+		hairline(c, tk)
 
 		// A book of three thousand words has a thousand the learner
 		// already knows. Walking those costs evenings and teaches
@@ -369,7 +379,21 @@ func (a *App) setStudy(c *ui.Context, tk design.Palette) {
 		}
 		text(c, "认识的标准是这个词已经连着答对三次以上。", design.SizeMicro, 400, tk.Faint)
 
-		ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+		hairline(c, tk)
+
+		// The extra learning card on a first meeting: syllables, word
+		// parts, root family, look-alikes and phrases. On by default,
+		// because it is what turns a card into a small lesson; off for a
+		// learner who wants the plain card and nothing else.
+		notes := a.Prog.Settings.StudyNotesOn()
+		a.switchRow(c, tk, &notes, "学习卡",
+			"首见词展示音节、词缀拆解、同根词、形近词与短语，判定后补一行拓展。")
+		if notes != a.Prog.Settings.StudyNotesOn() {
+			a.Prog.Settings.StudyNotes = &notes
+			a.save()
+		}
+
+		hairline(c, tk)
 
 		sound := a.Prog.Settings.Sound
 		a.switchRow(c, tk, &sound, "音效",
@@ -380,7 +404,7 @@ func (a *App) setStudy(c *ui.Context, tk design.Palette) {
 			a.save()
 		}
 
-		ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+		hairline(c, tk)
 
 		// The deck on the review page is a small carousel. Turning it off
 		// leaves it a pile to browse, which is the quieter way to look at
@@ -393,7 +417,7 @@ func (a *App) setStudy(c *ui.Context, tk design.Palette) {
 			a.save()
 		}
 
-		ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+		hairline(c, tk)
 
 		// The kind bench is a workshop, not a lesson, so it sits at the
 		// bottom of the study settings rather than in the navigation.
@@ -462,6 +486,13 @@ func (a *App) switchRow(c *ui.Context, tk design.Palette, v *bool, title, note s
 		})
 		track := ui.Row(c).Shrink(0).Height(30).Padding(3).Gap(2).Radius(9).
 			Background(tk.Well)
+		if tk.Sketch {
+			track.Draw(func(p *ui.Painter, r ui.Rect) {
+				rr := ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}
+				p.StrokePath(skWobbleRect(rr, 8, 0.75, 7.3), 1.3, withAlpha(tk.Ink, 0.42))
+				p.StrokePath(skWobbleRect(rr, 9, 1.1, 15.1), 0.75, withAlpha(tk.Ink, 0.2))
+			})
+		}
 		track.Children(func() {
 			a.segment(c, tk, title, "关闭", !*v, func() { *v = false })
 			a.segment(c, tk, title, "开启", *v, func() { *v = true })
@@ -479,9 +510,15 @@ func (a *App) segment(c *ui.Context, tk design.Palette, group, label string, on 
 	bg := tk.Well
 	if on {
 		bg = tk.Surface
-		b.Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.18))
+		if !tk.Sketch {
+			b.Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.18))
+		}
 	}
 	b.Background(b.AnimateColor("seg", bg, design.Cross))
+	if on && tk.Sketch {
+		b.Shadow(1.5, 2, 0, 0, ui.RGBA(43, 43, 43, 0.18))
+		skOutline(b, 7, withAlpha(tk.Ink, 0.78), 1.5, skSeed(group+label))
+	}
 	pressPose(b)
 	b.Children(func() {
 		weight, col := 500, tk.Faint

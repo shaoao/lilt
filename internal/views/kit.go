@@ -26,6 +26,16 @@ func text(c *ui.Context, s string, size float32, weight int, col ui.Color) ui.El
 
 // card is the surface most content sits on.
 func card(c *ui.Context, tk design.Palette) ui.Element {
+	if tk.Sketch {
+		// A sheet of paper pinned to the page: a slightly wobbly double ink
+		// outline and a hard pencil shadow, with no soft blur anywhere.
+		e := ui.Column(c).Radius(15).Background(tk.Surface).
+			Shadow(2.5, 3, 0, 0, ui.RGBA(43, 43, 43, 0.13))
+		e.Draw(func(p *ui.Painter, r ui.Rect) {
+			skCardBorder(p, r, 15, tk, skRectSeed(r), false)
+		})
+		return e
+	}
 	e := ui.Column(c).Radius(design.RadiusCard).Background(tk.Surface).Border(1, tk.Border)
 	if tk.Festive {
 		// A gold thread along the edge is the whole of the festival card:
@@ -156,6 +166,28 @@ func primaryIconAt(c *ui.Context, tk design.Palette, label string, enabled bool,
 		// rather than as a plain dark slab on the festival page.
 		b.Border(1, withAlpha(tk.Gold, 0.55))
 	}
+	if tk.Sketch {
+		// A marker-filled button: the fill is flat, the edge is gone over in
+		// pencil twice, and a hard shadow makes it sit on the paper rather
+		// than float above it.
+		if enabled {
+			b.Shadow(2.5, 3, 0, 0, ui.RGBA(43, 43, 43, 0.24))
+		}
+		line := tk.Ink
+		if !enabled {
+			line = tk.Faint
+		}
+		seed := skSeed(label)
+		b.Draw(func(p *ui.Painter, r ui.Rect) {
+			skStrokeOutline(p, r, min(13, height/2-1), withAlpha(line, 0.9), 2.0, seed)
+			if enabled && height >= 44 && r.W > 44 {
+				// A short hatch in the corner is the pencil shading of a
+				// marker stroke that was gone over twice.
+				tri := ui.Rect{X: r.X + r.W - 26, Y: r.Y + r.H - 16, W: 18, H: 9}
+				skHatch(p, tri, 4, 4.4, ui.RGBA(252, 247, 238, 0.34), seed+2.2)
+			}
+		})
+	}
 	pressPose(b)
 	b.Children(func() {
 		if icon != nil {
@@ -182,6 +214,10 @@ func quiet(c *ui.Context, tk design.Palette, label string) (ui.Element, bool) {
 	b := ui.ButtonBase(c).Height(52).PaddingX(24).Radius(16).
 		Row().AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 	b.Background(b.AnimateColor("bg", pick(tk.Well, hoverWash(tk), b.Hovered()), design.Cross))
+	if tk.Sketch {
+		b.Shadow(2.5, 3, 0, 0, ui.RGBA(43, 43, 43, 0.14))
+		skOutline(b, 13, withAlpha(tk.Ink, 0.62), 1.8, skSeed(label)+1.3)
+	}
 	pressPose(b)
 	b.Children(func() {
 		if tk.Festive {
@@ -229,10 +265,17 @@ func hoverWash(tk design.Palette) ui.Color {
 func iconButton(c *ui.Context, tk design.Palette, icon *ui.SVG, size, box float32, col ui.Color) (ui.Element, bool) {
 	b := ui.ButtonBase(c).Size(box, box).Radius(box / 2).Center().Cursor(ui.CursorPointer)
 	bg := ui.Transparent
-	if b.Hovered() || b.Pressed() {
+	hot := b.Hovered() || b.Pressed()
+	if hot {
 		bg = hoverFill(tk)
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	if tk.Sketch {
+		// Under the pointer a quiet icon gets a quick hand-drawn circle
+		// instead of a fill: a pencil ring around the thing it is about to
+		// press.
+		skOutlineHover(b, box/2, withAlpha(tk.Ink, 0.42), 1.5, float32(int(box*1.7)), hot)
+	}
 	pressPose(b)
 	b.Children(func() {
 		ui.Icon(c, icon).FontSize(size).TextColor(col)
@@ -245,6 +288,10 @@ func iconButton(c *ui.Context, tk design.Palette, icon *ui.SVG, size, box float3
 func pill(c *ui.Context, tk design.Palette, label string, icon *ui.SVG, fg, bg ui.Color) ui.Element {
 	p := ui.Row(c).Height(30).PaddingX(11).Gap(6).Radius(15).
 		AlignItems(ui.Center).Justify(ui.Center).Background(bg)
+	if tk.Sketch {
+		p.Shadow(1.5, 2, 0, 0, ui.RGBA(43, 43, 43, 0.12))
+		skOutline(p, 14, withAlpha(fg, 0.5), 1.4, skSeed(label))
+	}
 	p.Children(func() {
 		if icon != nil {
 			ui.Icon(c, icon).FontSize(14).TextColor(fg)
@@ -259,6 +306,9 @@ func pill(c *ui.Context, tk design.Palette, label string, icon *ui.SVG, fg, bg u
 func chip(c *ui.Context, tk design.Palette, label string, icon *ui.SVG, fg, bg ui.Color) ui.Element {
 	p := ui.Row(c).Height(22).PaddingX(9).Gap(5).Radius(11).
 		AlignItems(ui.Center).Justify(ui.Center).Background(bg)
+	if tk.Sketch {
+		skOutline(p, 10, withAlpha(fg, 0.42), 1.2, skSeed(label)+2.4)
+	}
 	p.Children(func() {
 		if icon != nil {
 			ui.Icon(c, icon).FontSize(11).TextColor(fg)
@@ -277,6 +327,15 @@ func choiceRow(c *ui.Context, tk design.Palette, key string, options []string, c
 	// three labels floating on a page read as text, and a label on a
 	// track reads as something that can be moved.
 	track := ui.Row(c).Padding(3).Radius(13).Background(tk.Well).AlignSelf(ui.Start)
+	if tk.Sketch {
+		// The track is a pencil box around the choices, a little smaller on
+		// the page than a filled one would be.
+		track.Draw(func(p *ui.Painter, r ui.Rect) {
+			rr := ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}
+			p.StrokePath(skWobbleRect(rr, 11, 0.9, 2.4), 1.4, withAlpha(tk.Ink, 0.42))
+			p.StrokePath(skWobbleRect(rr, 12, 1.3, 9.8), 0.8, withAlpha(tk.Ink, 0.2))
+		})
+	}
 	track.Children(func() {
 		ui.Row(c).Gap(2).Children(func() {
 			for i, label := range options {
@@ -291,6 +350,10 @@ func choiceRow(c *ui.Context, tk design.Palette, key string, options []string, c
 					bg = tk.Raised
 				}
 				b.Background(b.AnimateColor("bg", bg, design.Cross))
+				if sel && tk.Sketch {
+					b.Shadow(1.5, 2, 0, 0, ui.RGBA(43, 43, 43, 0.2))
+					skOutline(b, 9, withAlpha(tk.Ink, 0.82), 1.6, skSeed(label)+0.7)
+				}
 				pressPose(b)
 				b.Children(func() {
 					text(c, label, design.SizeCaption, weight, b.AnimateColor("fg", fg, design.Cross))
@@ -328,7 +391,15 @@ func segmentedAmount(c *ui.Context, tk design.Palette, key string, options []Amo
 	chosen := current
 	picked := false
 
-	ui.Row(c).FillWidth().Padding(3).Radius(11).Background(tk.Well).Children(func() {
+	track := ui.Row(c).FillWidth().Padding(3).Radius(11).Background(tk.Well)
+	if tk.Sketch {
+		track.Draw(func(p *ui.Painter, r ui.Rect) {
+			rr := ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}
+			p.StrokePath(skWobbleRect(rr, 9, 0.8, 5.2), 1.4, withAlpha(tk.Ink, 0.42))
+			p.StrokePath(skWobbleRect(rr, 10, 1.2, 12.6), 0.8, withAlpha(tk.Ink, 0.2))
+		})
+	}
+	track.Children(func() {
 		for _, o := range options {
 			sel := o.XP == current
 			seg := ui.ButtonBase(c).Key(key + o.Label).Grow(1).Basis(0).Height(30).
@@ -346,6 +417,10 @@ func segmentedAmount(c *ui.Context, tk design.Palette, key string, options []Amo
 			seg.Background(seg.AnimateColor("bg", bg, design.Cross))
 			if sel && !tk.Dark {
 				seg.Shadow(0, 1, 4, -1, ui.RGBA(0, 0, 0, 0.12))
+			}
+			if sel && tk.Sketch {
+				seg.Shadow(1.5, 2, 0, 0, ui.RGBA(43, 43, 43, 0.18))
+				skOutline(seg, 8, withAlpha(tk.Ink, 0.78), 1.6, skSeed(o.Label)+0.9)
 			}
 			seg.Children(func() {
 				text(c, o.Label, design.SizeCaption, pickWeight(sel), pick(tk.Text, tk.Muted, sel))
@@ -370,6 +445,32 @@ func pickWeight(selected bool) int {
 // one motion rather than a jump.
 func bar(c *ui.Context, tk design.Palette, progress float32, key string) ui.Element {
 	progress = min(max(progress, 0), 1)
+	if tk.Sketch {
+		// A hand-shaded bar: the fill is the accent, the whole strip is gone
+		// over in diagonal pencil hatch, and two uneven ink lines close it.
+		track := ui.Row(c).Height(10).Radius(5).Background(tk.Well).Clip().AlignItems(ui.Stretch)
+		v := track.AnimateTo(key, progress, design.Settle)
+		track.Children(func() {
+			if v <= 0.004 {
+				return
+			}
+			fill := ui.Box(c).WidthPercent(v * 100).Radius(5).Background(tk.Accent)
+			fill.Draw(func(p *ui.Painter, r ui.Rect) {
+				skHatch(p, r, 5, 4.6, ui.RGBA(252, 247, 238, 0.22), 3.3)
+			})
+		})
+		seed := skSeed(key)
+		track.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			if r.W < 8 || r.H < 4 {
+				return
+			}
+			rr := ui.Rect{X: r.X + 0.9, Y: r.Y + 1.1, W: r.W - 1.8, H: r.H - 2.2}
+			p.StrokePath(skWobbleRect(rr, 4.5, 0.8, seed), 1.5, withAlpha(tk.Ink, 0.62))
+			p.StrokePath(skWobbleRect(rr, 5, 1.1, seed+6.4), 0.75, withAlpha(tk.Ink, 0.28))
+			skHatch(p, rr, 4.5, 6.4, withAlpha(tk.Ink, 0.12), seed+1.9)
+		})
+		return track
+	}
 	// A well, not a raised surface: in the light appearance a raised track
 	// is the same white as the card it sits on, so the line vanished and
 	// only the fill was left floating in the card.
@@ -394,6 +495,21 @@ func bar(c *ui.Context, tk design.Palette, progress float32, key string) ui.Elem
 func ring(c *ui.Context, tk design.Palette, progress float32, size, width float32) ui.Element {
 	box := ui.Box(c).Size(size, size)
 	v := box.AnimateTo("ring", min(max(progress, 0), 1), design.Settle)
+	if tk.Sketch {
+		box.Draw(func(p *ui.Painter, r ui.Rect) {
+			cx, cy := r.X+r.W/2, r.Y+r.H/2
+			rad := r.W/2 - width/2 - 1
+			// Two pencil loops for the track and one firm terracotta loop,
+			// closed a few degrees past the start, for the progress.
+			p.StrokePath(skOval(cx, cy, rad, 0, 376, 2.1), width*0.8, tk.Well)
+			p.StrokePath(skOval(cx, cy, rad+0.8, 3.2, 370, 5.6), width*0.42, withAlpha(tk.Ink, 0.18))
+			if v > 0.002 {
+				p.StrokePath(skOval(cx, cy, rad, -90, -90+360*v, 4.4), width, tk.Accent)
+				p.StrokePath(skOval(cx, cy, rad, -88, -90+360*v, 9.7), width*0.42, withAlpha(tk.Ink, 0.34))
+			}
+		})
+		return box
+	}
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
 		cx, cy := r.X+r.W/2, r.Y+r.H/2
 		rad := r.W/2 - width/2
@@ -435,6 +551,17 @@ func check(c *ui.Context, tk design.Palette, size float32, shown bool, col ui.Co
 		if v <= 0.002 {
 			return
 		}
+		if tk.Sketch {
+			// A looser tick with a curved down-stroke, the way a quick
+			// pencil tick lands.
+			s := min(r.W, r.H) / 24
+			x, y := r.X, r.Y
+			path := (&ui.Path{}).MoveTo(x+4.4*s, y+11.8*s).
+				QuadTo(x+6.4*s, y+15.4*s, x+8.6*s, y+17.8*s).
+				QuadTo(x+12.4*s, y+13.4*s, x+19.4*s, y+6.4*s)
+			p.StrokePath(path.Trim(0, v), max(1.8, 2.6*s), col)
+			return
+		}
 		s := min(r.W, r.H) / 24
 		path := (&ui.Path{}).
 			MoveTo(r.X+5*s, r.Y+12.5*s).
@@ -455,6 +582,10 @@ func check(c *ui.Context, tk design.Palette, size float32, shown bool, col ui.Co
 func speakerButton(c *ui.Context, tk design.Palette, size float32) (ui.Element, bool) {
 	b := tap(c).Size(size, size).Radius(size / 2).Center()
 	b.Background(b.AnimateColor("bg", pick(tk.Well, hoverWash(tk), b.Hovered()), design.Cross))
+	if tk.Sketch {
+		b.Shadow(1.5, 2, 0, 0, ui.RGBA(43, 43, 43, 0.14))
+		skOutline(b, size/2, withAlpha(tk.Ink, 0.62), 1.6, 4.2)
+	}
 	// A press gives the icon a small, dry squeeze: the sound is the
 	// feedback, so the motion only has to acknowledge the touch.
 	pressPose(b)
@@ -466,6 +597,9 @@ func speakerButton(c *ui.Context, tk design.Palette, size float32) (ui.Element, 
 
 // hairline is a one-pixel separator that does not read as a border.
 func hairline(c *ui.Context, tk design.Palette) ui.Element {
+	if tk.Sketch {
+		return skRule(c, tk)
+	}
 	return ui.Box(c).Height(1).FillWidth().Background(tk.Border)
 }
 
@@ -581,9 +715,41 @@ func optionN(c *ui.Context, tk design.Palette, key any, label, sub string, st Ti
 		bg, bd, fg = tk.SuccessTint, tk.Success, tk.Success
 	}
 
-	t.Border(1, tk.Border)
-	t.Background(t.AnimateColor("bg", bg, design.Cross))
-	t.BorderColor(t.AnimateColor("bd", bd, design.Cross))
+	if tk.Sketch {
+		// A tile is a little paper slip: fill by state, a firm hand-drawn
+		// edge in the verdict's colour, and a pencil shadow while it waits
+		// to be answered.
+		t.Border(0, ui.Transparent)
+		bg2, line2 := bg, withAlpha(tk.Ink, 0.55)
+		switch st {
+		case TileSelected:
+			line2 = withAlpha(tk.Ink, 0.88)
+		case TileCorrect, TileMatched:
+			line2 = tk.Success
+			bg2 = tk.SuccessTint
+		case TileWrong:
+			line2 = tk.Error
+			bg2 = tk.ErrorTint
+		case TileMuted:
+			line2 = withAlpha(tk.Ink, 0.18)
+		}
+		t.Background(t.AnimateColor("bg", bg2, design.Cross))
+		if st == TileIdle || st == TileSelected {
+			t.Shadow(2.5, 3, 0, 0, ui.RGBA(43, 43, 43, 0.13))
+		}
+		seed := skSeed(label) + float32(num)*3.1
+		wob := float32(1.5)
+		if st == TileSelected || st == TileCorrect || st == TileMatched {
+			wob = 2.0
+		}
+		t.Draw(func(p *ui.Painter, r ui.Rect) {
+			skStrokeOutline(p, r, design.RadiusField-2, line2, wob, seed)
+		})
+	} else {
+		t.Border(1, tk.Border)
+		t.Background(t.AnimateColor("bg", bg, design.Cross))
+		t.BorderColor(t.AnimateColor("bd", bd, design.Cross))
+	}
 	pressPose(t)
 
 	// A wrong pick shakes once, and only once: the motion is the message,
@@ -703,6 +869,31 @@ func windowSurface(c *ui.Context, tk design.Palette, panel ui.Element, k float32
 	// travel keeps its small overshoot, so nothing pops or clips.
 	alpha := min(1, max(0, k))
 	scale := 0.975 + 0.025*k
+	if tk.Sketch {
+		// A sheet laid on the desk: hard pencil shadow, a wobbly double ink
+		// edge, and the same spring entrance as every other look.
+		panel.Background(tk.Surface).
+			Border(0, ui.Transparent).
+			Shadow(5, 6, 0, 0, ui.RGBA(43, 43, 43, 0.16)).
+			Shadow(0, 34, 80, -26, ui.RGBA(43, 43, 43, 0.20)).
+			Opacity(alpha).
+			Translate(0, 14*(1-k)).
+			Scale(scale, scale).
+			Draw(func(p *ui.Painter, r ui.Rect) {
+				if r.W < 12 || r.H < 12 {
+					return
+				}
+				inset := float32(2.2)
+				rr := ui.Rect{X: r.X + inset, Y: r.Y + inset, W: r.W - 2*inset, H: r.H - 2*inset}
+				seed := skRectSeed(r) + 4.4
+				p.StrokePath(skWobbleRect(rr, 21, 1.6, seed), 2.2, withAlpha(tk.Ink, 0.82))
+				p.StrokePath(skWobbleRect(rr, 22, 2.2, seed+7.7), 1.0, withAlpha(tk.Ink, 0.36))
+			})
+		if k < 0.999 {
+			c.Invalidate()
+		}
+		return
+	}
 	panel.Background(tk.Surface).
 		Border(1, border).
 		Shadow(0, 8, 18, -4, ui.RGBA(0, 0, 0, ambient)).
@@ -754,6 +945,11 @@ func shell(c *ui.Context, tk design.Palette, barContent func(), body func()) {
 		// page sit over it and only the ornaments' tips show.
 		if tk.Festive {
 			festiveGarland(c, tk, height)
+		}
+		// The sketch theme's paper, grain and corner doodles go down first
+		// too, so the bar's controls and the page sit over them.
+		if tk.Sketch {
+			sketchBackdrop(c, tk, height)
 		}
 		row := ui.Row(c).Height(height).Shrink(0).Padding(0, 20, 0, left).
 			AlignItems(ui.Center).Gap(12).DragWindow()
