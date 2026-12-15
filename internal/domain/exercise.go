@@ -671,7 +671,7 @@ func buildExercise(k Kind, w Word, seed int) (Exercise, bool) {
 		ex.Head = w.EN
 		ex.Sub = w.IPA
 		opts := []Option{{Text: w.ZH, WordID: w.EN}}
-		for _, d := range Distractors(w, 3, seed) {
+		for _, d := range distractorsWithLookalike(w, 3, seed) {
 			opts = append(opts, Option{Text: d.ZH, WordID: d.EN})
 		}
 		if len(opts) < 3 {
@@ -683,7 +683,7 @@ func buildExercise(k Kind, w Word, seed int) (Exercise, bool) {
 		ex.Head = w.ZH
 		ex.Sub = w.POS
 		opts := []Option{{Text: w.EN, WordID: w.EN}}
-		for _, d := range Distractors(w, 3, seed) {
+		for _, d := range distractorsWithLookalike(w, 3, seed) {
 			opts = append(opts, Option{Text: d.EN, WordID: d.EN})
 		}
 		if len(opts) < 3 {
@@ -694,7 +694,7 @@ func buildExercise(k Kind, w Word, seed int) (Exercise, bool) {
 		ex.Say = w.EN
 		ex.Sub = "点击喇叭再听一次"
 		opts := []Option{{Text: w.EN, WordID: w.EN}}
-		for _, d := range Distractors(w, 3, seed) {
+		for _, d := range distractorsWithLookalike(w, 3, seed) {
 			opts = append(opts, Option{Text: d.EN, WordID: d.EN})
 		}
 		if len(opts) < 3 {
@@ -744,7 +744,7 @@ func buildExercise(k Kind, w Word, seed int) (Exercise, bool) {
 		ex.Body = w.ExampleZH
 		ex.AnswerText = w.EN
 		opts := []Option{{Text: w.EN, WordID: w.EN}}
-		for _, d := range Distractors(w, 3, seed) {
+		for _, d := range distractorsWithLookalike(w, 3, seed) {
 			opts = append(opts, Option{Text: d.EN, WordID: d.EN})
 		}
 		ex.Options, ex.Answer = shuffleOptions(opts, seed)

@@ -22,7 +22,7 @@ var keyFiles embed.FS
 // keySwitches are the recordings, in the order the settings offer them, as
 // qwerty.kaiyi.cool lists them. A file that fails to decode simply drops out.
 var keySwitches = []struct{ name, file string }{
-	{"Default", "default.wav"},
+	{"Default", "default.mp3"},
 	{"Alpacas", "alpacas.mp3"},
 	{"Buckling Spring", "buckling-spring.mp3"},
 	{"Cherry MX Blacks", "cherry-mx-blacks.mp3"},

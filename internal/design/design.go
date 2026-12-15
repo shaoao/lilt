@@ -9,6 +9,7 @@
 package design
 
 import (
+	"math"
 	"strconv"
 	"time"
 
@@ -469,6 +470,14 @@ var (
 	Thrown = ui.Animation{Spring: ui.SpringOptions{Duration: 400 * time.Millisecond, Bounce: 0.22}}
 	// Cross fades one screen into another.
 	Cross = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}
+	// Spring is the house spring for content that arrives or changes state:
+	// critically damped with a touch of give, used through AnimateTo on
+	// transform and opacity so the compositor runs it.
+	Spring = ui.Animation{Spring: ui.SpringOptions{Duration: 380 * time.Millisecond, Bounce: 0.10}}
+	// SpringPop is for a number or a card that should land with a visible nod.
+	SpringPop = ui.Animation{Spring: ui.SpringOptions{Duration: 440 * time.Millisecond, Bounce: 0.26}}
+	// SpringSheet is for a sheet or a panel arriving from below.
+	SpringSheet = ui.Animation{Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.04}}
 	// Instant is for what must not look animated at all.
 	Instant = ui.Animation{Duration: 1 * time.Millisecond, Ease: ui.Linear}
 )
@@ -513,6 +522,52 @@ func Enter(c *ui.Context, e ui.Element, key string, from ui.Pose, a ui.Animation
 		s := scale + (1-scale)*ease
 		e.Scale(s, s)
 	}
+}
+
+// SpringIn is how far a physical spring has travelled at now, starting from
+// 0 and resting at 1. Response is roughly how long it takes to settle, in
+// seconds, and damping is Apple's damping ratio: 1 is critically damped with
+// no overshoot, 0.8 lets a sheet or flick overshoot a little. A value above 1
+// is the spring passing its target; callers clamp opacity themselves.
+func SpringIn(started time.Time, response, damping float32) float32 {
+	if started.IsZero() {
+		return 1
+	}
+	if response <= 0 {
+		response = 0.34
+	}
+	t := float32(time.Since(started).Seconds())
+	return springAt(t, response, damping)
+}
+
+// springAt evaluates the closed form of a spring at t seconds. It is an
+// analytic curve rather than an integration: the same value at the same
+// moment on every frame, however many frames were skipped.
+func springAt(t, response, damping float32) float32 {
+	if t <= 0 {
+		return 0
+	}
+	if damping <= 0 {
+		damping = 0.001
+	}
+	omega := 2 * math.Pi / float64(response)
+	zeta := float64(damping)
+	if zeta >= 1 {
+		x := 1 - (1+omega*float64(t))*math.Exp(-omega*float64(t))
+		return float32(x)
+	}
+	wd := omega * math.Sqrt(1-zeta*zeta)
+	x := 1 - math.Exp(-zeta*omega*float64(t))*(math.Cos(wd*float64(t))+zeta*omega/wd*math.Sin(wd*float64(t)))
+	return float32(x)
+}
+
+// SettledSpring reports whether the spring started at started has come to
+// rest close enough that a frame need not be requested for it.
+func SettledSpring(started time.Time, response, damping float32) bool {
+	if started.IsZero() {
+		return true
+	}
+	return time.Since(started) > time.Duration(response*float32(time.Second))*3
 }
 
 // Ease is how far an entrance that began at started has come, eased out: 0

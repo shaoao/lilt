@@ -65,9 +65,18 @@ func (a *App) clearFindWeb() {
 	a.findWords = nil
 }
 
+// The lookup's memory is small on purpose: a sitting's worth of recent
+// queries, not a second copy of the shelf. Past the cap the map is let go
+// and starts over, which bounds both maps without any bookkeeping.
+const (
+	findCacheCap    = 96
+	findWebCacheCap = 24
+)
+
 // refreshFind searches the dictionary when the query has changed. The view
 // rebuilds every frame; scanning fourteen thousand meanings per frame would
-// be work for the same answer.
+// be work for the same answer. Answers are remembered for the sitting, so
+// backspacing to a prefix already searched is instant.
 func (a *App) refreshFind() {
 	q := strings.TrimSpace(a.findQuery)
 	if q == a.findKey {
@@ -75,13 +84,24 @@ func (a *App) refreshFind() {
 	}
 	a.findKey = q
 	a.findSel = 0
+	a.findRun++
 	a.findTypedAt = time.Now()
+	a.findResultAt = a.findTypedAt
 	a.clearFindWeb()
 	if q == "" {
 		a.findHits = nil
 		return
 	}
-	a.findHits = domain.Find(q, 32)
+	if hits, ok := a.findCache[q]; ok {
+		a.findHits = hits
+		return
+	}
+	hits := domain.Find(q, 32)
+	if a.findCache == nil || len(a.findCache) >= findCacheCap {
+		a.findCache = make(map[string][]domain.Word, findCacheCap)
+	}
+	a.findCache[q] = hits
+	a.findHits = hits
 }
 
 // findPanel is the window itself: a dimmed page behind, the small panel in
@@ -161,6 +181,10 @@ func (a *App) pollFindWeb(c *ui.Context) {
 					res := out.res
 					a.findWeb = &res
 					a.findDetailAt = time.Now()
+					if res.Sentence && a.findWords == nil {
+						a.findWords = sentenceMeanings(res.Word)
+					}
+					a.rememberFindWeb(out.key, res)
 				} else if a.findWeb == nil ||
 					(a.findWeb.ZH == "" && len(a.findWeb.Definitions) == 0) {
 					// The second half had nothing to add and the first half
@@ -176,6 +200,26 @@ func (a *App) pollFindWeb(c *ui.Context) {
 	}
 }
 
+// rememberFindWeb keeps a finished online entry for the sitting, with the
+// shelf's reading of a sentence already worked out. A half answer from the
+// first stage is never stored: only the fuller entry is worth keeping.
+func (a *App) rememberFindWeb(q string, res dictionary.Result) {
+	if q == "" || (res.Word == "" && res.ZH == "" && len(res.Definitions) == 0) {
+		return
+	}
+	if _, ok := a.findWebCache[q]; !ok && len(a.findWebCache) >= findWebCacheCap {
+		a.findWebCache = make(map[string]cachedFindWeb, findWebCacheCap)
+	}
+	if a.findWebCache == nil {
+		a.findWebCache = make(map[string]cachedFindWeb, findWebCacheCap)
+	}
+	var words []domain.Word
+	if res.Sentence {
+		words = a.findWords
+	}
+	a.findWebCache[q] = cachedFindWeb{res: res, words: words, at: time.Now()}
+}
+
 // maybeFindWeb starts an online lookup when the shelf has nothing for the
 // query. It waits a beat after the last keystroke, so typing "serendipity"
 // asks once about the word rather than once about every prefix of it.
@@ -185,6 +229,15 @@ func (a *App) maybeFindWeb(c *ui.Context) {
 		return
 	}
 	if a.findWeb != nil || a.findWebLoading || a.findWebErr != "" {
+		return
+	}
+	if hit, ok := a.findWebCache[q]; ok {
+		res := hit.res
+		a.findWeb = &res
+		a.findWords = hit.words
+		a.findWebLoading = false
+		a.findDetailAt = a.findResultAt
+		c.Invalidate()
 		return
 	}
 	if wait := 240*time.Millisecond - time.Since(a.findTypedAt); wait > 0 {
@@ -320,7 +373,7 @@ func (a *App) findResults(c *ui.Context, tk design.Palette) {
 		if shown >= 24 {
 			break
 		}
-		a.findRow(c, tk, w, i)
+		a.findRow(c, tk, w, shown, i)
 		shown++
 	}
 }
@@ -408,16 +461,13 @@ func (a *App) findWebView(c *ui.Context, tk design.Palette, q string) {
 		if len(res.Definitions) > 0 || len(res.Examples) > 0 {
 			// The senses land a moment after the meaning; they fade up into
 			// place rather than replacing the half-full card in one frame.
-			v := float32(1)
-			if !a.findDetailAt.IsZero() {
-				t := float32(time.Since(a.findDetailAt)) / float32(240*time.Millisecond)
-				if t < 1 {
-					v = 1 - (1-t)*(1-t)
-					c.AnimationFrame()
-				}
+			v := design.SpringIn(a.findDetailAt, 0.34, 0.84)
+			if !design.SettledSpring(a.findDetailAt, 0.34, 0.84) {
+				c.AnimationFrame()
 			}
-			extra := ui.Column(c).FillWidth().Gap(10).Opacity(v)
-			extra.Translate(0, 10*(1-v))
+			extra := ui.Column(c).FillWidth().Gap(10).Opacity(clamp01(v))
+			extra.Translate(0, (1-v)*12)
+			extra.Scale(0.994+0.006*clamp01(v), 0.994+0.006*clamp01(v))
 			extra.Children(func() {
 				if len(res.Definitions) > 0 {
 					ui.Box(c).FillWidth().Height(1).Background(tk.Border)
@@ -482,7 +532,13 @@ func (a *App) findEmpty(c *ui.Context, tk design.Palette) {
 // findDetail is the whole entry: spelling, sound, part of speech, every
 // sense, the sentence it lives in, and whether the learner already owns it.
 func (a *App) findDetail(c *ui.Context, tk design.Palette, w domain.Word) {
-	ui.Column(c).FillWidth().Gap(10).Children(func() {
+	k := design.SpringIn(a.findResultAt, 0.34, 0.86)
+	if !design.SettledSpring(a.findResultAt, 0.34, 0.86) {
+		c.AnimationFrame()
+	}
+	col := ui.Column(c).FillWidth().Gap(10)
+	col.Opacity(clamp01(k)).Translate(0, (1-k)*12)
+	col.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			text(c, w.EN, design.SizeTitle, 700, tk.Text).SingleLine().MaxLines(1).
 				Ellipsis("…")
@@ -544,12 +600,16 @@ func (a *App) findState(c *ui.Context, tk design.Palette, w domain.Word) {
 
 // findRow is one of the other matches: the spelling and the first meaning,
 // which is enough to tell two candidates apart.
-func (a *App) findRow(c *ui.Context, tk design.Palette, w domain.Word, i int) {
+func (a *App) findRow(c *ui.Context, tk design.Palette, w domain.Word, slot, i int) {
 	row := tap(c).FillWidth().Padding(8, 10).Radius(10).Row().AlignItems(ui.Center).
 		Gap(10)
+	stagger(row, a.findRun, slot)
+	hx := float32(0)
 	if row.Hovered() {
 		row.Background(row.AnimateColor("bg", tk.Well, design.Cross))
+		hx = 3
 	}
+	row.Translate(row.AnimateTo("hx", hx, design.Spring), 0)
 	row.Children(func() {
 		ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
 			text(c, w.EN, design.SizeBody, 600, tk.Text).SingleLine().MaxLines(1).
@@ -654,4 +714,15 @@ func (a *App) DebugFind(q string) {
 	a.findKey = "\x00"
 	a.findFocus = false
 	a.findTypedAt = time.Now().Add(-time.Second)
+}
+
+// clamp01 keeps an overshooting spring inside the range opacity accepts.
+func clamp01(v float32) float32 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
 }

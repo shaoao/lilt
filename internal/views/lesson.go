@@ -816,7 +816,8 @@ func (a *App) answerChoice(j int) {
 func (a *App) shIntro(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 	w := domain.MustWord(ex.WordID)
 	a.headword(c, tk, ex.Head, ex.Sub, ex.Say)
-	ui.Column(c).Gap(8).Padding(18).Radius(design.RadiusCard).Background(tk.Surface).
+	st := domain.StudyOf(w)
+	ui.Column(c).Gap(12).Padding(18).Radius(design.RadiusCard).Background(tk.Surface).
 		Border(1, tk.Border).Children(func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 			pill(c, tk, w.POS, nil, tk.Muted, tk.Raised)
@@ -827,6 +828,72 @@ func (a *App) shIntro(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 				a.englishLine(c, tk, w.Example, design.SizeBody, 400, tk.Text, "intro:"+ex.ID)
 				text(c, w.ExampleZH, design.SizeCaption, 400, tk.Muted)
 			})
+		}
+		a.studyNotes(c, tk, w, st)
+	})
+}
+
+// studyNotes is the part of an introduction that goes beyond the one
+// meaning: how the word is said in beats, what it is built from, its family
+// and the words it is easily confused with. Every line is optional; a word
+// with nothing more to say keeps the plain card. It reads as a small
+// reference table under the example, so the extras are there to be taken
+// when wanted and never compete with the meaning above them.
+func (a *App) studyNotes(c *ui.Context, tk design.Palette, w domain.Word, st domain.Study) {
+	if len(st.Syllables) <= 1 && len(st.Parts) < 2 && len(st.Family) == 0 &&
+		len(st.Similar) == 0 && len(st.Phrases) == 0 {
+		return
+	}
+	ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+	ui.Column(c).Gap(8).Children(func() {
+		noteRow := func(label string, body func()) {
+			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(10).Children(func() {
+				ui.Column(c).Width(34).Shrink(0).PaddingTop(2).Children(func() {
+					text(c, label, design.SizeMicro, 600, tk.Faint).LetterSpacing(0.6)
+				})
+				ui.Column(c).Grow(1).Basis(0).Children(func() {
+					body()
+				})
+			})
+		}
+		chips := func(words []domain.Word, extra func(domain.Word) string) {
+			ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
+				for _, x := range words {
+					label := x.EN
+					if g := firstGloss(x.ZH); g != "" && extra == nil {
+						label += "  " + g
+					} else if extra != nil {
+						label = extra(x)
+					}
+					chip(c, tk, label, nil, tk.Muted, tk.Well)
+				}
+			})
+		}
+		if len(st.Syllables) > 1 {
+			noteRow("音节", func() {
+				text(c, strings.Join(st.Syllables, " · "), design.SizeCaption, 500, tk.Text)
+			})
+		}
+		if len(st.Parts) >= 2 {
+			noteRow("拆解", func() {
+				ui.Row(c).AlignItems(ui.Center).Wrap().Gap(6).Children(func() {
+					for i, part := range st.Parts {
+						if i > 0 {
+							text(c, "+", design.SizeCaption, 400, tk.Faint)
+						}
+						text(c, part, design.SizeBody, 600, tk.Text)
+					}
+				})
+			})
+		}
+		if len(st.Family) > 0 {
+			noteRow("同根", func() { chips(st.Family, nil) })
+		}
+		if len(st.Similar) > 0 {
+			noteRow("形近", func() { chips(st.Similar, nil) })
+		}
+		if len(st.Phrases) > 0 {
+			noteRow("短语", func() { chips(st.Phrases, nil) })
 		}
 	})
 }
@@ -2237,6 +2304,17 @@ func (a *App) verdict(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 				if g := verdictGloss(ex); g != "" {
 					text(c, g, design.SizeCaption, 400, tk.Muted).SingleLine().NoWrap()
 				}
+				// One more thing worth knowing about the word, at the moment
+				// the learner has just thought hard about it: a phrase it
+				// lives in, a word sharing its root, or a look-alike to keep
+				// apart from it. Only one, so the verdict stays a verdict.
+				if line := verdictInsight(ex); line != "" {
+					ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+						ui.Icon(c, lucide.BookOpen()).FontSize(11).TextColor(tk.Faint)
+						text(c, line, design.SizeMicro, 450, tk.Muted).SingleLine().
+							MaxLines(1).Ellipsis("…")
+					})
+				}
 				// When the word will come back, said at the moment the
 				// learner is thinking about it. A run that records nothing
 				// and a board that answers four words have nothing single
@@ -2296,6 +2374,48 @@ func verdictGloss(ex domain.Exercise) string {
 		return ""
 	}
 	return w.Gloss()
+}
+
+// verdictInsight is the single extra fact about the word that fits under
+// the meaning on a verdict. Phrases come first because they put the word in
+// a sentence; then the root family; then a look-alike; then the beats of a
+// long spelling. An empty string leaves the band as it was.
+func verdictInsight(ex domain.Exercise) string {
+	switch ex.Kind {
+	case domain.KindIntro, domain.KindMatch:
+		return ""
+	}
+	if ex.WordID == "" {
+		return ""
+	}
+	w := domain.MustWord(ex.WordID)
+	if w.EN == "" {
+		return ""
+	}
+	st := domain.StudyOf(w)
+	if len(st.Phrases) > 0 {
+		p := st.Phrases[0]
+		if g := firstGloss(p.ZH); g != "" {
+			return "短语 · " + p.EN + "  " + g
+		}
+	}
+	for _, f := range st.Family {
+		if !strings.EqualFold(f.EN, w.EN) {
+			if g := firstGloss(f.ZH); g != "" {
+				return "同根 · " + f.EN + "  " + g
+			}
+		}
+	}
+	if len(st.Similar) > 0 {
+		s := st.Similar[0]
+		if g := firstGloss(s.ZH); g != "" {
+			return "形近 · " + s.EN + "  " + g + "（别和 " + w.EN + " 混了）"
+		}
+	}
+	if len(st.Syllables) > 1 {
+		return "音节 · " + strings.Join(st.Syllables, " · ")
+	}
+	return ""
 }
 
 // nextReviewLine says when the word just answered will come back. The

@@ -156,6 +156,19 @@ type App struct {
 	// raised over the page.
 	typingCardOpen bool
 	typingCardAt   time.Time
+	// typingResultAt is when the result page arrived; the hero figures and
+	// stat cards count and deal themselves in from that instant.
+	typingResultAt  time.Time
+	typingResultRun uint64
+	// The share card's artwork is built once per round and kept until the
+	// numbers change, so drawing the card costs one image lookup per frame
+	// and saving it encodes the same artwork the learner just saw.
+	ticketSVG    *ui.SVG
+	ticketKey    string
+	ticketSaveCh chan ticketSaveResult
+	ticketSaving bool
+	ticketNote   string
+	ticketNoteAt time.Time
 	// typingShakeAt and typingClearAt are one mistake's two beats: the word
 	// gives a short shake, then the line is emptied so it can be written
 	// again from its first letter.
@@ -302,6 +315,18 @@ type App struct {
 	// whole: each word or collocation it knows, in the order it is said.
 	// It is worked out once, when the answer arrives, not per frame.
 	findWords []domain.Word
+
+	// The lookup's small memory: queries answered this sitting are kept so
+	// going back to a word, or deleting a letter to a prefix already
+	// searched, is answered without touching the shelf again. Both maps are
+	// bounded and dropped when they grow past their cap, so the lookup
+	// never becomes a second library in memory.
+	findCache    map[string][]domain.Word
+	findWebCache map[string]cachedFindWeb
+	// findRun counts queries, so each new set of matches deals itself in
+	// again rather than inheriting the previous list's settled poses.
+	findRun      uint64
+	findResultAt time.Time
 
 	// hoverSaid is the word a lookup card last read aloud, so resting on a
 	// word says it once rather than on every frame the card is drawn.
@@ -791,6 +816,14 @@ type App struct {
 	// listenPrefetch remembers which lesson is already being fetched ahead,
 	// so replaying a lesson does not start the same download twice.
 	listenPrefetch atomic.Int64
+}
+
+// cachedFindWeb is one online answer kept for the sitting, with the shelf's
+// reading of a sentence already worked out.
+type cachedFindWeb struct {
+	res   dictionary.Result
+	words []domain.Word
+	at    time.Time
 }
 
 // onlineIndexResult is the shelf list coming back from the network.

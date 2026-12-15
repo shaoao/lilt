@@ -87,6 +87,7 @@ type typingItem struct {
 
 // typingPage draws whichever of the app's three pages is showing.
 func (a *App) typingPage(c *ui.Context, tk design.Palette) {
+	a.pollTicketSave(c)
 	page := ui.Column(c).Grow(1).Basis(0).MinHeight(0).Key("type·" + itoa(a.typingView))
 	design.PageIn(c, page, 1, a.typingView)
 	page.Children(func() {
@@ -103,7 +104,7 @@ func (a *App) typingPage(c *ui.Context, tk design.Palette) {
 		a.typingSettings(c, tk)
 	}
 	if a.typingView == 2 {
-		a.typingTicket(c)
+		a.typingTicket(c, tk)
 	}
 	if a.typingView == 0 {
 		a.typingBookPanel(c, tk)
@@ -1208,12 +1209,24 @@ func (a *App) typingKeys(c *ui.Context, tk design.Palette, item typingItem) {
 
 // typingResult is the page after the last prompt: what the hands did, and the
 // keyboard that shows where they hesitated.
+//
+// It is the one page in the app that is allowed to celebrate: the speed
+// counts up on a spring, the stat cards deal themselves in, the keys light
+// up in typing order, and a small burst of paper dots marks the finish. The
+// motion plays once and then stops asking for frames.
 func (a *App) typingResult(c *ui.Context, tk design.Palette) {
+	a.typingBurst(c, tk)
 	ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).Children(func() {
 		ui.Column(c).FillWidth().MaxWidth(760).PaddingX(28).PaddingTop(18).PaddingBottom(48).
 			Gap(18).AlignSelf(ui.Center).Children(func() {
-			ui.Column(c).Gap(4).Children(func() {
-				text(c, "这一组打完了", design.SizeTitle, 700, tk.Text)
+			head := ui.Column(c).Gap(4)
+			design.Enter(c, head, "tres-head", ui.Pose{Y: 8, Fade: 1}, design.Thrown)
+			head.Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+					text(c, "这一组打完了", design.SizeTitle, 700, tk.Text)
+					ui.Spacer(c).Grow(1)
+					pill(c, tk, ticketMotto(a.typingRunWPM), lucide.Sparkles(), tk.Warm, tk.WarmTint)
+				})
 				text(c, typingModeTitles[a.typingMode]+" · "+typingSourceTitles[a.typingSource],
 					design.SizeCallout, 400, tk.Muted)
 			})
@@ -1222,28 +1235,58 @@ func (a *App) typingResult(c *ui.Context, tk design.Palette) {
 			design.RiseIn(c, hero)
 			hero.Children(func() {
 				ui.Column(c).Gap(0).Children(func() {
-					text(c, itoa(int(math.Round(a.typingRunWPM))), design.SizeDisplay, 700, tk.Text)
+					// The speed rolls up from zero and lands on its figure.
+					shown := a.typingRunWPM
+					if !design.Still() {
+						k := design.SpringIn(a.typingResultAt, 0.62, 0.84)
+						shown *= float64(clamp01(k))
+						if !design.SettledSpring(a.typingResultAt, 0.62, 0.84) {
+							c.AnimationFrame()
+						}
+					}
+					num := text(c, itoa(int(math.Round(shown))), design.SizeDisplay, 700, tk.Text)
+					if !design.Still() {
+						pop := num.Keyframes("pop", []ui.Keyframe{
+							{Value: 0.8},
+							{At: 220 * time.Millisecond, Value: 1.07, Ease: ui.EaseOut},
+							{At: 400 * time.Millisecond, Value: 1, Ease: ui.EaseInOut},
+						}, ui.KeyframeOptions{Run: a.typingResultRun})
+						num.Scale(pop, pop)
+					}
 					text(c, "WPM · 每分钟词数", design.SizeMicro, 500, tk.Faint)
 				})
 				ui.Spacer(c).Grow(1)
 				if a.typingRunWPM >= a.Prog.TypingBestWPM()-0.01 && len(a.Prog.TypingRuns()) > 1 {
-					chip(c, tk, "新纪录", lucide.Sparkles(), tk.Warm, tk.WarmTint)
+					rec := chip(c, tk, "新纪录", lucide.Sparkles(), tk.Warm, tk.WarmTint)
+					design.Enter(c, rec, "tres-rec·"+itoa(int(a.typingResultRun)),
+						ui.Pose{Scale: 0.7, Fade: 1}, design.Thrown)
 				}
 				ui.Column(c).AlignItems(ui.End).Gap(2).Children(func() {
-					text(c, itoa(int(math.Round(a.typingRunAcc)))+"%", design.SizeHeadline, 700, tk.Text)
+					acc := a.typingRunAcc
+					started := a.typingResultAt.Add(90 * time.Millisecond)
+					if !design.Still() {
+						acc *= float64(clamp01(design.SpringIn(started, 0.62, 0.82)))
+						if !design.SettledSpring(started, 0.62, 0.82) {
+							c.AnimationFrame()
+						}
+					}
+					text(c, itoa(int(math.Round(acc)))+"%", design.SizeHeadline, 700, tk.Text)
 					text(c, "首次正确率", design.SizeMicro, 500, tk.Faint)
 				})
 			})
 
 			ui.Row(c).FillWidth().Gap(10).Children(func() {
-				a.typingResultStat(c, tk, "用时", clockSpan(time.Duration(a.typingRunSecs*float64(time.Second))))
-				a.typingResultStat(c, tk, "字符", itoa(a.typingRunChars))
-				a.typingResultStat(c, tk, "连击", itoa(a.typingBestCombo))
+				a.typingResultStat(c, tk, "用时",
+					clockSpan(time.Duration(a.typingRunSecs*float64(time.Second))), 2)
+				a.typingResultStat(c, tk, "字符", itoa(a.typingRunChars), 3)
+				a.typingResultStat(c, tk, "连击", itoa(a.typingBestCombo), 4)
 			})
 
 			a.typingKeyboard(c, tk)
 
-			ui.Row(c).FillWidth().Gap(10).Children(func() {
+			actions := ui.Row(c).FillWidth().Gap(10)
+			stagger(actions, a.typingResultRun, 9)
+			actions.Children(func() {
 				btn, clicked := primary(c, tk, "再来一组", true)
 				btn.Grow(1).Basis(0).Height(46)
 				if clicked {
@@ -1259,6 +1302,7 @@ func (a *App) typingResult(c *ui.Context, tk design.Palette) {
 					"分享卡", lucide.Ticket()); clicked {
 					a.typingCardAt = time.Now()
 					a.typingCardOpen = true
+					a.ticketNote, a.ticketNoteAt = "", time.Time{}
 					c.Invalidate()
 				}
 				if _, clicked := tagButton(c, tk, "type-home", "回到打字", lucide.ChevronLeft()); clicked {
@@ -1271,145 +1315,70 @@ func (a *App) typingResult(c *ui.Context, tk design.Palette) {
 	})
 }
 
-func (a *App) typingResultStat(c *ui.Context, tk design.Palette, label, value string) {
+// typingResultStat is one figure under the hero. It deals itself in a beat
+// after the card above it, with a small spring lift on its number.
+func (a *App) typingResultStat(c *ui.Context, tk design.Palette, label, value string, slot int) {
 	box := ui.Column(c).Grow(1).Basis(0).Padding(14).Radius(12).Gap(2).
 		Background(tk.Well)
+	stagger(box, a.typingResultRun, slot)
 	box.Children(func() {
 		text(c, label, design.SizeMicro, 500, tk.Faint)
 		text(c, value, design.SizeBody, 650, tk.Text)
 	})
 }
 
-// The share card is printed on one cream, in both appearances: a ticket is an
-// object a learner keeps, not a panel that follows the theme.
-var (
-	ticketPaper = ui.RGB(0xF7, 0xEF, 0xDF)
-	ticketInk   = ui.RGB(0x2C, 0x25, 0x1B)
-	ticketMuted = ui.RGB(0x8B, 0x7B, 0x62)
-	ticketLine  = ui.RGB(0xDB, 0xCA, 0xA7)
-	ticketStamp = ui.RGB(0xB4, 0x46, 0x2F)
-)
-
-// typingTicket raises the round's share card: a paper ticket with the speed
-// as its fare, a perforated tear line, a dotted edge and a stamp. It is a
-// still, not a screenshot; a learner reads it the way they read a receipt.
-func (a *App) typingTicket(c *ui.Context) {
-	ui.DialogBase(c, &a.typingCardOpen, func(back, panel ui.Element) {
-		back.Background(ui.RGBA(0, 0, 0, .42))
-		k := windowIn(a.typingCardAt, time.Time{}, false)
-		panel.Width(512).Radius(18).
-			Background(ticketPaper).
-			Border(1, ticketLine).
-			Shadow(0, 30, 80, -20, ui.RGBA(0, 0, 0, .45)).
-			Opacity(k).
-			Translate(0, 20*(1-k)).
-			Scale(.97+.03*k, .97+.03*k)
-		panel.Transition(design.ExitTransition(design.CardPose))
-		if k < 1 {
-			c.Invalidate()
-		}
-		panel.Children(func() {
-			a.typingTicketBody(c)
-		})
-	})
-}
-
-// typingTicketBody is the printed side of the card: a dotted edge, a printed
-// frame, the fare in big figures, and the stamp pressed over the corner.
-func (a *App) typingTicketBody(c *ui.Context) {
-	serial := len(a.Prog.TypingRuns())
-	spent := time.Duration(a.typingRunSecs * float64(time.Second))
-	ui.Column(c).FillWidth().Padding(16).Gap(10).Children(func() {
-		ticketDots(c, 34)
-		frame := ui.Column(c).FillWidth().Radius(10).
-			Border(1, withAlpha(ticketLine, .8)).
-			Padding(16, 18, 14, 18).Gap(12)
-		frame.Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				text(c, "L I L T", 11, 700, ticketInk)
-				text(c, " · 打 字 票", 11, 500, ticketMuted)
-				ui.Spacer(c).Grow(1)
-				text(c, "NO. "+fmt.Sprintf("%04d", serial), 11, 500, ticketMuted)
-			})
-			ticketRule(c)
-			ui.Row(c).FillWidth().AlignItems(ui.End).Gap(18).Children(func() {
-				ui.Column(c).Gap(2).Children(func() {
-					text(c, itoa(int(math.Round(a.typingRunWPM))), 64, 700, ticketInk).
-						Font("Georgia")
-					text(c, "WPM · 每分钟词数", 10, 500, ticketMuted)
-				})
-				ui.Spacer(c).Grow(1)
-				ticketTear(c)
-				ui.Column(c).Width(196).Gap(7).Children(func() {
-					ticketStat(c, "首次正确率", itoa(int(math.Round(a.typingRunAcc)))+"%")
-					ticketStat(c, "字符", itoa(a.typingRunChars))
-					ticketStat(c, "词数", itoa(a.typingIdx))
-					ticketStat(c, "用时", clockSpan(spent))
-				})
-			})
-			ticketRule(c)
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Gap(3).Children(func() {
-					text(c, time.Now().Format("2006.01.02  15:04"), 11, 500, ticketMuted)
-					text(c, typingModeTitles[a.typingMode]+" · "+typingSourceTitles[a.typingSource],
-						11, 500, ticketMuted)
-					text(c, "凭此票，向明天的自己兑换更快的十指。", 10, 400, ticketMuted).
-						Font("Georgia")
-				})
-				ui.Spacer(c).Grow(1)
-				ticketMark(c)
-			})
-		})
-		ticketDots(c, 34)
-	})
-}
-
-// ticketRule is the dashed helping the eye across the paper.
-func ticketRule(c *ui.Context) {
-	ui.Row(c).FillWidth().Gap(4).Children(func() {
-		for i := 0; i < 40; i++ {
-			ui.Box(c).Height(1).Grow(1).Basis(0).Background(ticketLine)
-		}
-	})
-}
-
-// ticketDots is the printed edge of the ticket.
-func ticketDots(c *ui.Context, n int) {
-	ui.Row(c).FillWidth().Justify(ui.SpaceBetween).Children(func() {
-		for i := 0; i < n; i++ {
-			ui.Box(c).Size(3, 3).Radius(1.5).Background(ticketLine)
-		}
-	})
-}
-
-// ticketTear is the perforation the ticket is meant to be torn along.
-func ticketTear(c *ui.Context) {
-	ui.Column(c).Gap(4).Children(func() {
-		for i := 0; i < 9; i++ {
-			ui.Box(c).Width(1).Height(4).Background(ticketLine)
-		}
-	})
-}
-
-// ticketStat is one line of small print on the card.
-func ticketStat(c *ui.Context, label, value string) {
-	ui.Row(c).FillWidth().AlignItems(ui.End).Children(func() {
-		text(c, label, 10, 500, ticketMuted)
-		ui.Spacer(c).Grow(1)
-		text(c, value, 14, 600, ticketInk).Font("Georgia")
-	})
-}
-
-// ticketMark is the stamp in the corner: round, a little off the square and
-// hanging over the printed frame, the way a mark pressed by hand lands.
-func ticketMark(c *ui.Context) {
-	ring := ui.Box(c).Size(64, 64).Radius(32).Center().Shrink(0).
-		Border(1.5, withAlpha(ticketStamp, .8)).Rotate(-11).Translate(6, 7)
-	ring.Children(func() {
-		ui.Column(c).AlignItems(ui.Center).Gap(2).Children(func() {
-			text(c, "LILT", 10, 700, ticketStamp)
-			ui.Box(c).Width(24).Height(1).Background(withAlpha(ticketStamp, .6))
-			text(c, "已 练", 9, 500, ticketStamp)
+// typingBurst throws a small ring of paper dots from the middle of the page
+// when the result lands. It lasts about a second, is skipped entirely for a
+// still capture, and stops asking for frames the moment it is over.
+func (a *App) typingBurst(c *ui.Context, tk design.Palette) {
+	if design.Still() || a.typingResultAt.IsZero() {
+		return
+	}
+	const dur = 1050 * time.Millisecond
+	if time.Since(a.typingResultAt) > dur {
+		return
+	}
+	c.AnimationFrame()
+	winW, _ := c.Size()
+	cx, cy := float32(winW)/2, float32(250)
+	ui.Overlay(c, func() {
+		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).PassThrough().Children(func() {
+			for i := 0; i < 22; i++ {
+				ang := float64(i)*2*math.Pi/22 + 0.35
+				dist := float32(110 + (i*37)%70)
+				dx := float32(math.Cos(ang)) * dist
+				dy := float32(math.Sin(ang)) * dist * 0.62
+				col := tk.Text
+				switch i % 4 {
+				case 1:
+					col = tk.Success
+				case 2:
+					col = tk.Warm
+				case 3:
+					col = tk.Muted
+				}
+				sz := float32(4 + (i%3)*2)
+				p := ui.Box(c).Absolute().Left(cx-sz/2).Top(cy-sz/2).Size(sz, sz)
+				if i%2 == 0 {
+					p.Radius(sz / 2)
+				} else {
+					p.Radius(1.5)
+				}
+				p.Background(col)
+				move := p.Keyframes("move", []ui.Keyframe{
+					{Value: 0},
+					{At: 620 * time.Millisecond, Value: 1, Ease: ui.EaseOut},
+					{At: dur, Value: 1},
+				}, ui.KeyframeOptions{Run: a.typingResultRun})
+				fade := p.Keyframes("fade", []ui.Keyframe{
+					{Value: 0},
+					{At: 90 * time.Millisecond, Value: 1, Ease: ui.EaseOut},
+					{At: 580 * time.Millisecond, Value: 0.9},
+					{At: dur, Value: 0, Ease: ui.EaseIn},
+				}, ui.KeyframeOptions{Run: a.typingResultRun})
+				p.Translate(dx*move, dy*move+46*move*move).Opacity(fade).
+					Rotate((float32(i%2)*2 - 1) * 140 * move)
+			}
 		})
 	})
 }
@@ -1428,9 +1397,8 @@ func (a *App) typingKeyboard(c *ui.Context, tk design.Palette) {
 		})
 		rows := []string{"qwertyuiop", "asdfghjkl", "zxcvbnm"}
 		for r, letters := range rows {
-			_ = r
 			ui.Row(c).FillWidth().Justify(ui.Center).Gap(5).Children(func() {
-				for _, ch := range letters {
+				for col, ch := range letters {
 					stat := a.Prog.Typing.Keys[string(ch)]
 					ratio := 0.0
 					if stat.Attempts > 0 {
@@ -1447,6 +1415,9 @@ func (a *App) typingKeyboard(c *ui.Context, tk design.Palette) {
 						bg, fg = tk.ErrorTint, tk.Error
 					}
 					key := ui.Box(c).Size(34, 34).Radius(8).Center().Background(bg)
+					// The keys light up in typing order, a hair apart, the
+					// way the hands crossed them.
+					stagger(key, a.typingResultRun, 5+r*6+col)
 					key.Children(func() {
 						text(c, string(ch), 13, 600, fg)
 					})
@@ -2082,6 +2053,9 @@ func (a *App) typingFinish() {
 	// way a finished lesson does.
 	a.Prog.CompleteDay(time.Now())
 	a.save()
+	a.typingResultAt = time.Now()
+	a.typingResultRun++
+	a.ticketNote, a.ticketNoteAt = "", time.Time{}
 	a.typingView = 2
 	if a.Prog.Settings.Sound {
 		sfx.Done()

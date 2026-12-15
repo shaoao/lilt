@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"sort"
 	"strings"
 	"unicode"
 )
@@ -710,95 +709,6 @@ var phrases = map[string]Word{
 	"for free":         {EN: "for free", POS: "短语", ZH: "免费"},
 	"at home":          {EN: "at home", POS: "短语", ZH: "在家"},
 	"on foot":          {EN: "on foot", POS: "短语", ZH: "步行"},
-}
-
-// Find returns the entries a lookup window should show for a query. A query
-// in Chinese finds words by their meaning; anything else finds them by
-// spelling, with the exact headword first, then the forms that start with it,
-// then the words that merely contain it. A reader who types "went" also sees
-// the word it comes from, because that is the entry the card can explain.
-func Find(query string, limit int) []Word {
-	q := strings.TrimSpace(query)
-	if q == "" || limit <= 0 {
-		return nil
-	}
-	scored := make([]scoredWord, 0, 32)
-	seen := make(map[string]bool, 32)
-	add := func(w Word, score int) {
-		if w.EN == "" || seen[w.EN] {
-			return
-		}
-		seen[w.EN] = true
-		scored = append(scored, scoredWord{w: w, score: score})
-	}
-
-	if hasHan(q) {
-		for i := range words {
-			if s, ok := zhScore(words[i].ZH, q); ok {
-				add(words[i], s)
-			}
-		}
-		for _, w := range extraWords {
-			if s, ok := zhScore(w.ZH, q); ok {
-				add(w, s)
-			}
-		}
-		for _, w := range commonWords {
-			if s, ok := zhScore(w.ZH, q); ok {
-				add(w, s)
-			}
-		}
-	} else {
-		lower := strings.ToLower(q)
-		if hit, ok := Resolve(lower); ok {
-			add(hit.Word, -1)
-		}
-		eachWord(func(w Word) {
-			if s, ok := enScore(w.EN, lower); ok {
-				add(w, s)
-			}
-		})
-	}
-
-	sort.SliceStable(scored, func(i, j int) bool {
-		if scored[i].score != scored[j].score {
-			return scored[i].score < scored[j].score
-		}
-		if len(scored[i].w.EN) != len(scored[j].w.EN) {
-			return len(scored[i].w.EN) < len(scored[j].w.EN)
-		}
-		return scored[i].w.EN < scored[j].w.EN
-	})
-	if len(scored) > limit {
-		scored = scored[:limit]
-	}
-	out := make([]Word, 0, len(scored))
-	for _, s := range scored {
-		out = append(out, s.w)
-	}
-	return out
-}
-
-// scoredWord is one search result and how well it matched.
-type scoredWord struct {
-	w     Word
-	score int
-}
-
-// eachWord walks every entry the dictionary floor holds, once.
-func eachWord(fn func(Word)) {
-	for i := range words {
-		fn(words[i])
-	}
-	for _, w := range extraWords {
-		fn(w)
-	}
-	for _, w := range commonWords {
-		fn(w)
-	}
-	for _, w := range phrases {
-		fn(w)
-	}
 }
 
 // enScore ranks a headword against a typed spelling.

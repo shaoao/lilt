@@ -667,7 +667,9 @@ func windowIn(shownAt, closeAt time.Time, closing bool) float32 {
 		t := float32(time.Since(closeAt)) / float32(design.SheetExit)
 		return max(0, 1-min(1, t))
 	}
-	return design.Ease(shownAt)
+	// A physical spring rather than a cubic ease: panels arrive with a
+	// fraction of overshoot and settle, which reads as an object with mass.
+	return design.SpringIn(shownAt, 0.36, 0.82)
 }
 
 // windowSurface paints a window's surface for the part of its entrance it
@@ -697,13 +699,18 @@ func windowSurface(c *ui.Context, tk design.Palette, panel ui.Element, k float32
 	if tk.Festive {
 		border = withAlpha(tk.Gold, 0.30)
 	}
+	// A spring may pass 1 before settling; alpha stays inside [0,1] while the
+	// travel keeps its small overshoot, so nothing pops or clips.
+	alpha := min(1, max(0, k))
+	scale := 0.975 + 0.025*k
 	panel.Background(tk.Surface).
 		Border(1, border).
 		Shadow(0, 8, 18, -4, ui.RGBA(0, 0, 0, ambient)).
 		Shadow(0, 40, 100, -24, ui.RGBA(0, 0, 0, key)).
-		Opacity(k).
-		Translate(0, 14*(1-k))
-	if k < 1 {
+		Opacity(alpha).
+		Translate(0, 14*(1-k)).
+		Scale(scale, scale)
+	if k < 0.999 {
 		c.Invalidate()
 	}
 }
