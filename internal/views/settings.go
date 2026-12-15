@@ -295,7 +295,11 @@ func (a *App) setVoice(c *ui.Context, tk design.Palette) {
 		}
 		chosen := current
 		if len(a.Voices) > 0 {
-			ui.Select(c, &chosen, labels).Width(320)
+			if tk.Sketch {
+				chosen, _ = sketchSelect(c, tk, "voicesel", current, labels, 320)
+			} else {
+				ui.Select(c, &chosen, labels).Width(320)
+			}
 			if chosen != current {
 				id := index[chosen]
 				a.Prog.Settings.Voice = id

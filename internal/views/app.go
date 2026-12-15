@@ -314,6 +314,7 @@ type App struct {
 	findWebErr     string
 	findWebLoading bool
 	findTypedAt    time.Time
+	findPulseAt    time.Time
 	findDetailAt   time.Time
 	findCh         chan findWebOutcome
 	// findWords is the shelf's reading of a line that was looked up as a
@@ -576,6 +577,24 @@ type App struct {
 	deckVX        float32
 	deckLastAt    time.Time
 	deckPressAt   time.Time
+
+	// forecastCurveHover and forecastLoadHover are the day (plus one) the
+	// pointer is resting on in the two memory charts, zero when it is
+	// elsewhere. forecastHoverAt is when the hovered day last changed, so
+	// the floating readout springs in instead of blinking.
+	forecastCurveHover int
+	forecastLoadHover  int
+	forecastHoverAt    time.Time
+
+	// The weekly report sheet: the week it is showing relative to this
+	// one, the scroll inside it, and the same open/close times every other
+	// sheet keeps so it arrives and leaves on the shared motion.
+	weeklyOpen    bool
+	weeklyAt      time.Time
+	weeklyClosing bool
+	weeklyCloseAt time.Time
+	weeklyOffset  int
+	weeklyScroll  ui.ScrollState
 
 	// The online shelf: the list of books the network has, fetched once and
 	// kept, the query and category filtering it, and the book being read or
@@ -1139,6 +1158,7 @@ func (a *App) chrome(c *ui.Context, tk design.Palette) {
 	a.appSwitcher(c, tk)
 	a.flameLostNotice(c, tk)
 	a.findPanel(c, tk)
+	a.weeklyPanel(c, tk)
 }
 
 // flameLostNotice says, once, that the flame went out: a missed day broke
@@ -1950,6 +1970,9 @@ func (a *App) DebugShow(name string) {
 		a.screen = ScreenReview
 	case "stats":
 		a.screen = ScreenStats
+	case "weekly":
+		a.screen = ScreenStats
+		a.openWeekly()
 	case "profile":
 		a.screen = ScreenProfile
 	case "books":

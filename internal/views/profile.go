@@ -249,10 +249,13 @@ func (a *App) weekCard(c *ui.Context, tk design.Palette, now time.Time) {
 	design.RiseIn(c, box)
 
 	box.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			text(c, "这周", design.SizeCaption, 600, tk.Muted)
 			ui.Spacer(c).Grow(1)
 			text(c, itoa(total)+" 经验", design.SizeMicro, 400, tk.Faint)
+			if _, clicked := tagButton(c, tk, "weekopen", "完整周报", lucide.CalendarDays()); clicked {
+				a.openWeekly()
+			}
 		})
 		text(c, weekLine(days, weekday), design.SizeCallout, 500, tk.Text)
 

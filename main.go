@@ -395,6 +395,9 @@ func debug(win *mygo.Window, app *views.App) {
 			app.DebugListenText(n)
 		}
 	}
+	if os.Getenv("LILT_WEEKLY") != "" {
+		app.DebugWeekly()
+	}
 	if os.Getenv("LILT_WRONG") != "" {
 		app.DebugAnswer(false)
 	}

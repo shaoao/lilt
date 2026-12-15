@@ -1,6 +1,8 @@
 package views
 
 import (
+	"runtime"
+	"sort"
 	"testing"
 	"time"
 
@@ -100,4 +102,62 @@ func seedCards(a *App) int {
 	// stands for the writes a seeder does not go through.
 	a.Prog.Touch()
 	return n
+}
+
+// TestThemedFrameBudget keeps the hand-drawn and festival looks inside the
+// same frame budget as the plain pages: their paper strokes, snow layers and
+// ornaments are decoration and must never cost the learner smoothness.
+func TestThemedFrameBudget(t *testing.T) {
+	if testing.Short() {
+		t.Skip("frame timings are not a short test")
+	}
+	for _, ap := range []string{"sketch", "christmas"} {
+		a, tt := newTestApp(t)
+		a.appearance = ap
+		if n := seedCards(a); n < 1000 {
+			t.Fatalf("%s: seeded %d cards", ap, n)
+		}
+		now := time.Now()
+		ids := a.Prog.SmartReviewIDs(now, 20)
+		pages := []struct {
+			name string
+			go_  func()
+		}{
+			{"home", func() { a.screen = ScreenHome }},
+			{"stats", func() { a.screen = ScreenStats }},
+			{"review", func() { a.screen = ScreenReview }},
+			{"lesson", func() { a.startPractice(ids, "智能复习") }},
+			{"weekly", func() { a.screen = ScreenStats; a.openWeekly() }},
+		}
+		for _, tc := range pages {
+			tc.go_()
+			// Let the page's entrance springs finish on the tester's own
+			// clock, so the frames measured below are steady frames rather
+			// than the twenty rebuilds of a spring that never advanced.
+			tt.Advance(1200 * time.Millisecond)
+			runtime.GC()
+			tt.Frame()
+			const frames = 20
+			took := make([]time.Duration, frames)
+			for i := range took {
+				start := time.Now()
+				tt.Frame()
+				took[i] = time.Since(start)
+			}
+			sort.Slice(took, func(i, j int) bool { return took[i] < took[j] })
+			// The middle frame is what the learner feels: a single collected
+			// sample says nothing about the page's pace.
+			median := took[frames/2]
+			t.Logf("%-9s %-7s %5.2fms a frame (best %.2fms)",
+				ap, tc.name, float64(median)/float64(time.Millisecond), float64(took[0])/float64(time.Millisecond))
+			if median > frameBudget {
+				t.Errorf("%s %s takes %.1fms a frame, over the %.1fms budget",
+					ap, tc.name, float64(median)/float64(time.Millisecond), float64(frameBudget)/float64(time.Millisecond))
+			}
+			if tc.name == "weekly" {
+				a.weeklyOpen, a.weeklyClosing = false, false
+			}
+			a.endRun()
+		}
+	}
 }

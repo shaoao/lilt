@@ -308,6 +308,15 @@ type DayStat struct {
 	New     int `json:"new"`
 	Correct int `json:"correct"`
 	XP      int `json:"xp"`
+	// The rest of a day's work, kept so a weekly report can read every part
+	// of the app a day at a time. Older records leave them zero.
+	Lessons       int     `json:"lessons,omitempty"`
+	TypingRuns    int     `json:"typing_runs,omitempty"`
+	TypingChars   int     `json:"typing_chars,omitempty"`
+	TypingSeconds float64 `json:"typing_seconds,omitempty"`
+	StudySeconds  int64   `json:"study_seconds,omitempty"`
+	ListenSeconds int64   `json:"listen_seconds,omitempty"`
+	Lookups       int     `json:"lookups,omitempty"`
 }
 
 // LessonRecord is what a learner made of one lesson.
@@ -589,7 +598,11 @@ func (p *Progress) FinishLesson(id string, accuracy float32, perfect bool, now t
 	}
 	p.Lessons[id] = rec
 	p.XP += 20
-	p.Days[DayKey(now)] = addXP(p.Days[DayKey(now)], 20)
+	day := DayKey(now)
+	st := p.Days[day]
+	st.XP += 20
+	st.Lessons++
+	p.Days[day] = st
 	p.touch()
 }
 
@@ -809,7 +822,12 @@ func (p *Progress) AddStudy(d time.Duration) {
 	if secs <= 0 {
 		return
 	}
-	p.StudySeconds += min(secs, 3*60*60)
+	banked := min(secs, 3*60*60)
+	p.StudySeconds += banked
+	day := DayKey(time.Now())
+	st := p.Days[day]
+	st.StudySeconds += banked
+	p.Days[day] = st
 }
 
 // AddListenStudy banks time a listening lesson was actually playing. It is
@@ -820,7 +838,12 @@ func (p *Progress) AddListenStudy(d time.Duration) {
 	if secs <= 0 {
 		return
 	}
-	p.ListenSeconds += min(secs, 3*60*60)
+	banked := min(secs, 3*60*60)
+	p.ListenSeconds += banked
+	day := DayKey(time.Now())
+	st := p.Days[day]
+	st.ListenSeconds += banked
+	p.Days[day] = st
 }
 
 // StudyMinutes is the whole time spent learning, in minutes: lessons and

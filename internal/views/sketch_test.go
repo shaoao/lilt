@@ -36,16 +36,16 @@ func TestConfettiRollsFreshEachRound(t *testing.T) {
 	}
 
 	pile := rollConfetti(7, 200)
-	kinds := map[int]int{}
+	shapes := map[int]int{}
 	colors := map[int]int{}
 	minSize, maxSize := float32(1<<30), float32(0)
 	minDelay, maxDelay := float32(1<<30), float32(0)
 	var moving int
 	for _, p := range pile {
-		if p.n < 3 || p.n > 6 {
-			t.Fatalf("scrap has %d corners, want 3..6", p.n)
+		if p.shape < 0 || p.shape >= len(confettiShapes) {
+			t.Fatalf("scrap has shape %d, want 0..%d", p.shape, len(confettiShapes)-1)
 		}
-		kinds[p.n]++
+		shapes[p.shape]++
 		colors[p.color]++
 		if p.size < minSize {
 			minSize = p.size
@@ -62,23 +62,14 @@ func TestConfettiRollsFreshEachRound(t *testing.T) {
 		if p.spin != 0 || p.tumbleRate != 0 || p.vx != 0 || p.vy >= 0 {
 			moving++
 		}
-		for j := 0; j < p.n; j++ {
-			x, y := p.pts[j][0], p.pts[j][1]
-			if x*x+y*y > 2.2 {
-				t.Fatalf("scrap corner %d sits at (%.2f, %.2f), outside the unit outline", j, x, y)
-			}
-		}
 	}
-	if len(kinds) < 3 {
-		t.Errorf("only %d corner counts in the pile: %v", len(kinds), kinds)
-	}
-	if kinds[6] == 0 || kinds[3] == 0 || kinds[4]+kinds[5] == 0 {
-		t.Errorf("scrap shapes are not mixed: %v", kinds)
+	if len(shapes) < len(confettiShapes)-1 {
+		t.Errorf("only %d shapes in the pile: %v", len(shapes), shapes)
 	}
 	if len(colors) < 5 {
 		t.Errorf("pile draws from only %d colours: %v", len(colors), colors)
 	}
-	if maxSize-minSize < 4 {
+	if maxSize-minSize < 5 {
 		t.Errorf("sizes run %.1f..%.1f, want a wider spread", minSize, maxSize)
 	}
 	if maxDelay-minDelay < 0.04 {
@@ -86,6 +77,9 @@ func TestConfettiRollsFreshEachRound(t *testing.T) {
 	}
 	if moving != len(pile) {
 		t.Errorf("%d scraps are not moving", len(pile)-moving)
+	}
+	if len(confettiPaper()) != len(confettiShapes) {
+		t.Error("paper stamps were not built for every shape")
 	}
 }
 

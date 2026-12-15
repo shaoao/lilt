@@ -163,8 +163,25 @@ func primaryIconAt(c *ui.Context, tk design.Palette, label string, enabled bool,
 	b.Background(b.AnimateColor("bg", bg, design.Cross)).Disabled(!enabled)
 	if tk.Festive && enabled {
 		// The one solid button keeps a gold edge, so it reads as a ribbon
-		// rather than as a plain dark slab on the festival page.
-		b.Border(1, withAlpha(tk.Gold, 0.55))
+		// rather than as a plain dark slab on the festival page. A faint
+		// warm sheen along the top and a gold thread near the foot give
+		// the ribbon some cloth without changing the button's colour.
+		b.Border(1, withAlpha(tk.Gold, 0.62))
+		if tk.Dark {
+			b.Shadow(0, 2, 12, -3, withAlpha(tk.Gold, 0.16))
+		} else {
+			b.Shadow(0, 2, 10, -3, ui.RGBA(122, 90, 32, 0.14))
+		}
+		sheen := ui.RGBA(255, 250, 238, 0.14)
+		thread := withAlpha(tk.Gold, 0.42)
+		b.Draw(func(p *ui.Painter, r ui.Rect) {
+			if r.W < 36 || r.H < 24 {
+				return
+			}
+			p.Fill(ui.Rect{X: r.X + 6, Y: r.Y + 2, W: r.W - 12, H: min(12, r.H*0.28)},
+				sheen, min(10, r.H/2-2))
+			p.Line(r.X+14, r.Y+r.H-3.2, r.X+r.W-14, r.Y+r.H-3.2, 0.9, thread)
+		})
 	}
 	if tk.Sketch {
 		// A marker-filled button: the fill is flat, the edge is gone over in
@@ -214,6 +231,11 @@ func quiet(c *ui.Context, tk design.Palette, label string) (ui.Element, bool) {
 	b := ui.ButtonBase(c).Height(52).PaddingX(24).Radius(16).
 		Row().AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
 	b.Background(b.AnimateColor("bg", pick(tk.Well, hoverWash(tk), b.Hovered()), design.Cross))
+	if tk.Festive {
+		// A quiet button keeps the room's gold hairline, no heavier than
+		// the card's, so the bell next to its label feels tied on.
+		b.Border(1, withAlpha(tk.Gold, 0.30))
+	}
 	if tk.Sketch {
 		b.Shadow(2.5, 3, 0, 0, ui.RGBA(43, 43, 43, 0.14))
 		skOutline(b, 13, withAlpha(tk.Ink, 0.62), 1.8, skSeed(label)+1.3)

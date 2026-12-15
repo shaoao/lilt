@@ -46,90 +46,131 @@ func skRectSeed(r ui.Rect) float32 {
 	return float32(f) * 19.0
 }
 
+// Wobbly outlines are pure functions of their geometry and seed, and the
+// same card, chip or grid line is asked for on every frame while it is on
+// screen. The points are therefore computed once and kept in a small bounded
+// cache: a frame only moves them into a path. Each call still returns a new
+// path, so a caller that dashes or trims it cannot change the cached shape.
+type skPathKey struct {
+	kind       uint8
+	a, b, c, d float32
+	e, f       float32
+}
+
+const skPathCacheCap = 512
+
+var skPathCache = map[skPathKey][]float32{}
+
+func skCachedPoints(key skPathKey, build func(add func(x, y float32))) []float32 {
+	if pts, ok := skPathCache[key]; ok {
+		return pts
+	}
+	pts := make([]float32, 0, 96)
+	build(func(x, y float32) { pts = append(pts, x, y) })
+	if len(skPathCache) >= skPathCacheCap {
+		// A bounded map: a scroll through many sizes starts over rather than
+		// growing into a second shelf of shapes.
+		skPathCache = make(map[skPathKey][]float32, skPathCacheCap)
+	}
+	skPathCache[key] = pts
+	return pts
+}
+
+func skPointsPath(pts []float32, ox, oy float32, closed bool) *ui.Path {
+	p := &ui.Path{}
+	for i := 0; i+1 < len(pts); i += 2 {
+		if i == 0 {
+			p.MoveTo(pts[i]+ox, pts[i+1]+oy)
+		} else {
+			p.LineTo(pts[i]+ox, pts[i+1]+oy)
+		}
+	}
+	if closed {
+		p.Close()
+	}
+	return p
+}
+
 // skWobbleRect walks a rounded rectangle and returns it as an organic pencil
 // line: every six points or so the line is nudged along the outward normal by
 // a smooth noise, so long edges waver gently and corners are never quite the
 // same curve twice.
 func skWobbleRect(r ui.Rect, rad, amp, seed float32) *ui.Path {
-	p := &ui.Path{}
 	if r.W < 1 || r.H < 1 {
-		return p
+		return &ui.Path{}
 	}
 	rad = max(0.5, min(rad, min(r.W, r.H)/2-0.5))
-	x0, y0 := r.X, r.Y
-	x1, y1 := r.X+r.W, r.Y+r.H
+	key := skPathKey{kind: 1, a: r.W, b: r.H, c: rad, d: amp, e: seed}
+	pts := skCachedPoints(key, func(add func(float32, float32)) {
+		w, h := r.W, r.H
+		x0, y0 := float32(0), float32(0)
+		x1, y1 := w, h
 
-	type sample struct{ x, y, nx, ny float32 }
-	var pts []sample
-	edgeStep := float32(7)
-	addEdge := func(ax, ay, bx, by, nx, ny float32) {
-		n := max(1, int(math.Ceil(math.Hypot(float64(bx-ax), float64(by-ay))/float64(edgeStep))))
-		for i := 0; i < n; i++ {
-			t := float32(i) / float32(n)
-			pts = append(pts, sample{ax + (bx-ax)*t, ay + (by-ay)*t, nx, ny})
+		type sample struct{ x, y, nx, ny float32 }
+		var samples []sample
+		edgeStep := float32(7)
+		addEdge := func(ax, ay, bx, by, nx, ny float32) {
+			n := max(1, int(math.Ceil(math.Hypot(float64(bx-ax), float64(by-ay))/float64(edgeStep))))
+			for i := 0; i < n; i++ {
+				t := float32(i) / float32(n)
+				samples = append(samples, sample{ax + (bx-ax)*t, ay + (by-ay)*t, nx, ny})
+			}
 		}
-	}
-	addCorner := func(cx, cy, a0, a1 float32) {
-		n := max(2, int(math.Ceil(float64(rad)*math.Abs(float64(a1-a0))*math.Pi/180/5)))
-		for i := 0; i < n; i++ {
-			a := (a0 + (a1-a0)*float32(i)/float32(n)) * math.Pi / 180
-			ca, sa := float32(math.Cos(float64(a))), float32(math.Sin(float64(a)))
-			pts = append(pts, sample{cx + rad*ca, cy + rad*sa, ca, sa})
+		addCorner := func(cx, cy, a0, a1 float32) {
+			n := max(2, int(math.Ceil(float64(rad)*math.Abs(float64(a1-a0))*math.Pi/180/5)))
+			for i := 0; i < n; i++ {
+				a := (a0 + (a1-a0)*float32(i)/float32(n)) * math.Pi / 180
+				ca, sa := float32(math.Cos(float64(a))), float32(math.Sin(float64(a)))
+				samples = append(samples, sample{cx + rad*ca, cy + rad*sa, ca, sa})
+			}
 		}
-	}
-	// Clockwise on screen, from the end of the top-left corner.
-	addEdge(x0+rad, y0, x1-rad, y0, 0, -1)
-	addCorner(x1-rad, y0+rad, -90, 0)
-	addEdge(x1, y0+rad, x1, y1-rad, 1, 0)
-	addCorner(x1-rad, y1-rad, 0, 90)
-	addEdge(x1-rad, y1, x0+rad, y1, 0, 1)
-	addCorner(x0+rad, y1-rad, 90, 180)
-	addEdge(x0, y1-rad, x0, y0+rad, -1, 0)
-	addCorner(x0+rad, y0+rad, 180, 270)
+		// Clockwise on screen, from the end of the top-left corner.
+		addEdge(x0+rad, y0, x1-rad, y0, 0, -1)
+		addCorner(x1-rad, y0+rad, -90, 0)
+		addEdge(x1, y0+rad, x1, y1-rad, 1, 0)
+		addCorner(x1-rad, y1-rad, 0, 90)
+		addEdge(x1-rad, y1, x0+rad, y1, 0, 1)
+		addCorner(x0+rad, y1-rad, 90, 180)
+		addEdge(x0, y1-rad, x0, y0+rad, -1, 0)
+		addCorner(x0+rad, y0+rad, 180, 270)
 
-	s := float32(0)
-	for i, q := range pts {
-		if i > 0 {
-			prev := pts[i-1]
-			s += float32(math.Hypot(float64(q.x-prev.x), float64(q.y-prev.y)))
+		s := float32(0)
+		for i, q := range samples {
+			if i > 0 {
+				prev := samples[i-1]
+				s += float32(math.Hypot(float64(q.x-prev.x), float64(q.y-prev.y)))
+			}
+			// Two frequencies: a slow waver of the whole edge and a short
+			// pencil tremor riding on top of it.
+			d := amp * (skNoise(seed, s*0.045)*0.82 + skNoise(seed+3.7, s*0.21)*0.18)
+			add(q.x+q.nx*d, q.y+q.ny*d)
 		}
-		// Two frequencies: a slow waver of the whole edge and a short pencil
-		// tremor riding on top of it.
-		d := amp * (skNoise(seed, s*0.045)*0.82 + skNoise(seed+3.7, s*0.21)*0.18)
-		px, py := q.x+q.nx*d, q.y+q.ny*d
-		if i == 0 {
-			p.MoveTo(px, py)
-		} else {
-			p.LineTo(px, py)
-		}
-	}
+	})
+	p := skPointsPath(pts, r.X, r.Y, true)
 	return p.Close()
 }
 
 // skWobbleLine is a straight line drawn by hand: subdivided and nudged off
 // its nominal course by a smooth noise, with round caps.
 func skWobbleLine(x1, y1, x2, y2, amp, seed float32) *ui.Path {
-	p := &ui.Path{}
 	dx, dy := x2-x1, y2-y1
 	length := float32(math.Hypot(float64(dx), float64(dy)))
 	if length < 0.5 {
-		return p
+		return &ui.Path{}
 	}
-	n := max(1, int(math.Ceil(float64(length)/8)))
-	nx, ny := -dy/length, dx/length
-	for i := 0; i <= n; i++ {
-		t := float32(i) / float32(n)
-		// Ends stay pinned; the middle wanders the most.
-		env := float32(math.Sin(float64(t) * math.Pi))
-		d := amp * env * skNoise(seed, t*length*0.09)
-		x, y := x1+dx*t+nx*d, y1+dy*t+ny*d
-		if i == 0 {
-			p.MoveTo(x, y)
-		} else {
-			p.LineTo(x, y)
+	key := skPathKey{kind: 2, a: dx, b: dy, c: amp, d: seed}
+	pts := skCachedPoints(key, func(add func(float32, float32)) {
+		n := max(1, int(math.Ceil(float64(length)/8)))
+		nx, ny := -dy/length, dx/length
+		for i := 0; i <= n; i++ {
+			t := float32(i) / float32(n)
+			// Ends stay pinned; the middle wanders the most.
+			env := float32(math.Sin(float64(t) * math.Pi))
+			d := amp * env * skNoise(seed, t*length*0.09)
+			add(dx*t+nx*d, dy*t+ny*d)
 		}
-	}
-	return p
+	})
+	return skPointsPath(pts, x1, y1, false)
 }
 
 // skOval is a circle or an arc drawn in one continuous pencil stroke: the
@@ -137,21 +178,17 @@ func skWobbleLine(x1, y1, x2, y2, amp, seed float32) *ui.Path {
 // 360 degrees so the line crosses where it started, the way a hand closes a
 // loop.
 func skOval(cx, cy, rad, fromDeg, toDeg, seed float32) *ui.Path {
-	p := &ui.Path{}
-	steps := max(4, int(math.Abs(float64(toDeg-fromDeg))/5))
-	for i := 0; i <= steps; i++ {
-		a := fromDeg + (toDeg-fromDeg)*float32(i)/float32(steps)
-		ar := a * math.Pi / 180
-		j := rad * (1 + 0.026*skNoise(seed, a*0.055) + 0.012*skNoise(seed+9.1, a*0.16))
-		x := cx + j*float32(math.Cos(float64(ar)))
-		y := cy + j*float32(math.Sin(float64(ar)))
-		if i == 0 {
-			p.MoveTo(x, y)
-		} else {
-			p.LineTo(x, y)
+	key := skPathKey{kind: 3, a: rad, b: fromDeg, c: toDeg, d: seed}
+	pts := skCachedPoints(key, func(add func(float32, float32)) {
+		steps := max(4, int(math.Abs(float64(toDeg-fromDeg))/5))
+		for i := 0; i <= steps; i++ {
+			a := fromDeg + (toDeg-fromDeg)*float32(i)/float32(steps)
+			ar := a * math.Pi / 180
+			j := rad * (1 + 0.026*skNoise(seed, a*0.055) + 0.012*skNoise(seed+9.1, a*0.16))
+			add(j*float32(math.Cos(float64(ar))), j*float32(math.Sin(float64(ar))))
 		}
-	}
-	return p
+	})
+	return skPointsPath(pts, cx, cy, false)
 }
 
 // skCardBorder draws the hand-ruled edge of a card or sheet: two passes of

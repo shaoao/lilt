@@ -43,7 +43,13 @@ func (a *App) today(c *ui.Context, tk design.Palette) {
 		}
 		ui.Row(c).FillWidth().Gap(20).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Grow(1).Basis(0).Gap(6).Children(func() {
-				text(c, "继续学习", design.SizeCaption, 600, tk.Faint).LetterSpacing(0.6)
+				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+					text(c, "继续学习", design.SizeCaption, 600, tk.Faint).LetterSpacing(0.6)
+					ui.Spacer(c).Grow(1)
+					if _, clicked := tagButton(c, tk, "weekopen", "周报", lucide.CalendarDays()); clicked {
+						a.openWeekly()
+					}
+				})
 				if nextID == "" {
 					text(c, "这本书学完了", design.SizeHeadline, 700, tk.Text)
 					text(c, "复习会按记忆曲线把旧词带回来，或者换一本继续。", design.SizeCallout, 400, tk.Muted)

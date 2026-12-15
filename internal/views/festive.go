@@ -1,7 +1,9 @@
 package views
 
 import (
+	"image/color"
 	"math"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -215,13 +217,18 @@ func festiveBellAt(c *ui.Context, tk design.Palette, height float32, key string)
 // bells hanging from it on short threads, swaying out of phase. It is drawn
 // before the bar and the page, so the controls sit over it and the ornaments
 // only dip a few points into the page.
+//
+// The whole string paints in one pass from cached bitmaps of the same SVGs
+// the rest of the app draws: the wire as a few turned bars, each ornament as
+// a tiny stamped image. Same drawing as a stack of elements, without a stack
+// of layers to composite on every frame.
 func festiveGarland(c *ui.Context, tk design.Palette, height float32) {
 	winW, _ := c.Size()
 	baseY := height - 7
 	left := float32(30)
 	span := winW - left*2
 	lay := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Height(height).IgnoreInput(true)
-	lay.Children(func() {
+	lay.Draw(func(p *ui.Painter, r ui.Rect) {
 		t := festiveSeconds()
 		// The wire is short bars turned along the curve rather than one long
 		// straight line: at this thickness the eye reads a drawn line, and
@@ -238,9 +245,11 @@ func festiveGarland(c *ui.Context, tk design.Palette, height float32) {
 			length := float32(math.Hypot(float64(dx), float64(dy)))
 			angle := float32(math.Atan2(float64(dy), float64(dx)) * 180 / math.Pi)
 			alpha := float32(0.20 + 0.10*festiveNoise(float64(i)*2.7))
-			ui.Box(c).Width(length + 1).Height(1.2).Radius(0.6).
-				Absolute().Left((p1x+p2x)/2 - length/2).Top((p1y+p2y)/2 - 0.6).
-				Background(withAlpha(tk.Gold, alpha)).Rotate(angle)
+			mx, my := (p1x+p2x)/2, (p1y+p2y)/2
+			p.Transform(ui.Rotation(angle), mx, my, func() {
+				p.Fill(ui.Rect{X: -(length + 1) / 2, Y: -0.6, W: length + 1, H: 1.2},
+					withAlpha(tk.Gold, alpha), 0.6)
+			})
 		}
 
 		colours := [3]ui.Color{tk.Pine, tk.Gold, tk.Berry}
@@ -258,26 +267,20 @@ func festiveGarland(c *ui.Context, tk design.Palette, height float32) {
 			col := colours[i%3]
 			k := float32(0.5 + 0.5*math.Sin(t*1.35+float64(i)*0.85))
 			sway := float32(math.Sin(t*(0.9+0.12*float64(i%4))+float64(i)*0.7) * 8.5)
-			ui.Box(c).Width(1).Height(4).Absolute().Left(x - 0.5).Top(y).
-				Background(withAlpha(tk.Gold, 0.5))
-			ui.Image(c, festiveGlow).Size(26, 26).Absolute().Left(x - 13).Top(y + 3).
-				TextColor(col).Opacity(0.11 + 0.17*k)
+			p.Fill(ui.Rect{X: x - 0.5, Y: y, W: 1, H: 4}, withAlpha(tk.Gold, 0.5), 0)
+			uiDrawFestive(p, festiveGlow, 26, 26, col, x, y+3+13, 0, 0.11+0.17*k)
 			// Four shapes take turns on the string: a bulb, a stocking, a
 			// bell and a parcel. The repetition is uneven, so the line reads
 			// as hung by hand rather than printed.
 			switch i % 6 {
 			case 2:
-				ui.Image(c, festiveStocking).Size(13, 17).Absolute().Left(x - 6.5).Top(y + 4).
-					TextColor(col).Opacity(0.9)
+				uiDrawFestive(p, festiveStocking, 13, 17, col, x, y+4+8.5, 0, 0.9)
 			case 3:
-				ui.Image(c, festiveBell).Size(15, 15).Absolute().Left(x - 7.5).Top(y + 6).
-					TextColor(col).Opacity(0.82 + 0.18*k).Rotate(sway)
+				uiDrawFestive(p, festiveBell, 15, 15, col, x, y+6+7.5, sway, 0.82+0.18*k)
 			case 5:
-				ui.Image(c, festiveGift).Size(12, 12).Absolute().Left(x - 6).Top(y + 6).
-					TextColor(col).Opacity(0.9)
+				uiDrawFestive(p, festiveGift, 12, 12, col, x, y+6+6, 0, 0.9)
 			default:
-				ui.Image(c, festiveBulb).Size(10, 16).Absolute().Left(x - 5).Top(y + 5).
-					TextColor(col).Opacity(0.82 + 0.18*k).Rotate(sway * 0.6)
+				uiDrawFestive(p, festiveBulb, 10, 16, col, x, y+5+8, sway*0.6, 0.82+0.18*k)
 			}
 		}
 	})
@@ -292,11 +295,15 @@ func festiveGarland(c *ui.Context, tk design.Palette, height float32) {
 // flake half out of the bottom-right corner, turning a little as it goes.
 // The flakes are small and faint on purpose — they read as weather in the
 // room, not as content on the page.
+//
+// The fall paints in one pass from two cached bitmaps of festiveFlake, so
+// twenty-four flakes and the big corner flake cost one draw rather than
+// twenty-five layers.
 func festiveSnow(c *ui.Context, tk design.Palette) {
 	winW, winH := c.Size()
 	t := festiveSeconds()
-	lay := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).IgnoreInput(true)
-	lay.Children(func() {
+	lay := ui.Box(c).Absolute().Left(0).Top(0).Width(winW).Height(winH).IgnoreInput(true)
+	lay.Draw(func(p *ui.Painter, r ui.Rect) {
 		turn := float32(22)
 		if !design.Still() {
 			turn = float32(18 + 10*math.Sin(t/14))
@@ -305,9 +312,7 @@ func festiveSnow(c *ui.Context, tk design.Palette) {
 		if tk.Dark {
 			opacity = 0.07
 		}
-		ui.Image(c, festiveFlake).Size(220, 220).
-			Absolute().Left(winW - 176).Top(winH - 186).
-			TextColor(tk.Snow).Opacity(opacity).Rotate(turn)
+		uiDrawFestive(p, festiveFlake, 220, 220, tk.Snow, winW-176+110, winH-186+110, turn, opacity)
 
 		// Snow starts below the bar, never on the navigation: a flake beside
 		// a tab label reads as punctuation, not weather. It fades in over
@@ -333,10 +338,54 @@ func festiveSnow(c *ui.Context, tk design.Palette) {
 				op *= math.Max(0, (float64(y)-top+16)/36)
 			}
 			spin := float32(t*14 + 180*festiveNoise(seed*2.23))
-			ui.Image(c, festiveFlake).Size(size, size).
-				Absolute().Left(float32(base + sway)).Top(y).
-				TextColor(tk.Snow).Opacity(float32(op)).Rotate(spin)
+			uiDrawFestive(p, festiveFlake, size, size, tk.Snow, float32(base+sway)+size/2, y+size/2, spin, float32(op))
 		}
+	})
+}
+
+// festiveStamps caches the baked bitmaps the festival layers stamp each
+// frame: one per SVG, size and colour. They are small (a few hundred pixels
+// square at most) and built once, so the fall never rasterises an SVG.
+var festiveStamps sync.Map
+
+type festiveStampKey struct {
+	svg     *ui.SVG
+	w, h    int
+	r, g, b uint8
+}
+
+// uiDrawFestive stamps svg at w×h DIPs centred at cx, cy, turned by deg and
+// painted in col at alpha. It runs inside a paint pass.
+func uiDrawFestive(p *ui.Painter, svg *ui.SVG, w, h float32, col ui.Color, cx, cy, deg, alpha float32) {
+	if svg == nil || w <= 0 || h <= 0 || alpha <= 0.004 || col.A == 0 {
+		return
+	}
+	// Two bitmap pixels for every point drawn keeps the small ornaments
+	// crisp when the window is on a Retina display.
+	bw, bh := int(w*2+0.5), int(h*2+0.5)
+	if bw < 1 {
+		bw = 1
+	}
+	if bh < 1 {
+		bh = 1
+	}
+	key := festiveStampKey{svg, bw, bh, col.R, col.G, col.B}
+	var b *ui.Bitmap
+	if v, ok := festiveStamps.Load(key); ok {
+		b = v.(*ui.Bitmap)
+	} else {
+		b = ui.NewBitmap(svg.Image(bw, bh, color.NRGBA{R: col.R, G: col.G, B: col.B, A: 255}))
+		if v, loaded := festiveStamps.LoadOrStore(key, b); loaded {
+			b = v.(*ui.Bitmap)
+		}
+	}
+	tint := ui.RGBA(255, 255, 255, alpha)
+	// Transform turns content around its pivot; the bitmap is drawn centred
+	// on that same point, so the scale and turn leave it where cx, cy put it.
+	p.Transform(ui.Scaling(w/float32(bw), h/float32(bh)).Then(ui.Rotation(deg)), cx, cy, func() {
+		p.ImageRegion(b, ui.Rect{W: float32(bw), H: float32(bh)},
+			ui.Rect{X: cx - float32(bw)/2, Y: cy - float32(bh)/2, W: float32(bw), H: float32(bh)},
+			ui.ImageOptions{Tint: tint})
 	})
 }
 

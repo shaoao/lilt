@@ -144,11 +144,11 @@ func (a *App) resetDeck() {
 // of a pile. It browses; it does not grade. The review itself is still the
 // button.
 const (
-	deckCardH  = float32(288)
-	deckAuto   = 3200 * time.Millisecond
+	deckCardH  = float32(344)
+	deckAuto   = 3400 * time.Millisecond
 	deckFly    = 380 * time.Millisecond
-	deckBack   = 340 * time.Millisecond
-	deckSpring = 480 * time.Millisecond
+	deckBack   = 420 * time.Millisecond
+	deckSpring = 520 * time.Millisecond
 )
 
 // deck draws the stack and runs its small loop. All motion is a pose the
@@ -298,13 +298,21 @@ func (a *App) deckCard(c *ui.Context, tk design.Palette, id string, depth int) {
 		dx = -180
 	}
 	base := ui.Pose{Y: d * 22, Scale: 1 - 0.05*d, Fade: 0.05 * d}
+	lift := min(float32(1), abs32(dx)/90)
 	if flying {
-		el.AnimatePose(ui.Pose{XPercent: 130, Y: -14, Rotate: 14, Fade: 1},
-			ui.Animation{Duration: deckFly, Ease: ui.EaseIn})
+		// Thrown out along the direction it was carried: the motion starts
+		// at the hand's speed and eases off, rather than waiting to
+		// accelerate after the finger has already gone.
+		el.AnimatePose(ui.Pose{XPercent: 130, Y: -16, Rotate: 16, Fade: 1},
+			ui.Animation{Duration: deckFly, Ease: ui.EaseOut})
 	} else if top {
 		switch {
 		case a.deckDrag:
-			el.AnimatePose(ui.Pose{X: dx, Rotate: dx / 18}, design.Instant)
+			// The card under the hand lifts a little and leans with the
+			// pull, so it reads as a thing being picked up rather than a
+			// rectangle sliding on rails.
+			el.AnimatePose(ui.Pose{X: dx, Y: -4 * lift, Rotate: dx / 16,
+				Scale: 1 + 0.022*lift}, design.Instant)
 		case a.deckPrevStage == 1:
 			el.AnimatePose(ui.Pose{XPercent: -130, Fade: 1}, design.Instant)
 			a.deckPrevStage = 2
@@ -312,18 +320,29 @@ func (a *App) deckCard(c *ui.Context, tk design.Palette, id string, depth int) {
 			// the card off to the left.
 			c.Invalidate()
 		case a.deckPrevStage == 2:
-			el.AnimatePose(ui.Pose{}, ui.Animation{Duration: deckBack, Ease: ui.EaseOut})
+			// It springs in from the left with a touch of give at the end,
+			// so stepping back feels the same as nudging the pile forward.
+			el.AnimatePose(ui.Pose{}, ui.Animation{Spring: ui.SpringOptions{
+				Duration: deckBack - 80*time.Millisecond, Bounce: 0.16}})
 			a.deckPrevStage = 3
 			// The carousel was paused for the card; the frame at the end of
 			// the slide is what starts it again.
 			c.After(deckBack + 10*time.Millisecond)
 		default:
-			el.AnimatePose(ui.Pose{},
-				ui.Animation{Spring: ui.SpringOptions{Duration: deckSpring, Bounce: 0.22}})
+			// Returning after a drag, or settling after a turn: one soft
+			// spring with a little rebound, no snap at the end.
+			el.AnimatePose(ui.Pose{}, ui.Animation{Spring: ui.SpringOptions{
+				Duration: deckSpring, Bounce: 0.24}})
 		}
 	} else {
 		if a.deckDrag {
+			// The cards behind give way by a fraction of the pull, lean
+			// with the stack and rise a hair: the pile moves as one object
+			// while keeping its hand behind the card that is leaving.
 			base.X = dx * (0.34 - 0.10*d)
+			base.Y = d*22 + 1.5*lift
+			base.Rotate = dx * (0.028 - 0.008*d)
+			base.Scale = 1 - 0.05*d + 0.006*lift
 			el.AnimatePose(base, design.Instant)
 		} else {
 			el.AnimatePose(base, design.Settle)
@@ -331,10 +350,11 @@ func (a *App) deckCard(c *ui.Context, tk design.Palette, id string, depth int) {
 	}
 
 	el.Children(func() {
-		// The top line says what kind of word it is and why it is in the
-		// pile. A card that only showed a word would leave the learner to
-		// guess which of the due words this is.
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		// The top line says what kind of word it is, how far it has been
+		// learned and why it is in the pile. A card that only showed a
+		// word would leave the learner to guess which of the due words
+		// this is and what the schedule already knows about it.
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 			pos := w.POS
 			if pos == "" {
 				pos = "单词"
@@ -344,22 +364,28 @@ func (a *App) deckCard(c *ui.Context, tk design.Palette, id string, depth int) {
 			tag.Children(func() {
 				text(c, pos, design.SizeMicro, 600, tk.Muted)
 			})
+			if cardState.State != domain.StateNew {
+				stage := cardState.Stage(now)
+				chip(c, tk, domain.StageNames[stage], nil,
+					design.StageColor(tk.Dark, stage), design.StageTint(tk.Dark, stage))
+			}
 			ui.Spacer(c).Grow(1)
 			text(c, deckStatus(cardState, now), design.SizeMicro, 500, tk.Faint).
 				SingleLine().NoWrap()
 		})
 
 		ui.Spacer(c).Grow(1)
-		text(c, w.EN, 36, 700, tk.Text).LineHeight(1.06)
+		text(c, w.EN, 34, 700, tk.Text).LineHeight(1.08).MaxLines(2).Ellipsis("…")
 		if w.IPA != "" {
 			text(c, w.IPA, design.SizeCallout, 400, tk.Faint)
 		}
-		text(c, w.ZH, design.SizeHeadline, 500, tk.Muted).LineHeight(1.32)
+		text(c, w.ZH, design.SizeHeadline, 500, tk.Muted).LineHeight(1.3).
+			MaxLines(2).Ellipsis("…")
 		ui.Spacer(c).Grow(1)
 
 		hairline(c, tk)
 		if w.Example != "" {
-			ui.Column(c).Gap(2).PaddingTop(10).Children(func() {
+			ui.Column(c).Gap(2).PaddingTop(8).Children(func() {
 				text(c, w.Example, design.SizeCaption, 400, tk.Muted).
 					LineHeight(1.4).SingleLine().Ellipsis("…")
 				if w.ExampleZH != "" {
@@ -369,11 +395,32 @@ func (a *App) deckCard(c *ui.Context, tk design.Palette, id string, depth int) {
 			})
 		}
 
+		// The memory's own notes, in the words a learner thinks in:
+		// how often it has come back, how long it is expected to stay,
+		// and how hard the model finds it. They sit above the mastery
+		// bar because they are what the bar is made from.
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(6).PaddingTop(8).
+			Children(func() {
+				meta := func(label string) {
+					ui.Row(c).AlignItems(ui.Center).Gap(3).Children(func() {
+						ui.Box(c).Size(3, 3).Radius(2).Background(tk.Faint)
+						text(c, label, design.SizeMicro, 450, tk.Faint).SingleLine().NoWrap()
+					})
+				}
+				meta("已复习 " + itoa(cardState.Reps) + " 次")
+				if cardState.Stability > 0 {
+					meta("稳定 " + deckDays(cardState.Stability))
+				}
+				if cardState.Difficulty > 0 {
+					meta("难度 " + itoa(int(math.Round(cardState.Difficulty))) + "/10")
+				}
+			})
+
 		// Mastery as one quiet line rather than five stars: the card says
 		// how well the word is held without turning into a scoreboard.
 		strength := cardState.Strength()
 		filled := max(float32(3), strength*100)
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).PaddingTop(10).
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).PaddingTop(8).
 			Children(func() {
 				text(c, "掌握", design.SizeMicro, 500, tk.Faint)
 				track := ui.Box(c).Grow(1).Basis(0).Height(4).Radius(2).
@@ -386,6 +433,18 @@ func (a *App) deckCard(c *ui.Context, tk design.Palette, id string, depth int) {
 					design.SizeMicro, 500, tk.Faint)
 			})
 	})
+}
+
+// deckDays writes a stability as a length of time a learner reads without
+// having to convert a float: a fraction of a day stays "不到 1 天".
+func deckDays(stability float64) string {
+	if stability < 1 {
+		return "不到 1 天"
+	}
+	if stability >= 365 {
+		return "1 年以上"
+	}
+	return itoa(int(math.Round(stability))) + " 天"
 }
 
 // deckStatus is the one line that says why a word is in the pile: due
@@ -608,15 +667,72 @@ func (a *App) forecast(c *ui.Context, tk design.Palette, now time.Time) {
 				})
 			})
 
-			chart := ui.Box(c).FillWidth().Height(100)
+			// The curve and its own hover strips share one box: the strips
+			// pick the day, the draw callback paints the guide and the dot,
+			// and a floating readout follows the pointer with a spring.
+			curveHover := 0
+			chart := ui.Box(c).FillWidth().Height(106)
 			chart.Draw(func(p *ui.Painter, r ui.Rect) {
-				drawRetention(p, r, curve, tk)
+				drawRetention(p, r, curve, tk, curveHover-1)
+			})
+			chart.Children(func() {
+				strips := ui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+					AlignItems(ui.Stretch)
+				strips.Children(func() {
+					hot := false
+					for i := 0; i < days; i++ {
+						i := i
+						col := ui.Row(c).Grow(1).Basis(0).OnClick(func() {})
+						isHot := col.Hovered()
+						wash := ui.Transparent
+						if isHot {
+							hot = true
+							curveHover = i + 1
+							if a.forecastCurveHover != i+1 {
+								a.forecastCurveHover = i + 1
+								a.forecastHoverAt = time.Now()
+							}
+							wash = withAlpha(tk.Ink, 0.045)
+						}
+						col.Background(col.AnimateColor("bg", wash, design.Cross)).Radius(6)
+						if isHot {
+							k := design.SpringIn(a.forecastHoverAt, 0.22, 0.72)
+							if !design.SettledSpring(a.forecastHoverAt, 0.22, 0.72) {
+								c.AnimationFrame()
+							}
+							v := float32(0)
+							if i < len(curve) {
+								v = curve[i]
+							}
+							pct := int(math.Round(float64(v) * 100))
+							tone, toneBg := tk.Success, tk.SuccessTint
+							switch {
+							case v < 0.75:
+								tone, toneBg = tk.Error, tk.ErrorTint
+							case v < design.TargetRetention:
+								tone, toneBg = tk.Warm, tk.WarmTint
+							}
+							day := today.AddDate(0, 0, i)
+							col.Children(func() {
+								a.forecastTip(c, tk, tipLeft(i, days), k, forecastTip{
+									when:  forecastDayLabel(day, i),
+									value: "保持率 " + itoa(pct) + "%",
+									tag:   map[bool]string{true: "达标", false: "低于目标"}[v >= design.TargetRetention],
+									tone:  tone, toneBg: toneBg,
+								})
+							})
+						}
+					}
+					if !hot && a.forecastCurveHover != 0 {
+						a.forecastCurveHover = 0
+					}
+				})
 			})
 
 			ui.Row(c).FillWidth().Children(func() {
 				text(c, "今天", design.SizeMicro, 500, tk.Muted)
 				ui.Spacer(c).Grow(1)
-				text(c, "虚线为目标 90%", design.SizeMicro, 400, tk.Faint)
+				text(c, "虚线为目标 90% · 悬浮看每天", design.SizeMicro, 400, tk.Faint)
 				ui.Spacer(c).Grow(1)
 				text(c, "30 天后", design.SizeMicro, 400, tk.Faint)
 			})
@@ -629,32 +745,73 @@ func (a *App) forecast(c *ui.Context, tk design.Palette, now time.Time) {
 			text(c, "未来 30 天负载", design.SizeCaption, 600, tk.Muted)
 			ui.Spacer(c).Grow(1)
 			if total > 0 {
-				text(c, "共 "+itoa(total)+" 次 · 日均 "+
-					itoa(int(math.Round(float64(avg*10))/10))+" 个",
+				text(c, "共 "+itoa(total)+" 次 · 日均 "+oneDecimal(avg)+" 个",
 					design.SizeMicro, 400, tk.Faint)
 			}
 		})
 
-		load := ui.Box(c).FillWidth().Height(94)
+		loadHover := 0
+		load := ui.Box(c).FillWidth().Height(100)
 		load.Draw(func(p *ui.Painter, r ui.Rect) {
-			drawLoad(p, r, counts, avg, peakDay, tk)
+			drawLoad(p, r, counts, avg, peakDay, tk, loadHover-1)
 		})
 		load.Children(func() {
 			// One strip a day, laid over the bars. The strip is what the
-			// pointer can find, and what names the day it is standing on.
-			strips := ui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
+			// pointer can find; hovering one lights the column, draws the
+			// guide in the callback above and floats the day's exact count.
+			strips := ui.Row(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+				AlignItems(ui.Stretch)
 			strips.Children(func() {
-				for i, n := range counts {
-					col := ui.Row(c).Grow(1).Basis(0).OnClick(func() {}).Cursor(ui.CursorPointer)
-					if col.Hovered() {
-						col.Background(ui.RGBA(120, 120, 128, 0.08)).Radius(5)
+				hot := false
+				for i := 0; i < days; i++ {
+					i := i
+					col := ui.Row(c).Grow(1).Basis(0).OnClick(func() {})
+					isHot := col.Hovered()
+					wash := ui.Transparent
+					if isHot {
+						hot = true
+						loadHover = i + 1
+						if a.forecastLoadHover != i+1 {
+							a.forecastLoadHover = i + 1
+							a.forecastHoverAt = time.Now()
+						}
+						wash = withAlpha(tk.Ink, 0.04)
 					}
-					day := today.AddDate(0, 0, i)
-					when := day.Format("1月2日")
-					if i == 0 {
-						when = "今天"
+					col.Background(col.AnimateColor("bg", wash, design.Cross)).Radius(6)
+					if isHot {
+						k := design.SpringIn(a.forecastHoverAt, 0.22, 0.72)
+						if !design.SettledSpring(a.forecastHoverAt, 0.22, 0.72) {
+							c.AnimationFrame()
+						}
+						n := 0
+						if i < len(counts) {
+							n = counts[i]
+						}
+						day := today.AddDate(0, 0, i)
+						value := itoa(n) + " 个词到期"
+						if n == 0 {
+							value = "没有词到期"
+						}
+						tag := ""
+						tone, toneBg := tk.Muted, tk.Well
+						switch {
+						case i == 0 && n > 0:
+							tag, tone, toneBg = "今天", tk.Warm, tk.WarmTint
+						case i == peakDay && peak > 0 && i != 0:
+							tag, tone, toneBg = "本月峰值", tk.Accent, withAlpha(tk.Accent, 0.12)
+						case n > 0 && float32(n) >= avg*1.6:
+							tag, tone, toneBg = "高于日均", tk.Warm, tk.WarmTint
+						}
+						col.Children(func() {
+							a.forecastTip(c, tk, tipLeft(i, days), k, forecastTip{
+								when: forecastDayLabel(day, i), value: value,
+								tag: tag, tone: tone, toneBg: toneBg,
+							})
+						})
 					}
-					smallTip(c, tk, col, when+" · "+itoa(n)+" 个词到期")
+				}
+				if !hot && a.forecastLoadHover != 0 {
+					a.forecastLoadHover = 0
 				}
 			})
 		})
@@ -690,11 +847,87 @@ func (a *App) forecast(c *ui.Context, tk design.Palette, now time.Time) {
 	})
 }
 
+// forecastTip is the small floating readout the two memory charts show
+// under the pointer: the day, the figure, and one tinted tag when there is
+// something worth calling out.
+type forecastTip struct {
+	when   string
+	value  string
+	tag    string
+	tone   ui.Color
+	toneBg ui.Color
+}
+
+// forecastDayLabel names a day of the projection: today reads as today,
+// every other day as its date and weekday.
+func forecastDayLabel(day time.Time, i int) string {
+	names := [...]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
+	if i == 0 {
+		return "今天 · " + names[int(day.Weekday())]
+	}
+	return day.Format("1月2日") + " " + names[int(day.Weekday())]
+}
+
+// tipLeft keeps the floating readout inside the card: centred over the
+// middle columns, pulled inward at either edge.
+func tipLeft(i, days int) float32 {
+	switch {
+	case i < 6:
+		return -2
+	case i > days-7:
+		return -124
+	default:
+		return -64
+	}
+}
+
+// oneDecimal writes a small average with at most one decimal place, so a
+// light week reads 0.9 rather than being rounded away to zero.
+func oneDecimal(v float32) string {
+	whole := int(v)
+	frac := int(math.Round(float64(v-float32(whole)) * 10))
+	if frac >= 10 {
+		whole++
+		frac = 0
+	}
+	if frac == 0 {
+		return itoa(whole)
+	}
+	return itoa(whole) + "." + itoa(frac)
+}
+
+// forecastTip draws one floating readout at the spring's current value k.
+// It never takes the pointer, so the column under it keeps its hover.
+func (a *App) forecastTip(c *ui.Context, tk design.Palette, left, k float32, tip forecastTip) {
+	v := clamp01(k)
+	box := ui.Column(c).Absolute().Left(left).Top(3).Width(150).Padding(7, 9).
+		Radius(10).Background(tk.Surface).Border(1, tk.Border).Gap(2).IgnoreInput(true)
+	if !tk.Dark && !tk.Sketch {
+		box.Shadow(0, 4, 12, -3, ui.RGBA(0, 0, 0, 0.16))
+	}
+	if tk.Sketch {
+		box.Shadow(2, 2.5, 0, 0, ui.RGBA(43, 43, 43, 0.18))
+		skOutline(box, 10, withAlpha(tk.Ink, 0.55), 1.2, skSeed(tip.when)+1.7)
+	}
+	box.Opacity(v).Translate(0, 3*(1-v))
+	box.Children(func() {
+		text(c, tip.when, design.SizeMicro, 500, tk.Faint).SingleLine().NoWrap()
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(5).Children(func() {
+			text(c, tip.value, design.SizeMicro, 650, tk.Text).SingleLine().NoWrap()
+			if tip.tag != "" {
+				ui.Spacer(c).Grow(1)
+				chip(c, tk, tip.tag, nil, tip.tone, tip.toneBg)
+			}
+		})
+	})
+}
+
 // drawRetention paints the projected forgetting curve: three quiet rules,
 // the 90% target line dashed, and the curve with a soft wash beneath it.
 // The vertical scale is fixed at 0–100% so the slope reads at a glance, not
-// rescaled to whatever the data happens to span.
-func drawRetention(p *ui.Painter, r ui.Rect, curve []float32, tk design.Palette) {
+// rescaled to whatever the data happens to span. hover is the day under
+// the pointer, or -1: it draws a guide line and a marked point on the curve.
+func drawRetention(p *ui.Painter, r ui.Rect, curve []float32, tk design.Palette, hover int) {
 	if r.W <= 0 || r.H <= 0 || len(curve) < 2 {
 		return
 	}
@@ -706,6 +939,9 @@ func drawRetention(p *ui.Painter, r ui.Rect, curve []float32, tk design.Palette)
 	}
 	yOf := func(v float32) float32 {
 		return r.Y + padTop + h*(1-min(max(v, 0), 1))
+	}
+	xOf := func(i int) float32 {
+		return r.X + padX + w*float32(i)/float32(len(curve)-1)
 	}
 	if tk.Sketch {
 		// Ruled in pencil rather than printed: each guide is a slightly
@@ -727,10 +963,19 @@ func drawRetention(p *ui.Painter, r ui.Rect, curve []float32, tk design.Palette)
 		p.StrokePath(target, 1, withAlpha(tk.Muted, 0.55))
 	}
 
+	if hover >= 0 && hover < len(curve) {
+		x := xOf(hover)
+		guide := (&ui.Path{}).MoveTo(x, r.Y+padTop).LineTo(x, r.Y+padTop+h)
+		guide.Dash(0, 3, 4)
+		if tk.Sketch {
+			guide = skWobbleLine(x, r.Y+padTop, x, r.Y+padTop+h, 0.7, 8.4+float32(hover)*0.7).Dash(0, 4, 4)
+		}
+		p.StrokePath(guide, 1, withAlpha(tk.Muted, 0.5))
+	}
+
 	pts := make([][2]float32, len(curve))
 	for i, v := range curve {
-		x := r.X + padX + w*float32(i)/float32(len(curve)-1)
-		pts[i] = [2]float32{x, yOf(v)}
+		pts[i] = [2]float32{xOf(i), yOf(v)}
 	}
 	sampled := sampledCurve(pts)
 	area := (&ui.Path{}).MoveTo(pts[0][0], r.Y+padTop+h)
@@ -768,13 +1013,23 @@ func drawRetention(p *ui.Painter, r ui.Rect, curve []float32, tk design.Palette)
 	last := pts[len(pts)-1]
 	p.FillPath(circlePath(last[0], last[1], 2.8), tk.Surface)
 	p.StrokePath(circlePath(last[0], last[1], 2.8), 1.5, tk.Ink)
+	if hover >= 0 && hover < len(pts) {
+		// The hovered day on the curve: a marked point with a ring, the
+		// brightest thing on the chart while the pointer is on it.
+		hq := pts[hover]
+		p.FillPath(circlePath(hq[0], hq[1], 6.2), withAlpha(tk.Accent, 0.18))
+		p.FillPath(circlePath(hq[0], hq[1], 3.8), tk.Accent)
+		p.StrokePath(circlePath(hq[0], hq[1], 3.8), 1.6, tk.Surface)
+	}
 }
 
 // drawLoad paints one thin bar per day for the coming month, with a dashed
 // line for the daily average. Today is warm, the busiest day takes the
 // accent, and the rest are ink: the shape of the month is read before any
-// single bar is counted.
-func drawLoad(p *ui.Painter, r ui.Rect, counts []int, avg float32, peakDay int, tk design.Palette) {
+// single bar is counted. hover is the day under the pointer, or -1: its
+// column is washed and its bar outlined so the readout has something to
+// point at.
+func drawLoad(p *ui.Painter, r ui.Rect, counts []int, avg float32, peakDay int, tk design.Palette, hover int) {
 	if r.W <= 0 || r.H <= 0 || len(counts) == 0 {
 		return
 	}
@@ -807,6 +1062,13 @@ func drawLoad(p *ui.Painter, r ui.Rect, counts []int, avg float32, peakDay int, 
 	if tk.Sketch {
 		barW = min(float32(11), max(float32(4), slot*0.52))
 	}
+	if hover >= 0 && hover < len(counts) {
+		// A warm wash under the hovered column, behind the bars: the eye
+		// finds the day before it reads the number.
+		cx := r.X + slot*(float32(hover)+0.5)
+		band := ui.Rect{X: cx - slot/2 + 1, Y: r.Y + padTop - 3, W: max(2, slot-2), H: h + 6}
+		p.Fill(band, withAlpha(tk.Ink, 0.055), min(6, slot/2))
+	}
 	for i, n := range counts {
 		if n <= 0 {
 			continue
@@ -835,6 +1097,17 @@ func drawLoad(p *ui.Painter, r ui.Rect, counts []int, avg float32, peakDay int, 
 			}
 		} else {
 			p.Fill(rect, col, min(barW/2, 3))
+		}
+		if i == hover {
+			// The bar under the pointer gets a quiet ring so a short bar
+			// still reads as chosen.
+			ring := ui.Rect{X: rect.X - 1.5, Y: rect.Y - 1.5, W: rect.W + 3, H: rect.H + 3}
+			p.Fill(ring, withAlpha(col, 0.16), min(barW/2+1, 4))
+			if tk.Sketch {
+				p.StrokePath(skWobbleRect(ring, min(barW/2+1, 4), 0.7, 4.4+float32(i)), 1.4, col)
+			} else {
+				p.StrokePath((&ui.Path{}).MoveTo(ring.X+2, ring.Y).LineTo(ring.X+ring.W-2, ring.Y).LineTo(ring.X+ring.W, ring.Y+2).LineTo(ring.X+ring.W, ring.Y+ring.H-2).LineTo(ring.X+ring.W-2, ring.Y+ring.H).LineTo(ring.X+2, ring.Y+ring.H).LineTo(ring.X, ring.Y+ring.H-2).LineTo(ring.X, ring.Y+2).Close(), 1.2, col)
+			}
 		}
 	}
 	if avg > 0.05 {
@@ -1008,9 +1281,14 @@ func (a *App) stats(c *ui.Context, tk design.Palette) {
 	ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.statsScroll).Children(func() {
 		ui.Column(c).FillWidth().MaxWidth(820).PaddingX(24).PaddingTop(20).PaddingBottom(64).
 			Gap(20).AlignSelf(ui.Center).Children(func() {
-			ui.Column(c).Gap(4).Children(func() {
-				sketchPageTitle(c, tk, "统计", sketchSun, 30, 30, 6)
-				text(c, "学习的形状，不是分数。", design.SizeCallout, 400, tk.Muted)
+			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(10).Children(func() {
+				ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
+					sketchPageTitle(c, tk, "统计", sketchSun, 30, 30, 6)
+					text(c, "学习的形状，不是分数。", design.SizeCallout, 400, tk.Muted)
+				})
+				if _, clicked := tagButton(c, tk, "weekopen", "本周周报", lucide.CalendarDays()); clicked {
+					a.openWeekly()
+				}
 			})
 
 			ui.Row(c).FillWidth().Gap(10).Children(func() {

@@ -893,12 +893,11 @@ func (a *App) typingTarget(c *ui.Context, tk design.Palette, answer string, size
 					// The hand-off from one letter to the next is a spring, not
 					// a cut: the colour snaps into place and the letter the
 					// hands are on swells a touch, then settles.
+					// The word is written in the font the learner chose in
+					// the typing settings; the default stays the app's own
+					// font in every theme. The sketch hand is an explicit
+					// choice there, not a silent override.
 					el := a.latinText(c, string(ch), size, 600, col)
-					if tk.Sketch && a.Prog.Settings.TypingFontLatin == "" {
-						// The sketch theme writes the word to be typed in
-						// the same hand as the rest of its headings.
-						el.Font("Bradley Hand")
-					}
 					el.TextColor(el.AnimateColor("ink", col, typingSpring))
 					cur := float32(1)
 					if pos == len(typed) {
@@ -2394,7 +2393,7 @@ func pickColor(on bool, yes, no ui.Color) ui.Color {
 // first entry is the app's own font; the rest are families macOS ships with
 // and keeps installed, so a choice does not turn into a missing face.
 var typingLatinFonts = []string{
-	"", "Georgia", "Times New Roman", "Avenir Next",
+	"", "Bradley Hand", "Georgia", "Times New Roman", "Avenir Next",
 	"Helvetica Neue", "Menlo", "Courier New", "Palatino",
 }
 
@@ -2471,8 +2470,14 @@ func (a *App) typingSettingsBody(c *ui.Context, tk design.Palette) {
 		}
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			picked := names[chosen]
-			ui.Select(c, &picked, names).Grow(1).Basis(0)
-			if picked != names[chosen] {
+			changed := false
+			if tk.Sketch {
+				picked, changed = sketchSelect(c, tk, "tskeysel", names[chosen], names, 0)
+			} else {
+				ui.Select(c, &picked, names).Grow(1).Basis(0)
+				changed = picked != names[chosen]
+			}
+			if changed {
 				next := 0
 				for i, n := range names {
 					if n == picked {
@@ -2566,25 +2571,27 @@ func (a *App) typingToggle(c *ui.Context, tk design.Palette, key, label string,
 }
 
 // typingFontRow is the font choice without a browser: a slider for the size
-// at a glance, then the two arrows that step through a short list of faces
-// the system keeps installed. The size and the face share the row, because
-// neither means much without the other and two rows would read as two
-// unrelated settings.
+// at a glance, and a drop-down that names the face the word will be written
+// in. The first choice is always the app's own font, shown as 系统默认, so
+// the default is never quietly replaced — a hand-written face is something
+// the learner picks from the list rather than something a theme imposes.
+// The size and the face share the row, because neither means much without
+// the other and two rows would read as two unrelated settings.
 func (a *App) typingFontRow(c *ui.Context, tk design.Palette, label string,
 	value *string, choices []string, size *int, lo, hi int) {
-	idx := 0
-	for i, f := range choices {
-		if f == *value {
-			idx = i
-			break
-		}
+	labels := make([]string, len(choices))
+	if len(labels) > 0 {
+		labels[0] = "系统默认"
 	}
-	name := *value
-	if name == "" {
-		name = "系统默认"
+	for i := 1; i < len(choices); i++ {
+		labels[i] = choices[i]
 	}
-	ui.Row(c).FillWidth().Height(30).AlignItems(ui.Center).Gap(5).Children(func() {
-		text(c, label, design.SizeCallout, 500, tk.Text).Width(60).Shrink(0)
+	curLabel := "系统默认"
+	if *value != "" {
+		curLabel = *value
+	}
+	ui.Row(c).FillWidth().Height(32).AlignItems(ui.Center).Gap(6).Children(func() {
+		text(c, label, design.SizeCallout, 500, tk.Text).Width(56).Shrink(0)
 		px := float64(*size)
 		ui.Slider(c, &px, float64(lo), float64(hi)).Grow(1).Basis(0)
 		if n := int(math.Round(px)); n != *size {
@@ -2597,16 +2604,19 @@ func (a *App) typingFontRow(c *ui.Context, tk design.Palette, label string,
 		}
 		text(c, itoa(*size), design.SizeMicro, 500, tk.Faint).Width(20).
 			TextAlign(ui.End)
-		if _, clicked := iconButton(c, tk, lucide.ChevronLeft(), 13, 24, tk.Muted); clicked {
-			*value = choices[(idx-1+len(choices))%len(choices)]
-			a.save()
-			c.Invalidate()
+		var picked string
+		picked = curLabel
+		if tk.Sketch {
+			picked, _ = sketchSelect(c, tk, "font"+label, curLabel, labels, 108)
+		} else {
+			ui.Select(c, &picked, labels).Width(108)
 		}
-		ui.Box(c).Width(74).Height(24).Center().Children(func() {
-			text(c, name, design.SizeCaption, 500, tk.Muted).MaxLines(1).Ellipsis("…")
-		})
-		if _, clicked := iconButton(c, tk, lucide.ChevronRight(), 13, 24, tk.Muted); clicked {
-			*value = choices[(idx+1)%len(choices)]
+		if picked != curLabel {
+			if picked == "系统默认" {
+				*value = ""
+			} else {
+				*value = picked
+			}
 			a.save()
 			c.Invalidate()
 		}

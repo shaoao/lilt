@@ -1,6 +1,9 @@
 package domain
 
-import "sort"
+import (
+	"sort"
+	"time"
+)
 
 // 打字 keeps a light record of keyboard practice: the last runs, which are
 // enough for a best, an average and a short trend, and per-key counts for the
@@ -98,6 +101,18 @@ func (p *Progress) AddTypingRun(run TypingRun, keys map[string]TypingKey,
 	if seconds > 0 {
 		p.TypingSeconds += int64(seconds)
 	}
+	at := run.At
+	if at == 0 {
+		at = time.Now().Unix()
+	}
+	day := DayKey(time.Unix(at, 0))
+	d := p.Days[day]
+	d.TypingRuns++
+	d.TypingChars += run.Chars
+	if run.Seconds > 0 {
+		d.TypingSeconds += run.Seconds
+	}
+	p.Days[day] = d
 	p.touch()
 }
 

@@ -43,6 +43,7 @@ func (a *App) openFind() {
 	a.findHits = nil
 	a.findSel = 0
 	a.findScroll = ui.ScrollState{}
+	a.findPulseAt = time.Time{}
 	a.clearFindWeb()
 }
 
@@ -94,6 +95,10 @@ func (a *App) refreshFind() {
 		a.findHits = nil
 		return
 	}
+	// Every new query is one lookup in the day's record, for the weekly
+	// report. It is a count only and never touches the memory schedule.
+	a.findPulseAt = a.findTypedAt
+	a.Prog.RecordLookup(a.findTypedAt)
 	if hits, ok := a.findCache[q]; ok {
 		a.findHits = hits
 		return
@@ -333,13 +338,19 @@ func (a *App) findBody(c *ui.Context, tk design.Palette) {
 		// the lookup feels like something landing in hand rather than a
 		// panel blinking on. It asks for frames only while settling.
 		k := design.SpringIn(a.findAt, 0.42, 0.64)
-		if !design.SettledSpring(a.findAt, 0.42, 0.64) {
+		// Every keystroke gives the field a small spring of its own: it
+		// draws in a hair and springs back out, so typing feels answered
+		// without the field ever moving far enough to distract.
+		pulse := design.SpringIn(a.findPulseAt, 0.26, 0.55)
+		if !design.SettledSpring(a.findAt, 0.42, 0.64) ||
+			(!a.findPulseAt.IsZero() && !design.SettledSpring(a.findPulseAt, 0.26, 0.55)) {
 			c.AnimationFrame()
 		}
 		field := ui.SearchField(c, &a.findQuery).FillWidth().Height(46).Radius(14).
 			Placeholder("输入英文或中文，或粘贴一整句…").Label("查词")
 		field = skField(field, tk, 14)
-		field.Scale(0.92+0.08*k, 0.92+0.08*k).Translate(0, 6*(1-k))
+		s := (0.92 + 0.08*k) * (0.988 + 0.012*pulse)
+		field.Scale(s, s).Translate(0, 6*(1-k)+1.2*(1-pulse))
 		if a.findFocus {
 			field.Focus()
 			a.findFocus = false
@@ -450,24 +461,25 @@ func (a *App) findWebView(c *ui.Context, tk design.Palette, q string) {
 				})
 				text(c, res.Query, design.SizeCallout, 400, tk.Muted).LineHeight(1.5)
 				hairline(c, tk)
-				big := text(c, res.Translation, design.SizeHeadline, 600, tk.Text).LineHeight(1.4)
-				if tk.Sketch {
-					big = big.Font("Bradley Hand")
-				}
+				text(c, res.Translation, design.SizeHeadline, 600, tk.Text).LineHeight(1.4)
 			})
 		} else {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				word := text(c, res.Word, design.SizeTitle, 700, tk.Text).SingleLine().MaxLines(1).
-					Ellipsis("…")
-				if tk.Sketch {
-					word.Font("Bradley Hand")
-				}
-				if res.Phonetic != "" {
-					text(c, res.Phonetic, design.SizeCaption, 400, tk.Faint).SingleLine()
-				}
-				ui.Spacer(c).Grow(1)
-				if res.Word != "" && !res.Sentence {
-					a.findVoiceButtons(c, tk, res.Word)
+			// The headword wraps in full rather than truncating: a long
+			// word or a phrase is the answer itself, and an ellipsis in
+			// the one line a learner is reading is not a summary of it.
+			// The phonetic and the two voices sit on their own row under
+			// the spelling, so neither pushes the other off the panel.
+			ui.Column(c).FillWidth().Gap(4).Children(func() {
+				text(c, res.Word, design.SizeTitle, 700, tk.Text).LineHeight(1.2)
+				if res.Phonetic != "" || res.Word != "" && !res.Sentence {
+					ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
+						if res.Phonetic != "" {
+							text(c, res.Phonetic, design.SizeCaption, 400, tk.Faint)
+						}
+						if res.Word != "" && !res.Sentence {
+							a.findVoiceButtons(c, tk, res.Word)
+						}
+					})
 				}
 			})
 
@@ -606,13 +618,42 @@ func (a *App) findVoiceButtons(c *ui.Context, tk design.Palette, word string) {
 
 // findCopyButton puts a translation on the clipboard and says so for a
 // moment, so a line read here can be carried straight into another app.
+//
+// The copy control is an icon button with its word beside it: the icon is
+// what the eye finds, the word confirms what it did, and it is drawn in the
+// same hand as every other quiet control in every theme.
 func (a *App) findCopyButton(c *ui.Context, tk design.Palette, value string) {
 	copied := !a.findCopiedAt.IsZero() && time.Since(a.findCopiedAt) < 1400*time.Millisecond
 	label, icon := "复制", lucide.Copy()
+	fg, bg := tk.Muted, tk.Well
 	if copied {
 		label, icon = "已复制", lucide.Check()
+		fg, bg = tk.Success, tk.SuccessTint
 	}
-	if _, clicked := tagButton(c, tk, "find-copy", label, icon); clicked {
+	b := ui.ButtonBase(c).Key("find-copy").Height(28).PaddingX(9).Radius(14).
+		Row().AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer)
+	b.Label(label)
+	hot := b.Hovered() || b.Pressed()
+	if hot && !copied {
+		bg = hoverWash(tk)
+	}
+	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	if tk.Sketch {
+		line := withAlpha(tk.Ink, 0.55)
+		if copied {
+			line = withAlpha(tk.Success, 0.8)
+		}
+		b.Shadow(1.5, 2, 0, 0, ui.RGBA(43, 43, 43, 0.14))
+		b.Draw(func(p *ui.Painter, r ui.Rect) {
+			skStrokeOutline(p, r, 13, line, 1.4, skSeed("find-copy")+2.2)
+		})
+	}
+	pressPose(b)
+	b.Children(func() {
+		ui.Icon(c, icon).FontSize(12).TextColor(b.AnimateColor("fg", fg, design.Cross))
+		text(c, label, design.SizeMicro, 600, b.AnimateColor("fg", fg, design.Cross))
+	})
+	if b.Clicked() {
 		c.WriteClipboard(value)
 		a.findCopiedAt = time.Now()
 		c.Invalidate()
@@ -668,17 +709,21 @@ func (a *App) findDetail(c *ui.Context, tk design.Palette, w domain.Word) {
 	col := ui.Column(c).FillWidth().Gap(10)
 	col.Opacity(clamp01(k)).Translate(0, (1-k)*12)
 	col.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			head := text(c, w.EN, design.SizeTitle, 700, tk.Text).SingleLine().MaxLines(1).
-				Ellipsis("…")
-			if tk.Sketch {
-				head.Font("Bradley Hand")
+		ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(8).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).Gap(4).Children(func() {
+				// The spelling is the answer, so it is never cut short: a long
+				// word or a phrase wraps onto as many lines as it needs.
+				text(c, w.EN, design.SizeTitle, 700, tk.Text).LineHeight(1.2)
+				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
+					if w.IPA != "" {
+						text(c, w.IPA, design.SizeCaption, 400, tk.Faint)
+					}
+					a.findVoiceButtons(c, tk, w.EN)
+				})
+			})
+			if strings.TrimSpace(w.ZH) != "" {
+				a.findCopyButton(c, tk, w.EN+"\n"+w.ZH)
 			}
-			if w.IPA != "" {
-				text(c, w.IPA, design.SizeCaption, 400, tk.Faint).SingleLine()
-			}
-			ui.Spacer(c).Grow(1)
-			a.findVoiceButtons(c, tk, w.EN)
 		})
 
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
@@ -741,10 +786,9 @@ func (a *App) findRow(c *ui.Context, tk design.Palette, w domain.Word, slot, i i
 	row.Translate(row.AnimateTo("hx", hx, design.Spring), 0)
 	row.Children(func() {
 		ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
-			text(c, w.EN, design.SizeBody, 600, tk.Text).SingleLine().MaxLines(1).
+			text(c, w.EN, design.SizeBody, 600, tk.Text).MaxLines(2).Ellipsis("…")
+			text(c, w.Gloss(), design.SizeCaption, 400, tk.Muted).MaxLines(2).
 				Ellipsis("…")
-			text(c, w.Gloss(), design.SizeCaption, 400, tk.Muted).SingleLine().
-				MaxLines(1).Ellipsis("…")
 		})
 		if w.POS != "" {
 			text(c, w.POS, design.SizeMicro, 400, tk.Faint)
@@ -843,6 +887,7 @@ func (a *App) DebugFind(q string) {
 	a.findKey = "\x00"
 	a.findFocus = false
 	a.findTypedAt = time.Now().Add(-time.Second)
+	a.findPulseAt = time.Time{}
 }
 
 // clamp01 keeps an overshooting spring inside the range opacity accepts.
