@@ -72,12 +72,12 @@ func (a *App) weeklyPanel(c *ui.Context, tk design.Palette) {
 		h := min(800, winH-72)
 		x := (winW - w) / 2
 		y := max(36, (winH-h)/2-10)
-		_ = windowIn(a.weeklyAt, a.weeklyCloseAt, a.weeklyClosing)
+		k := windowIn(a.weeklyAt, a.weeklyCloseAt, a.weeklyClosing)
 		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(w).Height(h).
 			Radius(design.RadiusPanel).Modal()
 		panel.OnClick(func() {})
 		panel.Transition(design.ExitTransition(design.CardPose))
-		windowSurface(c, tk, panel, 0, a.weeklyClosing)
+		windowSurface(c, tk, panel, k, a.weeklyClosing)
 		panel.Children(func() {
 			a.weeklyBody(c, tk)
 		})

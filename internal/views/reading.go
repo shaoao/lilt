@@ -1069,7 +1069,7 @@ func (a *App) readSpeedMenu(c *ui.Context, tk design.Palette, ink listenInk) {
 		a.readSpeedOpen = false
 		return
 	}
-	sheetScrim(c, tk, false, true, func() { a.readSpeedOpen = false })
+	sheetScrim(c, tk, false, false, func() { a.readSpeedOpen = false })
 	ui.Overlay(c, func() {
 		k := windowIn(a.readSpeedAt0, time.Time{}, false)
 		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(pw).

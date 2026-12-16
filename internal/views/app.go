@@ -925,6 +925,11 @@ type App struct {
 	listenOfflineImportsAll bool
 	listenImportCount       int
 	listenImportBytes       int64
+	listenImpQuery          string
+	listenImpSort           int
+	listenImpSortOpen       bool
+	listenImpSortAt         time.Time
+	listenImpSortAnchor     ui.Rect
 	listenQuery             string
 	listenTopic             string
 	listenOnlineKey         string
@@ -992,9 +997,10 @@ type App struct {
 
 	// 主题筛选面板 (1 在线精听, 2 阅读): the site's subject chips, and the
 	// clock for its entrance. moreAt staggers rows revealed by 加载剩余 N 条.
-	topicOpen int
-	topicAt   time.Time
-	moreAt    time.Time
+	topicOpen   int
+	topicAt     time.Time
+	topicAnchor ui.Rect
+	moreAt      time.Time
 }
 
 // cachedFindWeb is one online answer kept for the sitting, with the shelf's
@@ -2300,6 +2306,21 @@ func (a *App) DebugShow(name string) {
 		a.listenView = 1
 		a.listenBook = listenBookOnline
 		a.debugLoadOnline()
+	case "listen-topic":
+		a.screen = ScreenListening
+		a.listenView = 1
+		a.listenBook = listenBookOnline
+		a.debugLoadOnline()
+		a.topicOpen = 1
+		a.topicAt = time.Now()
+		a.topicAnchor = ui.Rect{X: 900, Y: 143, W: 62, H: 30}
+	case "reading-topic":
+		a.screen = ScreenReading
+		a.readView = 0
+		a.debugLoadReadingCatalog()
+		a.topicOpen = 2
+		a.topicAt = time.Now()
+		a.topicAnchor = ui.Rect{X: 900, Y: 155, W: 62, H: 30}
 	case "listen-online-quiz":
 		a.screen = ScreenListening
 		a.listenView = 2

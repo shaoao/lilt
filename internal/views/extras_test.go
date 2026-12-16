@@ -692,7 +692,7 @@ func TestOfflineSummarySizeAndGlideToSection(t *testing.T) {
 	if !tt.HasText("共 0 课 · 10 篇导入文章") {
 		t.Fatalf("offline summary missing small lesson count line")
 	}
-	if err := tt.Click("导入文章 · 10 篇"); err != nil {
+	if err := tt.Click("导入 10 篇"); err != nil {
 		t.Fatalf("click imports pill: %v", err)
 	}
 	tt.Frame()
@@ -769,5 +769,81 @@ func TestListenWaitLinesShowsLoadingAnimation(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("字幕加载中，正在整理这一篇的句子…") {
 		t.Fatalf("waiting transcript does not show its animated loading line")
+	}
+}
+
+func TestImportPageSearchAndSort(t *testing.T) {
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	// Add three articles with distinct titles, dates and sentence counts.
+	specs := []struct {
+		title string
+		body  string
+	}{
+		{"Zebra at Dawn", "One. Two."},
+		{"Apple in Spring", "One. Two. Three. Four."},
+		{"Mango by the Sea", "One."},
+	}
+	for _, sp := range specs {
+		if _, err := listening.AddImport(sp.title, sp.body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.refreshImports()
+	if len(a.listenImports) != 3 {
+		t.Fatalf("got %d imports", len(a.listenImports))
+	}
+	// sortedImports: default newest-first has every article.
+	order := a.sortedImports()
+	if len(order) != 3 {
+		t.Fatalf("default order has %d entries", len(order))
+	}
+	// Search narrows to a title substring.
+	a.listenImpQuery = "mango"
+	order = a.sortedImports()
+	if len(order) != 1 || a.listenImports[order[0]].Title != "Mango by the Sea" {
+		t.Fatalf("search returned %v", order)
+	}
+	a.listenImpQuery = ""
+	// Sentence sort: the four-sentence article first, one-sentence last.
+	a.listenImpSort = 4
+	order = a.sortedImports()
+	if got := a.listenImports[order[0]].Title; got != "Apple in Spring" {
+		t.Fatalf("most sentences first = %q", got)
+	}
+	if got := a.listenImports[order[len(order)-1]].Title; got != "Mango by the Sea" {
+		t.Fatalf("least sentences last = %q", got)
+	}
+	a.listenImpSort = 5
+	order = a.sortedImports()
+	if got := a.listenImports[order[0]].Title; got != "Mango by the Sea" {
+		t.Fatalf("fewest sentences first = %q", got)
+	}
+	// The page renders the controls.
+	a.screen = ScreenListening
+	a.listenView = 1
+	a.listenBook = listenBookImports
+	a.listenImpSort = 0
+	tt.SetSize(1180, 900)
+	tt.Frame()
+	if !tt.HasText("排序 · 最新优先") {
+		t.Fatalf("sort button missing")
+	}
+	if !tt.HasText("Zebra at Dawn") || !tt.HasText("Apple in Spring") {
+		t.Fatalf("import rows missing")
+	}
+	if err := tt.Click("排序 · 最新优先"); err != nil {
+		t.Fatalf("click sort: %v", err)
+	}
+	tt.Frame()
+	if !a.listenImpSortOpen || !tt.HasText("句子最多") {
+		t.Fatalf("sort popover did not open")
+	}
+	if err := tt.Click("句子最多"); err != nil {
+		t.Fatalf("click sort option: %v", err)
+	}
+	tt.Frame()
+	if a.listenImpSort != 4 {
+		t.Fatalf("sort not applied: %d", a.listenImpSort)
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -74,6 +75,38 @@ type Result struct {
 // client is one shared HTTP client: a lookup is a small request, and a new
 // connection per word would be slower than the request itself.
 var client = &http.Client{Timeout: 10 * time.Second}
+
+// transCache keeps a small, bounded set of finished translations for the
+// sitting: the same line is often looked up twice while reading, and a cache
+// hit answers in a frame instead of another round trip. A mutex keeps the
+// concurrent lookups of one passage from racing over the map.
+const transCacheLimit = 256
+
+var (
+	transMu    sync.Mutex
+	transCache = map[string]string{}
+)
+
+func cachedTranslation(key string) (string, bool) {
+	transMu.Lock()
+	v, ok := transCache[key]
+	transMu.Unlock()
+	return v, ok
+}
+
+func rememberTranslation(key, value string) {
+	transMu.Lock()
+	if _, exists := transCache[key]; !exists && len(transCache) >= transCacheLimit {
+		// The map has no order; dropping one arbitrary entry keeps memory
+		// flat without paying for a list on every hit.
+		for k := range transCache {
+			delete(transCache, k)
+			break
+		}
+	}
+	transCache[key] = value
+	transMu.Unlock()
+}
 
 // Quick answers with the headword and its Chinese meaning, before the fuller
 // entry is fetched. A Chinese query comes back with the English words that
@@ -286,15 +319,78 @@ func translate(ctx context.Context, text string) (string, error) {
 	return res, nil
 }
 
-// translateChunk asks for one short piece of text. The response is rows of
-// [translation, detected language], one row per sentence; nested shapes
-// from older variants of the endpoint are read too.
+// translateChunk asks for one short piece of text. The browser translate
+// endpoint (the interface lookup always used) is tried first; when it cannot
+// answer — it is redirected to a consent page on some networks — the site's
+// own translate action takes over. Both run at once and the first usable
+// answer wins, with a short grace for the preferred browser endpoint, so a
+// dead endpoint never adds its timeout to the wait.
 func translateChunk(ctx context.Context, text, target string) (string, error) {
-	// The site translator answers cleanly on every network; the browser
-	// endpoint behind it is kept as a second chance for when it is busy.
-	if out, err := translateSpeecher(ctx, text, target); err == nil && out != "" {
-		return out, nil
+	key := target + "\x00" + text
+	if v, ok := cachedTranslation(key); ok {
+		return v, nil
 	}
+	type answer struct {
+		out string
+		err error
+	}
+	gch := make(chan answer, 1)
+	sch := make(chan answer, 1)
+	go func() { out, err := translateGoogle(ctx, text, target); gch <- answer{out, err} }()
+	go func() { out, err := translateSpeecher(ctx, text, target); sch <- answer{out, err} }()
+
+	var g, s answer
+	haveG, haveS, grace := false, false, false
+	for {
+		if haveG && haveS {
+			break
+		}
+		if haveS && s.err == nil && s.out != "" && !haveG && !grace {
+			// The fallback answered first: give the preferred endpoint a
+			// brief moment to land before accepting the fallback.
+			grace = true
+			select {
+			case g = <-gch:
+				haveG = true
+			case <-time.After(120 * time.Millisecond):
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+			continue
+		}
+		select {
+		case g = <-gch:
+			haveG = true
+			if g.err == nil && g.out != "" {
+				rememberTranslation(key, g.out)
+				return g.out, nil
+			}
+		case s = <-sch:
+			haveS = true
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	if g.err == nil && g.out != "" {
+		rememberTranslation(key, g.out)
+		return g.out, nil
+	}
+	if s.err == nil && s.out != "" {
+		rememberTranslation(key, s.out)
+		return s.out, nil
+	}
+	if g.err != nil {
+		return "", g.err
+	}
+	if s.err != nil {
+		return "", s.err
+	}
+	return "", fmt.Errorf("没有找到这段内容的翻译")
+}
+
+// translateGoogle is the browser translation endpoint lookup has always
+// used: a JSON array of rows, one per sentence.
+func translateGoogle(ctx context.Context, text, target string) (string, error) {
 	u := "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=" +
 		url.QueryEscape(target) + "&q=" + url.QueryEscape(text)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)

@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.70"
+const Version = "0.1.71"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,17 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.71",
+		Date:    "2026-12-17",
+		Changes: []Change{
+			{"修复", "只有查词、导入、词库等大窗口才模糊背景；听力模式、倍速、口音、打字设置、主题筛选等小弹窗不再模糊，页面保持清晰。所有弹窗与下拉框都带渐显过渡。。"},
+			{"优化", "在线精听与阅读的「筛选」改为按钮旁直接弹出的紧凑标签云（按主题筛选），不遮挡目录；离线内容五个册数标签缩小并单行显示，不再溢出。"},
+			{"新功能", "导入文章页支持标题搜索，以及按日期、容量、句子数量排序，排序菜单在按钮旁渐显。"},
+			{"修复", "整句翻译同时请求原浏览器翻译接口与 speecher 站点接口，先成功者胜出并带短暂优先窗口；结果做有界缓存，重复查询即时返回，翻译更快更稳。"},
+			{"修复", "设置里的外语/中文字体标签不再换行；周报弹窗恢复渐显入场动画。"},
+		},
+	},
 	{
 		Version: "0.1.70",
 		Date:    "2026-12-16",

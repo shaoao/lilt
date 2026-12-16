@@ -1159,7 +1159,7 @@ func (a *App) listenMenus(c *ui.Context, tk design.Palette) {
 		y = max(12, a.listenMenuAt.Y-ph-6)
 	}
 
-	sheetScrim(c, tk, false, true, func() { a.listenMenu = listenMenuNone })
+	sheetScrim(c, tk, false, false, func() { a.listenMenu = listenMenuNone })
 	ui.Overlay(c, func() {
 		k := windowIn(a.listenMenuAt0, time.Time{}, false)
 		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(pw).
@@ -1225,7 +1225,7 @@ func (a *App) listenLessonMenu(c *ui.Context, tk design.Palette) {
 		y = max(12, winH-ph-12)
 	}
 
-	sheetScrim(c, tk, false, true, func() { a.listenMenu = listenMenuNone })
+	sheetScrim(c, tk, false, false, func() { a.listenMenu = listenMenuNone })
 	ui.Overlay(c, func() {
 		k := windowIn(a.listenMenuAt0, time.Time{}, false)
 		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(pw).Height(ph).
@@ -2799,17 +2799,17 @@ func (a *App) listenOfflinePage(c *ui.Context, tk design.Palette) {
 			sum := card(c, tk).FillWidth().Padding(20, 22)
 			sum.Children(func() {
 				ui.Column(c).Gap(12).Children(func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(22).Children(func() {
-						ui.Column(c).Gap(2).Children(func() {
-							text(c, listenBytes(totalBytes), design.SizeDisplay, 700, tk.Text)
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(14).Children(func() {
+						ui.Column(c).Gap(2).Shrink(0).Children(func() {
+							text(c, listenBytes(totalBytes), design.SizeTitle, 700, tk.Text).MaxLines(1).Shrink(0)
 							sub := "共 " + itoa(totalLessons) + " 课"
 							if importCount > 0 {
 								sub += " · " + itoa(importCount) + " 篇导入文章"
 							}
-							text(c, sub, design.SizeCaption, 400, tk.Muted)
+							text(c, sub, design.SizeMicro, 400, tk.Muted).MaxLines(1)
 						})
 						ui.Spacer(c).Grow(1)
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Row(c).Gap(5).AlignItems(ui.Center).Shrink(0).Children(func() {
 							for _, b := range listening.Books() {
 								bs := sp.Books[b.Number]
 								if bs == nil || bs.Count == 0 {
@@ -2819,9 +2819,9 @@ func (a *App) listenOfflinePage(c *ui.Context, tk design.Palette) {
 								focus := a.listenOfflineFocus == b.Number &&
 									!a.listenOfflineFocusAt.IsZero() &&
 									time.Since(a.listenOfflineFocusAt) < 900*time.Millisecond
-								btn := tap(c).Key("offbookgo:" + itoa(b.Number)).Height(30).PaddingX(11).
-									Radius(15).Row().AlignItems(ui.Center).Justify(ui.Center).
-									Cursor(ui.CursorPointer)
+								btn := tap(c).Key("offbookgo:" + itoa(b.Number)).Height(26).PaddingX(8).
+									Radius(13).Row().AlignItems(ui.Center).Justify(ui.Center).
+									Shrink(0).Cursor(ui.CursorPointer)
 								fg, bg := ink.text(tk), ink.tint
 								if focus {
 									bg = ink.bright
@@ -2837,8 +2837,8 @@ func (a *App) listenOfflinePage(c *ui.Context, tk design.Palette) {
 									skOutline(btn, 14, withAlpha(fg, 0.5), 1.4, skSeed("book"+itoa(b.Number)))
 								}
 								btn.Children(func() {
-									text(c, "第 "+itoa(b.Number)+" 册 · "+itoa(bs.Count)+" 课",
-										design.SizeCaption, 600, fg)
+									text(c, "第"+itoa(b.Number)+"册 "+itoa(bs.Count)+"课",
+										design.SizeMicro, 600, fg).MaxLines(1)
 								})
 								if btn.Clicked() {
 									a.listenOfflineGoto = b.Number
@@ -2853,9 +2853,9 @@ func (a *App) listenOfflinePage(c *ui.Context, tk design.Palette) {
 								focus := a.listenOfflineFocus == listenBookImports &&
 									!a.listenOfflineFocusAt.IsZero() &&
 									time.Since(a.listenOfflineFocusAt) < 900*time.Millisecond
-								btn := tap(c).Key("offimportsgo").Height(30).PaddingX(11).
-									Radius(15).Row().AlignItems(ui.Center).Justify(ui.Center).
-									Cursor(ui.CursorPointer)
+								btn := tap(c).Key("offimportsgo").Height(26).PaddingX(8).
+									Radius(13).Row().AlignItems(ui.Center).Justify(ui.Center).
+									Shrink(0).Cursor(ui.CursorPointer)
 								fg, bg := ink.text(tk), ink.tint
 								if focus {
 									bg = ink.bright
@@ -2871,8 +2871,8 @@ func (a *App) listenOfflinePage(c *ui.Context, tk design.Palette) {
 									skOutline(btn, 14, withAlpha(fg, 0.5), 1.4, skSeed("imports"))
 								}
 								btn.Children(func() {
-									text(c, "导入文章 · "+itoa(importCount)+" 篇",
-										design.SizeCaption, 600, fg)
+									text(c, "导入 "+itoa(importCount)+" 篇",
+										design.SizeMicro, 600, fg).MaxLines(1)
 								})
 								if btn.Clicked() {
 									a.listenOfflineGoto = 0

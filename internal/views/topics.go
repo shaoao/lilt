@@ -77,14 +77,16 @@ func (a *App) topicFilterButton(c *ui.Context, tk design.Palette, ink listenInk,
 		} else {
 			a.topicOpen = which
 			a.topicAt = time.Now()
+			a.topicAnchor = b.Bounds()
 		}
 		c.Invalidate()
 	}
 }
 
-// topicSheet is the subject filter over the shelf: the site's own topic
-// chips in a small frosted sheet. Choosing one filters the list behind it;
-// 所有主题 clears the filter.
+// topicSheet is the subject filter beside the level chips: a compact card
+// of wrapped tags that drops out of the 筛选 button, the way the site's own
+// filters look. Selecting a subject filters the list at once; 所有主题
+// clears it. The card fades and lifts in and leaves the page behind clear.
 func (a *App) topicSheet(c *ui.Context, tk design.Palette, ink listenInk) {
 	which := a.topicOpen
 	if which == 0 {
@@ -103,71 +105,67 @@ func (a *App) topicSheet(c *ui.Context, tk design.Palette, ink listenInk) {
 		cur = ""
 	}
 	winW, winH := c.Size()
-	w := min(float32(640), winW-40)
-	k := windowIn(a.topicAt, time.Time{}, false)
-	sheetScrim(c, tk, false, true, close)
+	w := min(float32(388), winW-32)
+	h := min(float32(322), winH-72)
+	x, y := popoverAt(a.topicAnchor, 0, 0, winW, winH, w, h)
+	sheetScrim(c, tk, false, false, close)
 	ui.Overlay(c, func() {
-		panel := ui.Column(c).Absolute().Left((winW - w) / 2).Top(max(40, (winH-330)/2)).
-			Width(w).Radius(design.RadiusPanel).Modal()
+		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(w).Height(h).
+			Radius(14).Background(tk.Surface).Border(1, tk.Border).
+			Shadow(0, 18, 40, -16, ui.RGBA(0, 0, 0, 0.45)).Modal()
+		if tk.Sketch {
+			panel = skFrame(panel, tk, 13)
+		}
 		panel.OnClick(func() {})
-		panel.Transition(design.ExitTransition(design.CardPose))
-		windowSurface(c, tk, panel, k, false)
+		design.Enter(c, panel, "topic", ui.Pose{Y: 6, Scale: 0.98, Fade: 1}, design.Cross)
 		panel.Children(func() {
-			ui.Column(c).FillWidth().Padding(20).Gap(14).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-					ui.Box(c).Size(34, 34).Radius(10).Center().Shrink(0).
-						Background(ink.tint).Children(func() {
-						ui.Icon(c, lucide.SlidersHorizontal()).FontSize(16).
-							TextColor(ink.text(tk))
-					})
-					ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
-						text(c, "按主题筛选", design.SizeHeadline, 700, tk.Text)
-						text(c, "和 speecher.org 一样的主题分类，选一个只看这一类。",
-							design.SizeMicro, 400, tk.Faint)
-					})
-					if _, clicked := iconButton(c, tk, lucide.X(), 14, 28, tk.Muted); clicked {
-						close()
-					}
+			ui.Column(c).FillWidth().FillHeight().Children(func() {
+				ui.Row(c).FillWidth().Shrink(0).Padding(14, 14, 6, 14).AlignItems(ui.Center).Children(func() {
+					text(c, "按主题筛选", design.SizeBody, 700, tk.Text)
 				})
 				hairline(c, tk)
-				ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
-					for i, t := range topicChoices {
-						t := t
-						i := i
-						on := cur == t.Key || (t.Key == "" && cur == "")
-						b := tap(c).Key("topic:" + itoa(i)).Height(32).PaddingX(12).Radius(10).
-							Center().Cursor(ui.CursorPointer)
-						pressPose(b)
-						if on {
-							b.Background(tk.Accent)
-						} else {
-							b.Background(tk.Well)
-							if b.Hovered() {
-								b.Background(hoverWash(tk))
+				ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).Children(func() {
+					ui.Column(c).FillWidth().Padding(12, 14, 14, 14).Gap(12).Children(func() {
+						ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
+							for i, t := range topicChoices {
+								t := t
+								i := i
+								on := cur == t.Key || (t.Key == "" && cur == "")
+								b := ui.ButtonBase(c).Key("topic:" + itoa(i)).Height(28).PaddingX(11).
+									Radius(15).Row().AlignItems(ui.Center).Gap(4).
+									Cursor(ui.CursorPointer)
+								b.Label(t.Name)
+								fg, bg := tk.Muted, tk.Well
+								if on {
+									fg, bg = ink.text(tk), ink.tint
+								} else if b.Hovered() {
+									bg = hoverWash(tk)
+								}
+								b.Background(b.AnimateColor("bg", bg, design.Cross))
+								if tk.Sketch {
+									skOutline(b, 14, withAlpha(tk.Ink, pickFloat(0.32, 0.72, on)), 1.3,
+										skSeed("topic"+itoa(i)))
+								}
+								pressPose(b)
+								b.Children(func() {
+									text(c, t.Name, design.SizeCaption, pickN(500, 700, on), fg)
+								})
+								if b.Clicked() {
+									a.topicOpen = 0
+									if which == 1 {
+										a.listenTopic = t.Key
+										a.listenOnlineListScrollReset()
+										a.listenOnlineKey = ""
+									} else {
+										a.readTopic = t.Key
+										a.readLimit = 0
+										a.readShelfKey = ""
+									}
+									c.Invalidate()
+								}
 							}
-						}
-						b.Label(t.Name)
-						b.Children(func() {
-							fg := tk.Muted
-							if on {
-								fg = tk.AccentText
-							}
-							text(c, t.Name, design.SizeCaption, 600, fg)
 						})
-						if b.Clicked() {
-							a.topicOpen = 0
-							if which == 1 {
-								a.listenTopic = t.Key
-								a.listenOnlineListScrollReset()
-								a.listenOnlineKey = ""
-							} else {
-								a.readTopic = t.Key
-								a.readLimit = 0
-								a.readShelfKey = ""
-							}
-							c.Invalidate()
-						}
-					}
+					})
 				})
 			})
 		})

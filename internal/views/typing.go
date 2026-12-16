@@ -2810,7 +2810,7 @@ func (a *App) typingSettings(c *ui.Context, tk design.Palette) {
 	}
 	// A quiet scrim, not a modal wall: the word stays readable behind
 	// the panel, and a click anywhere else closes it.
-	sheetScrim(c, tk, false, true, func() { a.closeTypingSettings(c) })
+	sheetScrim(c, tk, false, false, func() { a.closeTypingSettings(c) })
 	ui.Overlay(c, func() {
 		if !a.typingSetOpen {
 			return
@@ -2986,7 +2986,7 @@ func (a *App) typingFontRow(c *ui.Context, tk design.Palette, label string,
 		curLabel = *value
 	}
 	ui.Row(c).FillWidth().Height(32).AlignItems(ui.Center).Gap(6).Children(func() {
-		text(c, label, design.SizeCallout, 500, tk.Text).Width(56).Shrink(0)
+		text(c, label, design.SizeCaption, 500, tk.Text).Width(58).Shrink(0).MaxLines(1)
 		px := float64(*size)
 		if tk.Sketch {
 			sketchSlider(c, tk, "font-size-"+label, &px, float64(lo), float64(hi)).Grow(1).Basis(0)

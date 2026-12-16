@@ -1139,17 +1139,15 @@ func shell(c *ui.Context, tk design.Palette, barContent func(), body func()) {
 	})
 }
 
-// sheetScrim draws a dialog's backdrop: the page behind blurs and the
-// scrim fades up on the compositor, so every sheet in the app arrives the
-// same way without rebuilding the page for each frame. A closing sheet hands
-// the same fade in reverse; the launcher card asks for no blur.
+// sheetScrim draws a dialog's backdrop. A large window blurs the page behind
+// it; a small popover leaves the page untouched and only offers a transparent
+// click-away. Either way the backdrop fades in on the compositor, so every
+// sheet arrives without rebuilding the page each frame.
 func sheetScrim(c *ui.Context, tk design.Palette, closing bool, blur bool, onClick func()) {
 	ui.Overlay(c, func() {
 		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
 		if blur {
 			back.Material(glass.Blur{Radius: 18})
-		} else {
-			back.Background(withAlpha(tk.Ink, 0.06))
 		}
 		op := float32(1)
 		if closing {
@@ -1158,8 +1156,15 @@ func sheetScrim(c *ui.Context, tk design.Palette, closing bool, blur bool, onCli
 			entered := ui.Local(back, "scrim-entered", func() bool { return false })
 			if !*entered {
 				*entered = true
-				op = 0
+				// Start invisible, then let the next frames fade the scrim up.
+				// Setting the opacity directly avoids a one-frame flash from
+				// the default 1 down to 0.
+				back.Opacity(0)
 				c.Invalidate()
+				if onClick != nil {
+					back.OnClick(onClick)
+				}
+				return
 			}
 		}
 		back.Opacity(back.AnimateTo("scrim-fade", op, design.Cross))

@@ -1990,7 +1990,7 @@ func (a *App) exitSheet(c *ui.Context, tk design.Palette) {
 	// Two layers: the frost over the page, then the card on a layer of its
 	// own, so the card keeps its own surface instead of being blurred by
 	// the frost painted before it.
-	sheetScrim(c, tk, a.exitClosing, true, close)
+	sheetScrim(c, tk, a.exitClosing, false, close)
 	ui.Overlay(c, func() {
 		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().PassThrough().
 			Children(func() {

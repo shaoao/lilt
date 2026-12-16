@@ -1430,7 +1430,7 @@ func (a *App) onlineSheets(c *ui.Context, tk design.Palette, panelX, panelY, pan
 	if !a.onlineFilterOpen {
 		return
 	}
-	sheetScrim(c, tk, false, true, func() { a.onlineFilterOpen = false })
+	sheetScrim(c, tk, false, false, func() { a.onlineFilterOpen = false })
 	anchor := a.onlineFilterAt
 	w := float32(360)
 	h := min(float32(320), panelH-160)

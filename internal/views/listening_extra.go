@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -191,6 +192,8 @@ func (a *App) listenOpenExtra(book int) {
 	if book == listenBookImports {
 		a.refreshImports()
 		a.listenImportAll = false
+		a.listenImpQuery = ""
+		a.listenImpSortOpen = false
 		a.listenBookScroll.Y = 0
 	} else {
 		a.ensureOnline()
@@ -267,6 +270,47 @@ func (a *App) listenExtraCard(c *ui.Context, tk design.Palette, key string, book
 
 // ---- 导入文章 page ---------------------------------------------------------
 
+// importSortNames are the ways the imported articles can be ordered. The
+// first keeps the natural newest-first order; the rest sort by date either
+// way, by file size, or by how many sentences the article was cut into.
+var importSortNames = []string{"最新优先", "最早优先", "容量最大", "容量最小", "句子最多", "句子最少"}
+
+// sortedImports returns the indices into a.listenImports that match the
+// search box in the order the chosen sort asks for. Sizes come from the
+// files on disk and are read once per pass rather than once per row.
+func (a *App) sortedImports() []int {
+	q := strings.ToLower(strings.TrimSpace(a.listenImpQuery))
+	idx := make([]int, 0, len(a.listenImports))
+	for i, it := range a.listenImports {
+		if q != "" && !strings.Contains(strings.ToLower(it.Title), q) {
+			continue
+		}
+		idx = append(idx, i)
+	}
+	sizes := make(map[string]int64, len(idx))
+	for _, i := range idx {
+		sizes[a.listenImports[i].ID] = listening.ImportSize(a.listenImports[i].ID)
+	}
+	sort.SliceStable(idx, func(i, j int) bool {
+		x, y := a.listenImports[idx[i]], a.listenImports[idx[j]]
+		switch a.listenImpSort {
+		case 1:
+			return x.CreatedAt.Before(y.CreatedAt)
+		case 2:
+			return sizes[x.ID] > sizes[y.ID]
+		case 3:
+			return sizes[x.ID] < sizes[y.ID]
+		case 4:
+			return len(x.Sentences) > len(y.Sentences)
+		case 5:
+			return len(x.Sentences) < len(y.Sentences)
+		default:
+			return x.CreatedAt.After(y.CreatedAt)
+		}
+	})
+	return idx
+}
+
 func (a *App) listenImportPage(c *ui.Context, tk design.Palette) {
 	a.ensureImports()
 	ink := listenColors(tk, listenBookImports)
@@ -314,17 +358,47 @@ func (a *App) listenImportPage(c *ui.Context, tk design.Palette) {
 					ui.Spacer(c).Grow(1)
 					text(c, itoa(len(a.listenImports))+" 篇 · 保存在本地", design.SizeCaption, 400, tk.Faint)
 				})
-				show := len(a.listenImports)
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+					a.searchField(c, tk, &a.listenImpQuery, "搜索导入文章标题…", "搜索导入文章", 36, 10, false, true).Grow(1).Basis(0)
+					sortLabel := "排序 · " + importSortNames[a.listenImpSort]
+					sb := tap(c).Key("imp-sort").Height(36).PaddingX(12).Radius(10).
+						Row().AlignItems(ui.Center).Gap(6).Cursor(ui.CursorPointer).Shrink(0)
+					fg := tk.Muted
+					if a.listenImpSortOpen {
+						fg = ink.text(tk)
+					}
+					sb.Background(sb.AnimateColor("sb", pick(tk.Well, ink.tint, a.listenImpSortOpen), design.Cross))
+					pressPose(sb)
+					sb.Children(func() {
+						ui.Icon(c, lucide.ArrowDownUp()).FontSize(13).TextColor(fg)
+						text(c, sortLabel, design.SizeCaption, 600, fg).MaxLines(1)
+					})
+					if sb.Clicked() {
+						a.listenImpSortOpen = !a.listenImpSortOpen
+						a.listenImpSortAt = time.Now()
+						a.listenImpSortAnchor = sb.Bounds()
+						c.Invalidate()
+					}
+				})
+				order := a.sortedImports()
+				if len(order) == 0 && strings.TrimSpace(a.listenImpQuery) != "" {
+					box := card(c, tk).FillWidth().Padding(20).Center().Gap(6)
+					box.Children(func() {
+						text(c, "没有找到匹配的文章", design.SizeBody, 600, tk.Text)
+						text(c, "换个关键词试试。", design.SizeCaption, 400, tk.Faint)
+					})
+				}
+				show := len(order)
 				if !a.listenImportAll && show > 8 {
 					show = 8
 				}
 				list := card(c, tk).FillWidth().Padding(6).Gap(1)
 				list.Children(func() {
-					for i, it := range a.listenImports[:show] {
-						it, i := it, i
+					for n, orig := range order[:show] {
+						i, it := orig, a.listenImports[orig]
 						row := ui.Row(c).Key("imp-row:" + it.ID).FillWidth().Height(66).
 							AlignItems(ui.Center).Gap(4).PaddingX(2)
-						a.moreReveal(c, row, i, 8)
+						a.moreReveal(c, row, n, 8)
 						row.Children(func() {
 							playBtn := ui.ButtonBase(c).Key("imp:" + it.ID).Grow(1).Basis(0).Height(56).
 								PaddingX(10).Radius(10).Row().AlignItems(ui.Center).Gap(12).
@@ -383,11 +457,11 @@ func (a *App) listenImportPage(c *ui.Context, tk design.Palette) {
 						})
 					}
 				})
-				if show < len(a.listenImports) {
+				if show < len(order) {
 					more := ui.Row(c).FillWidth().Center().PaddingTop(6)
 					more.Children(func() {
 						btn, clicked := tagButton(c, tk, "imp-more",
-							"加载剩余 "+itoa(len(a.listenImports)-show)+" 条", lucide.ChevronDown())
+							"加载剩余 "+itoa(len(order)-show)+" 条", lucide.ChevronDown())
 						_ = btn
 						if clicked {
 							a.listenImportAll = true
@@ -403,6 +477,69 @@ func (a *App) listenImportPage(c *ui.Context, tk design.Palette) {
 					design.SizeMicro, 400, tk.Faint)
 				text(c, "播放器与四册课程一致：可点句、跟读、单句循环，并支持语速与字幕模式。",
 					design.SizeMicro, 400, tk.Faint)
+			})
+		})
+	})
+	a.importSortPopover(c, tk)
+}
+
+// importSortPopover is the small list of orderings that drops out of the
+// 排序 button. Choosing one reorders the list in place; the page behind is
+// left alone, since a popover this small needs no frost.
+func (a *App) importSortPopover(c *ui.Context, tk design.Palette) {
+	if !a.listenImpSortOpen {
+		return
+	}
+	close := func() { a.listenImpSortOpen = false }
+	if c.KeyDown(ui.KeyEscape) && !c.FocusTakesText() {
+		close()
+		return
+	}
+	winW, winH := c.Size()
+	w := float32(168)
+	h := float32(len(importSortNames))*32 + 12
+	x, y := popoverAt(a.listenImpSortAnchor, 0, 0, winW, winH, w, h)
+	sheetScrim(c, tk, false, false, close)
+	ui.Overlay(c, func() {
+		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(w).Height(h).
+			Radius(14).Background(tk.Surface).Border(1, tk.Border).
+			Shadow(0, 18, 40, -16, ui.RGBA(0, 0, 0, 0.45)).Modal()
+		if tk.Sketch {
+			panel = skFrame(panel, tk, 13)
+		}
+		panel.OnClick(func() {})
+		design.Enter(c, panel, "impsort", ui.Pose{Y: 6, Scale: 0.98, Fade: 1}, design.Cross)
+		panel.Children(func() {
+			ui.Column(c).FillWidth().Padding(6).Gap(2).Children(func() {
+				for i, name := range importSortNames {
+					i, name := i, name
+					on := a.listenImpSort == i
+					b := ui.ButtonBase(c).Key("impsort:" + itoa(i)).FillWidth().
+						Height(32).PaddingX(9).Radius(8).Row().
+						AlignItems(ui.Center).Gap(8).Cursor(ui.CursorPointer)
+					b.Label(name)
+					bg := ui.Transparent
+					if on {
+						bg = tk.Well
+					} else if b.Hovered() {
+						bg = hoverWash(tk)
+					}
+					b.Background(b.AnimateColor("bg", bg, design.Cross))
+					pressPose(b)
+					b.Children(func() {
+						text(c, name, design.SizeCaption, pickN(400, 600, on), tk.Text)
+						ui.Spacer(c).Grow(1)
+						if on {
+							ui.Icon(c, lucide.Check()).FontSize(12).TextColor(tk.Text)
+						}
+					})
+					if b.Clicked() {
+						a.listenImpSort = i
+						a.listenImpSortOpen = false
+						a.listenImportAll = false
+						c.Invalidate()
+					}
+				}
 			})
 		})
 	})

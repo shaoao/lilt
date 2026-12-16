@@ -155,7 +155,7 @@ func (a *App) accentPicker(c *ui.Context, tk design.Palette) {
 	if !a.accentPop {
 		return
 	}
-	sheetScrim(c, tk, false, true, func() { a.accentPop = false })
+	sheetScrim(c, tk, false, false, func() { a.accentPop = false })
 	ui.Overlay(c, func() {
 		if !a.accentPop {
 			return
