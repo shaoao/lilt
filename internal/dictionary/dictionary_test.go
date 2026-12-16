@@ -1,7 +1,12 @@
 package dictionary
 
 import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"unicode/utf8"
 )
@@ -109,5 +114,84 @@ func TestIsLine(t *testing.T) {
 		if got := isLine(c.q); got != c.want {
 			t.Errorf("isLine(%q) = %v, want %v", c.q, got, c.want)
 		}
+	}
+}
+
+// TestTranslateKeepsParagraphShape proves a paragraph is translated one
+// sentence at a time — so a long request is not cut short — and then put back
+// together as the single line the reading page started with.
+func TestTranslateKeepsParagraphShape(t *testing.T) {
+	oldSpeecher, oldGoogle := speecherTranslateURL, googleTranslateURL
+	t.Cleanup(func() {
+		speecherTranslateURL, googleTranslateURL = oldSpeecher, oldGoogle
+	})
+	var calls int64
+	answers := map[string]string{
+		"The sun was warm.":       "阳光温暖。",
+		"The river moved slowly.": "河水慢慢流淌。",
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt64(&calls, 1)
+		q := r.URL.Query().Get("q")
+		tr, ok := answers[q]
+		if !ok {
+			t.Errorf("unexpected chunk %q", q)
+			tr = "?"
+		}
+		fmt.Fprintf(w, `{"translation":%q}`, tr)
+	}))
+	defer srv.Close()
+	speecherTranslateURL = srv.URL + "/index.php?action=translate"
+	googleTranslateURL = srv.URL + "/google"
+
+	got, err := translate(context.Background(), "The sun was warm. The river moved slowly.")
+	if err != nil {
+		t.Fatalf("translate paragraph: %v", err)
+	}
+	if want := "阳光温暖。河水慢慢流淌。"; got != want {
+		t.Fatalf("paragraph translation = %q, want %q", got, want)
+	}
+	if n := atomic.LoadInt64(&calls); n != 2 {
+		t.Fatalf("paragraph sent in %d requests, want one per sentence", n)
+	}
+}
+
+// TestSpeecherIsDefaultAndGoogleIsFallback pins the order translators are
+// tried in: an ordinary connection never has to reach Google, and a failed
+// domestic request still falls through to the browser endpoint.
+func TestSpeecherIsDefaultAndGoogleIsFallback(t *testing.T) {
+	oldSpeecher, oldGoogle := speecherTranslateURL, googleTranslateURL
+	t.Cleanup(func() {
+		speecherTranslateURL, googleTranslateURL = oldSpeecher, oldGoogle
+	})
+	var sCalls, gCalls int64
+	speecher := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt64(&sCalls, 1)
+		if r.URL.Query().Get("q") == "fallback-only" {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		fmt.Fprint(w, `{"translation":"国内译文"}`)
+	}))
+	defer speecher.Close()
+	google := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt64(&gCalls, 1)
+		fmt.Fprint(w, `[["备用译文","en"]]`)
+	}))
+	defer google.Close()
+	speecherTranslateURL = speecher.URL + "/index.php?action=translate"
+	googleTranslateURL = google.URL + "/translate_a/t"
+
+	if got, err := translateChunk(context.Background(), "domestic-first", "zh-CN"); err != nil || got != "国内译文" {
+		t.Fatalf("default translation = %q, %v; want speecher answer", got, err)
+	}
+	if atomic.LoadInt64(&gCalls) != 0 {
+		t.Fatal("Google was called even though speecher answered")
+	}
+	if got, err := translateChunk(context.Background(), "fallback-only", "zh-CN"); err != nil || got != "备用译文" {
+		t.Fatalf("fallback translation = %q, %v; want Google answer", got, err)
+	}
+	if atomic.LoadInt64(&sCalls) != 2 || atomic.LoadInt64(&gCalls) != 1 {
+		t.Fatalf("calls: speecher=%d google=%d, want 2 and 1", sCalls, gCalls)
 	}
 }

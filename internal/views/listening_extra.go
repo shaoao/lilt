@@ -18,6 +18,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
 	"lilt/internal/design"
+	"lilt/internal/dictionary"
 	"lilt/internal/listening"
 	"lilt/internal/speecher"
 )
@@ -1199,11 +1200,24 @@ func (a *App) listenOpenImported(idx int, pos time.Duration) {
 		}
 		a.deliverListen(listenLoaded{gen: gen, player: p, duration: p.Duration()})
 
-		// Chinese lines: what the article already has, plus whatever still
-		// needs translating. Translation follows the audio so a slow
-		// translator delays subtitles, never the first sound.
+		// The English article is already in hand, so its subtitles go up
+		// before any translation work. Saved Chinese comes with them; the
+		// rest is filled in quietly and swapped under the reader later.
 		zh := make([]string, len(imp.Sentences))
 		copy(zh, imp.Chinese)
+		makeLines := func() []listening.Line {
+			lines := make([]listening.Line, len(imp.Sentences))
+			for i, s := range imp.Sentences {
+				lineZh := ""
+				if i < len(zh) {
+					lineZh = zh[i]
+				}
+				lines[i] = listening.Line{Text: s, Chinese: lineZh}
+			}
+			alignListenLines(lines, p.Duration())
+			return lines
+		}
+		a.deliverListen(listenLoaded{gen: gen, lines: makeLines(), textDone: true})
 		need := false
 		for i := range zh {
 			if strings.TrimSpace(zh[i]) == "" {
@@ -1212,26 +1226,24 @@ func (a *App) listenOpenImported(idx int, pos time.Duration) {
 			}
 		}
 		if need {
-			tctx, tcancel := context.WithTimeout(context.Background(), 45*time.Second)
-			got := speecher.TranslateLines(tctx, imp.Sentences)
-			tcancel()
-			for i := range zh {
-				if strings.TrimSpace(zh[i]) == "" && got[i] != "" {
-					zh[i] = got[i]
+			go func() {
+				tctx, tcancel := context.WithTimeout(context.Background(), 45*time.Second)
+				got := dictionary.TranslateLines(tctx, imp.Sentences)
+				tcancel()
+				for i := range zh {
+					if strings.TrimSpace(zh[i]) == "" && i < len(got) && got[i] != "" {
+						zh[i] = got[i]
+					}
 				}
-			}
-			_, _ = listening.SaveImportTranslations(imp.ID, zh)
+				if a.listenGen != gen {
+					return
+				}
+				_, _ = listening.SaveImportTranslations(imp.ID, zh)
+				a.deliverListen(listenLoaded{
+					gen: gen, lines: makeLines(), textDone: true, translationUpdate: true,
+				})
+			}()
 		}
-		lines := make([]listening.Line, len(imp.Sentences))
-		for i, s := range imp.Sentences {
-			lineZh := ""
-			if i < len(zh) {
-				lineZh = zh[i]
-			}
-			lines[i] = listening.Line{Text: s, Chinese: lineZh}
-		}
-		alignListenLines(lines, p.Duration())
-		a.deliverListen(listenLoaded{gen: gen, lines: lines, textDone: true})
 	}()
 }
 
@@ -1299,23 +1311,40 @@ func (a *App) listenOpenOnline(idx int, pos time.Duration) {
 		}
 		a.deliverListen(listenLoaded{gen: gen, player: p, duration: p.Duration()})
 
+		// Show the English transcript and the questions as soon as the
+		// recording is ready. The Chinese half is a silent follow-up, so a
+		// slow translation never leaves the learner staring at a loading
+		// card while the sentences are already known.
 		sentences := speecher.SplitSentences(lesson.Body)
-		tctx, tcancel := context.WithTimeout(context.Background(), 45*time.Second)
-		zh := speecher.TranslateLines(tctx, sentences)
-		tcancel()
-		if a.listenGen != gen {
-			// The quiz message below is stale too; deliverListen drops it.
-		}
-		lines := make([]listening.Line, len(sentences))
-		for i, s := range sentences {
-			lineZh := ""
-			if i < len(zh) {
-				lineZh = zh[i]
+		zh := make([]string, len(sentences))
+		dur := p.Duration()
+		makeLines := func() []listening.Line {
+			lines := make([]listening.Line, len(sentences))
+			for i, s := range sentences {
+				lineZh := ""
+				if i < len(zh) {
+					lineZh = zh[i]
+				}
+				lines[i] = listening.Line{Text: s, Chinese: lineZh}
 			}
-			lines[i] = listening.Line{Text: s, Chinese: lineZh}
+			alignListenLines(lines, dur)
+			return lines
 		}
-		alignListenLines(lines, p.Duration())
-		a.deliverListen(listenLoaded{gen: gen, lines: lines, textDone: true, quiz: lesson.Questions})
+		a.deliverListen(listenLoaded{
+			gen: gen, lines: makeLines(), textDone: true, quiz: lesson.Questions,
+		})
+		go func() {
+			tctx, tcancel := context.WithTimeout(context.Background(), 45*time.Second)
+			got := dictionary.TranslateLines(tctx, sentences)
+			tcancel()
+			if a.listenGen != gen {
+				return
+			}
+			copy(zh, got)
+			a.deliverListen(listenLoaded{
+				gen: gen, lines: makeLines(), textDone: true, translationUpdate: true,
+			})
+		}()
 	}()
 }
 
@@ -1459,6 +1488,25 @@ func (a *App) applyListenAccent(c *ui.Context, r listenAccentResult) {
 
 // ---- quiz inline beneath the subtitles -----------------------------------
 
+// listenQuizJump is the one-gesture route from the transcript to 听力理解.
+// The page itself owns the outer scrollbar; this button simply aims it at
+// the quiz heading measured on the previous frame.
+func (a *App) listenQuizJump(c *ui.Context, tk design.Palette, ink listenInk) {
+	if len(a.listenQuiz) == 0 {
+		return
+	}
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+		ui.Spacer(c).Grow(1)
+		btn, clicked := tagButton(c, tk, "listen-quiz-jump", "直达听力理解", lucide.ArrowDown())
+		_ = btn
+		if clicked && a.listenQuizY > 0 {
+			target := a.listenPlayScroll.Y + a.listenQuizY - a.listenPlayBox.Y - 12
+			a.listenPlayScroll.ScrollTo(0, max(0, target), design.Settle)
+			c.Invalidate()
+		}
+	})
+}
+
 // listenQuizInline is the comprehension check under an online lesson's
 // subtitles. It sits in the page's own scroll, so that scrolling down from
 // the recording and transcript arrives at the questions without a sheet
@@ -1479,7 +1527,8 @@ func (a *App) listenQuizInline(c *ui.Context, tk design.Palette, ink listenInk) 
 			}
 		}
 	}
-	ui.Column(c).FillWidth().Gap(10).Children(func() {
+	quiz := ui.Column(c).FillWidth().Gap(10)
+	quiz.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 			ui.Box(c).Size(34, 34).Radius(10).Center().Shrink(0).Background(ink.tint).
 				Children(func() {
@@ -1621,6 +1670,7 @@ func (a *App) listenQuizInline(c *ui.Context, tk design.Palette, ink listenInk) 
 			})
 		})
 	})
+	a.listenQuizY = quiz.Bounds().Y
 }
 
 // A quiet pull-in helper used by the quiz choices when a colour animates.

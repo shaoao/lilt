@@ -25,6 +25,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"lilt/internal/speecher"
 )
 
 // Definition is one English sense of a looked-up word.
@@ -75,6 +77,15 @@ type Result struct {
 // client is one shared HTTP client: a lookup is a small request, and a new
 // connection per word would be slower than the request itself.
 var client = &http.Client{Timeout: 10 * time.Second}
+
+// The two translation endpoints are variables so a test can point them at a
+// local server. Speecher is the default path because it answers on ordinary
+// domestic connections; Google stays as the fallback for networks where the
+// first service cannot be reached.
+var (
+	speecherTranslateURL = "https://speecher.org/index.php?action=translate"
+	googleTranslateURL   = "https://clients5.google.com/translate_a/t"
+)
 
 // transCache keeps a small, bounded set of finished translations for the
 // sitting: the same line is often looked up twice while reading, and a cache
@@ -277,10 +288,11 @@ func suggest(ctx context.Context, query string) (suggestion, error) {
 }
 
 // translate translates a word, a line or a whole passage in either
-// direction: Chinese becomes English, anything else becomes Chinese. Long
-// text is split at newlines and then at sentence or word boundaries so a
-// paragraph does not overflow one request, and the pieces come back in
-// their original order and shape.
+// direction: Chinese becomes English, anything else becomes Chinese. A
+// paragraph is split into its sentences before it is sent, because a long
+// request to the translation service comes back shortened; the translated
+// sentences are then joined back into the one paragraph the reader started
+// with, so nothing is added to the page's shape.
 func translate(ctx context.Context, text string) (string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -298,13 +310,19 @@ func translate(ctx context.Context, text string) (string, error) {
 			out = append(out, "")
 			continue
 		}
-		parts := make([]string, 0, 2)
-		for _, chunk := range chunkText(line, 450) {
-			tr, err := translateChunk(ctx, chunk, target)
-			if err != nil {
-				return "", err
+		sentences := speecher.SplitSentences(line)
+		if len(sentences) == 0 {
+			sentences = []string{line}
+		}
+		parts := make([]string, 0, len(sentences))
+		for _, sentence := range sentences {
+			for _, chunk := range chunkText(sentence, 450) {
+				tr, err := translateChunk(ctx, chunk, target)
+				if err != nil {
+					return "", err
+				}
+				parts = append(parts, tr)
 			}
-			parts = append(parts, tr)
 		}
 		if target == "zh-CN" {
 			out = append(out, strings.Join(parts, ""))
@@ -319,71 +337,79 @@ func translate(ctx context.Context, text string) (string, error) {
 	return res, nil
 }
 
-// translateChunk asks for one short piece of text. The browser translate
-// endpoint (the interface lookup always used) is tried first; when it cannot
-// answer — it is redirected to a consent page on some networks — the site's
-// own translate action takes over. Both run at once and the first usable
-// answer wins, with a short grace for the preferred browser endpoint, so a
-// dead endpoint never adds its timeout to the wait.
+// TranslateLines translates a list of lines in a few requests at once
+// and keeps their order. It is the shared path for reading paragraphs and
+// listening subtitles, so both use the same domestic-first endpoint and the
+// same quiet Google fallback as a word lookup.
+func TranslateLines(ctx context.Context, lines []string) []string {
+	out := make([]string, len(lines))
+	type job struct{ i int }
+	ch := make(chan job)
+	workers := 4
+	if len(lines) < workers {
+		workers = len(lines)
+	}
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range ch {
+				if ctx.Err() != nil {
+					continue
+				}
+				zh, err := translate(ctx, lines[j.i])
+				if err == nil {
+					out[j.i] = zh
+				}
+			}
+		}()
+	}
+	for i := range lines {
+		if strings.TrimSpace(lines[i]) == "" {
+			continue
+		}
+		ch <- job{i: i}
+	}
+	close(ch)
+	wg.Wait()
+	return out
+}
+
+// translateChunk asks for one short piece of text. Speecher is the default:
+// it answers on an ordinary domestic connection, with no VPN and no key.
+// Google is only tried when that service cannot answer, so a blocked browser
+// endpoint never decides whether a reader sees a translation. The first
+// service gets a short deadline of its own; when it stalls the fallback still
+// has time left in the caller's context.
 func translateChunk(ctx context.Context, text, target string) (string, error) {
 	key := target + "\x00" + text
 	if v, ok := cachedTranslation(key); ok {
 		return v, nil
 	}
-	type answer struct {
-		out string
-		err error
-	}
-	gch := make(chan answer, 1)
-	sch := make(chan answer, 1)
-	go func() { out, err := translateGoogle(ctx, text, target); gch <- answer{out, err} }()
-	go func() { out, err := translateSpeecher(ctx, text, target); sch <- answer{out, err} }()
-
-	var g, s answer
-	haveG, haveS, grace := false, false, false
-	for {
-		if haveG && haveS {
-			break
-		}
-		if haveS && s.err == nil && s.out != "" && !haveG && !grace {
-			// The fallback answered first: give the preferred endpoint a
-			// brief moment to land before accepting the fallback.
-			grace = true
-			select {
-			case g = <-gch:
-				haveG = true
-			case <-time.After(120 * time.Millisecond):
-			case <-ctx.Done():
-				return "", ctx.Err()
-			}
-			continue
-		}
-		select {
-		case g = <-gch:
-			haveG = true
-			if g.err == nil && g.out != "" {
-				rememberTranslation(key, g.out)
-				return g.out, nil
-			}
-		case s = <-sch:
-			haveS = true
-		case <-ctx.Done():
-			return "", ctx.Err()
+	sctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	out, serr := translateSpeecher(sctx, text, target)
+	cancel()
+	if serr == nil {
+		out = strings.TrimSpace(out)
+		if out != "" {
+			rememberTranslation(key, out)
+			return out, nil
 		}
 	}
-	if g.err == nil && g.out != "" {
-		rememberTranslation(key, g.out)
-		return g.out, nil
+	out, gerr := translateGoogle(ctx, text, target)
+	if gerr == nil {
+		out = strings.TrimSpace(out)
+		if out != "" {
+			rememberTranslation(key, out)
+			return out, nil
+		}
 	}
-	if s.err == nil && s.out != "" {
-		rememberTranslation(key, s.out)
-		return s.out, nil
+	if serr != nil {
+		return "", serr
 	}
-	if g.err != nil {
-		return "", g.err
-	}
-	if s.err != nil {
-		return "", s.err
+	if gerr != nil {
+		return "", gerr
 	}
 	return "", fmt.Errorf("没有找到这段内容的翻译")
 }
@@ -391,7 +417,7 @@ func translateChunk(ctx context.Context, text, target string) (string, error) {
 // translateGoogle is the browser translation endpoint lookup has always
 // used: a JSON array of rows, one per sentence.
 func translateGoogle(ctx context.Context, text, target string) (string, error) {
-	u := "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=" +
+	u := googleTranslateURL + "?client=dict-chrome-ex&sl=auto&tl=" +
 		url.QueryEscape(target) + "&q=" + url.QueryEscape(text)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
@@ -435,7 +461,7 @@ func translateSpeecher(ctx context.Context, text, target string) (string, error)
 	if target == "en" {
 		sl, tl = "zh", "en"
 	}
-	u := "https://speecher.org/index.php?action=translate&sl=" + sl + "&tl=" + tl +
+	u := speecherTranslateURL + "&sl=" + sl + "&tl=" + tl +
 		"&q=" + url.QueryEscape(text)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {

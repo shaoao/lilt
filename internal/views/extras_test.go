@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"lilt/internal/domain"
 	"lilt/internal/listening"
 	"lilt/internal/speecher"
@@ -354,6 +356,10 @@ func TestReadingLookupAndPrevNext(t *testing.T) {
 	a.applyReadLesson(a.readLesson)
 	tt.SetSize(1180, 1400)
 	tt.Frame()
+	// The page entrance moves the article while it settles; take the word's
+	// position after it has come to rest.
+	tt.Advance(800 * time.Millisecond)
+	tt.Frame()
 	if !tt.HasText("上一篇") || !tt.HasText("下一篇") {
 		t.Fatalf("article bottom missing 上一篇 / 下一篇")
 	}
@@ -366,17 +372,28 @@ func TestReadingLookupAndPrevNext(t *testing.T) {
 	if !ok {
 		t.Fatalf("passage word is not a separate lookup target")
 	}
-	tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
-	tt.Advance(700 * time.Millisecond)
+	cx, cy := rect.X+rect.W/2, rect.Y+rect.H/2
+	tt.Move(cx, cy)
 	tt.Frame()
-	if !a.lookupOn || !tt.HasText(w.IPA) {
-		t.Fatalf("hovering bench did not open its card (lookupOn=%v)", a.lookupOn)
+	tt.Frame()
+	if a.lookupOn {
+		t.Fatal("hovering a reading word opened its card before the click")
 	}
-	// The left control goes to the previous passage. Move off the word so
-	// the lookup card has closed before pressing it.
-	tt.Move(4, 4)
-	time.Sleep(420 * time.Millisecond)
+	if got := tt.Cursor(); got != ui.CursorPointer {
+		t.Fatalf("hovering a reading word showed cursor %v, want hand", got)
+	}
+	tt.ClickAt(cx, cy)
 	tt.Frame()
+	if !a.lookupOn || !a.lookupClick || !tt.HasText(w.IPA) {
+		t.Fatalf("clicking bench did not open its card (lookupOn=%v)", a.lookupOn)
+	}
+	// Pressing empty space puts the card away without waiting for a hover
+	// grace period.
+	tt.ClickAt(4, 4)
+	tt.Frame()
+	if a.lookupOn {
+		t.Fatal("clicking away did not close the word card")
+	}
 	if err := tt.Click("上一篇"); err != nil {
 		t.Fatalf("click 上一篇: %v", err)
 	}
@@ -939,5 +956,94 @@ func TestReadingAllGroupsByLevel(t *testing.T) {
 	tt.Frame()
 	if !a.readLevelAll["a1"] {
 		t.Fatalf("a1 group was not revealed")
+	}
+}
+
+func TestDefaultSubtitleModeIsEnglishAndRemembersChoice(t *testing.T) {
+	setExtraCache(t)
+	a, _ := newTestApp(t)
+	if a.listenText != listenTextEnglish {
+		t.Fatalf("fresh app opened in mode %d, want English (%d)", a.listenText, listenTextEnglish)
+	}
+	a.listenMenu = listenMenuText
+	var bilingual bool
+	for _, item := range a.listenMenuItems() {
+		if item.label == listenTextLabels[listenTextBoth] {
+			item.act()
+			bilingual = true
+		}
+	}
+	if !bilingual || a.listenText != listenTextBoth || !a.Prog.Settings.ListenTextSet {
+		t.Fatalf("chosen subtitle mode was not remembered: mode=%d set=%v",
+			a.listenText, a.Prog.Settings.ListenTextSet)
+	}
+}
+
+func TestTranslationUpdateLeavesSubtitleReadingInPlace(t *testing.T) {
+	setExtraCache(t)
+	a, _ := newTestApp(t)
+	a.listenLines = []listening.Line{{Text: "Good morning.", Chinese: ""}}
+	a.listenPlayScroll.Y = 128
+	a.listenScrollLine = 7
+	a.listenWaitText = true
+	a.applyListenLoad(listenLoaded{
+		gen:      a.listenGen,
+		lines:    []listening.Line{{Text: "Good morning.", Chinese: "早上好。"}},
+		textDone: true, translationUpdate: true,
+	})
+	if a.listenWaitText || a.listenPlayScroll.Y != 128 || a.listenScrollLine != 7 {
+		t.Fatalf("translation update moved the reader: wait=%v page=%v line=%d",
+			a.listenWaitText, a.listenPlayScroll.Y, a.listenScrollLine)
+	}
+	if len(a.listenLines) != 1 || a.listenLines[0].Chinese != "早上好。" {
+		t.Fatalf("translation update did not land: %+v", a.listenLines)
+	}
+}
+
+func TestReadingTranslationKeepsParagraphsQuietly(t *testing.T) {
+	setExtraCache(t)
+	a, _ := newTestApp(t)
+	a.readShowZH = false
+	a.applyReadLesson(speecher.Lesson{
+		Slug: "quiet", Level: "a1", Title: "Quiet",
+		Body: "The sun was warm. The river moved slowly.",
+	})
+	// The reading page must keep the lesson's paragraph shape: two sentences
+	// in one paragraph stay one paragraph, while speech still uses sentences.
+	if len(a.readParas) != 1 || len(a.readSentences) != 2 {
+		t.Fatalf("passage became %d paragraphs and %d sentences, want 1 and 2",
+			len(a.readParas), len(a.readSentences))
+	}
+	if !a.readZHBusy {
+		t.Fatal("translation was not prefetched while 中文 was off")
+	}
+}
+
+func TestQuizJumpButtonScrollsToQuestions(t *testing.T) {
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	a.screen = ScreenListening
+	a.listenView = 2
+	a.listenBook = listenBookOnline
+	a.listenLesson = 0
+	a.listenOnline = []speecher.ListeningLesson{{Slug: "quiz-jump", Level: "a1", Title: "Quiz Jump", Questions: 1, Secs: 30}}
+	a.listenOnlineLoaded = true
+	a.listenLoading = false
+	a.listenLines = []listening.Line{{Text: "A sentence."}}
+	a.listenQuiz = []speecher.Question{{Prompt: "A question?", Choices: []string{"one", "two"}, Correct: 0}}
+	tt.SetSize(1180, 900)
+	tt.Frame()
+	tt.Frame()
+	if a.listenQuizY <= 0 {
+		t.Fatalf("quiz was not measured on the page (quizY=%v box=%+v lines=%d)",
+			a.listenQuizY, a.listenPlayBox, len(a.listenLines))
+	}
+	if err := tt.Click("直达听力理解"); err != nil {
+		t.Fatalf("click quiz jump: %v", err)
+	}
+	tt.Advance(500 * time.Millisecond)
+	tt.Frame()
+	if a.listenPlayScroll.Y <= 0 {
+		t.Fatalf("quiz jump did not scroll the page (Y=%v)", a.listenPlayScroll.Y)
 	}
 }

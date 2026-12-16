@@ -921,7 +921,9 @@ type App struct {
 	listenQuizChecked       bool
 	listenQuizCheckedAt     time.Time
 	listenPlayScroll        ui.ScrollState
+	listenPlayBox           ui.Rect
 	listenFullScroll        ui.ScrollState
+	listenQuizY             float32
 	listenProgAnim          float32
 	listenProgAt            time.Time
 	listenImportAll         bool
@@ -1045,7 +1047,11 @@ type listenLoaded struct {
 	duration time.Duration
 	// quiz carries an online listening lesson's questions with its text.
 	quiz []speecher.Question
-	err  string
+	// translationUpdate replaces the Chinese lines of a lesson whose
+	// English subtitles are already on screen. It never moves the playhead
+	// or the reader's scroll, so translating stays a silent background job.
+	translationUpdate bool
+	err               string
 }
 
 // listenOnlineResult is the online listening catalogue coming back.
@@ -1168,8 +1174,15 @@ func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.S
 	if a.listenMode < 0 || a.listenMode >= len(listenModeLabels) {
 		a.listenMode = listenModeDefault
 	}
+	// A fresh profile (and a profile saved before this preference existed)
+	// opens on English subtitles. Once a mode has actually been chosen the
+	// stored value is authoritative, as it always was.
+	if !prog.Settings.ListenTextSet {
+		a.listenText = listenTextEnglish
+		prog.Settings.ListenText = listenTextEnglish
+	}
 	if a.listenText < 0 || a.listenText >= len(listenTextLabels) {
-		a.listenText = listenTextBoth
+		a.listenText = listenTextEnglish
 	}
 	if !validSpeed(a.listenSpeed) {
 		a.listenSpeed = 1

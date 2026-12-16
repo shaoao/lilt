@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.72"
+const Version = "0.1.74"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,24 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.74",
+		Date:    "2026-12-17",
+		Changes: []Change{
+			{"修复", "阅读文章恢复原有段落排版：英文仍是一段一段读，不再把每个句子强制断成单独一行；中文译文也贴回对应段落下面。"},
+			{"优化", "翻译改为 speecher 国内网络直连优先，无需 VPN；只有它连不上时才走 Google 备用链路。长段落先按句翻译再拼回原段落，避免译文被截断。"},
+		},
+	},
+	{
+		Version: "0.1.73",
+		Date:    "2026-12-17",
+		Changes: []Change{
+			{"新功能", "阅读文章改为点击查词：单词悬浮时带主题色背景与手型光标，点击才弹出词条，点击页面空白处立即关闭。"},
+			{"修复", "中文译文按句与英文逐行对照；长段落拆成句子分别翻译并优先走浏览器翻译接口，避免译文截断。"},
+			{"优化", "在线精听默认显示英文；英文字幕和题目先行展示，中文翻译在后台静默补齐，切换显示模式时即时呈现。"},
+			{"优化", "带题目的字幕框保持固定高度，页面外侧滚动通往听力理解，并加「直达听力理解」按钮。"},
+		},
+	},
 	{
 		Version: "0.1.72",
 		Date:    "2026-12-17",

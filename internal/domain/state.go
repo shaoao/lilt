@@ -77,9 +77,13 @@ type Settings struct {
 	// ListenMode, ListenText and ListenSpeed are the listening preferences:
 	// which playing mode, which side of the subtitles, and how fast. Zero is
 	// a real choice for the first two, so the defaults are named in the view.
-	ListenMode  int     `json:"listen_mode,omitempty"`
-	ListenText  int     `json:"listen_text,omitempty"`
-	ListenSpeed float64 `json:"listen_speed,omitempty"`
+	ListenMode int `json:"listen_mode,omitempty"`
+	// ListenTextSet distinguishes a saved choice from the zero value of an
+	// older profile. The app now opens on English; once the learner picks a
+	// subtitle mode the choice is remembered as before.
+	ListenTextSet bool    `json:"listen_text_set,omitempty"`
+	ListenText    int     `json:"listen_text,omitempty"`
+	ListenSpeed   float64 `json:"listen_speed,omitempty"`
 	// ListenLookup turns the listening page's word lookup on. It is off by
 	// default: a learner listening is listening, and a card following the
 	// pointer is a reading tool they should ask for.

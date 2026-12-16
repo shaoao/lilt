@@ -917,24 +917,30 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 							// block with every word a target for lookup, above
 							// the online lesson's questions when it has them.
 							if onlineQuiz {
-								ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
-									TrackScroll(&a.listenPlayScroll).Children(func() {
-									ui.Column(c).FillWidth().Gap(16).Children(func() {
+								play := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
+									TrackScroll(&a.listenPlayScroll)
+								play.Children(func() {
+									ui.Column(c).FillWidth().Gap(12).Children(func() {
 										a.listenFullArticleFlow(c, tk, ink, subH)
+										a.listenQuizJump(c, tk, ink)
 										a.listenQuizInline(c, tk, ink)
 									})
 								})
+								a.listenPlayBox = play.Bounds()
 							} else {
 								a.listenFullArticle(c, tk, ink)
 							}
 						} else if onlineQuiz {
-							ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
-								TrackScroll(&a.listenPlayScroll).Children(func() {
-								ui.Column(c).FillWidth().Gap(16).Children(func() {
+							play := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
+								TrackScroll(&a.listenPlayScroll)
+							play.Children(func() {
+								ui.Column(c).FillWidth().Gap(12).Children(func() {
 									a.listenLyricsFlow(c, tk, ink, subH)
+									a.listenQuizJump(c, tk, ink)
 									a.listenQuizInline(c, tk, ink)
 								})
 							})
+							a.listenPlayBox = play.Bounds()
 						} else {
 							a.listenLyrics(c, tk, ink)
 						}
@@ -1370,6 +1376,7 @@ func (a *App) listenMenuItems() []listenMenuItem {
 						a.listenWordsOpen = false
 					}
 					a.Prog.Settings.ListenText = i
+					a.Prog.Settings.ListenTextSet = true
 					a.save()
 				},
 			})
@@ -2340,6 +2347,13 @@ func (a *App) applyListenLoad(r listenLoaded) {
 	// once and the lines fill in when they are here.
 	if r.textDone {
 		a.listenWaitText = false
+		if r.translationUpdate {
+			// The English lines are already being read; only the Chinese
+			// half has arrived. Keep the sentence, playhead and scroll where
+			// the learner left them and swap the translation underneath.
+			a.listenLines = r.lines
+			return
+		}
 		if a.listenBook == listenBookImports {
 			// The background translation saved itself; read it back so the
 			// list and the next open show the Chinese lines.

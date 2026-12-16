@@ -11,6 +11,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
 	"lilt/internal/design"
+	"lilt/internal/dictionary"
 	"lilt/internal/speecher"
 )
 
@@ -270,9 +271,10 @@ func (a *App) applyReadLesson(l speecher.Lesson) {
 	a.readZH = nil
 	a.readZHBusy = false
 	a.readZHGen++
-	if a.readShowZH {
-		a.readEnsureZH()
-	}
+	// The translation is fetched quietly as soon as the body lands, whether
+	// or not 中文 is on. Switching to the bilingual reading then only paints
+	// what is already cached instead of making the reader wait at the switch.
+	a.readEnsureZH()
 }
 
 // openReadingArticle opens one passage: the catalogue entry gives the title
@@ -468,7 +470,11 @@ func (a *App) readSeek(frac float32) {
 	a.readAudioPos = pos
 }
 
-// readEnsureZH translates the article's paragraphs once.
+// readEnsureZH translates the article one original paragraph at a time. The
+// translation layer splits a long paragraph into sentences internally, so the
+// result is complete without turning the reading page into one line per
+// sentence: each English paragraph still has its own Chinese paragraph below
+// it, exactly where the English one was.
 func (a *App) readEnsureZH() {
 	if a.readZHBusy || len(a.readParas) == 0 || len(a.readZH) >= len(a.readParas) {
 		return
@@ -480,7 +486,7 @@ func (a *App) readEnsureZH() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 		defer cancel()
-		zh := speecher.TranslateLines(ctx, paras)
+		zh := dictionary.TranslateLines(ctx, paras)
 		a.readZHCh <- readZHResult{gen: gen, zh: zh}
 	}()
 }
@@ -1296,9 +1302,11 @@ func (a *App) readFontSize() float32 {
 	return 16
 }
 
-// readPassage is the article itself, split into paragraphs. In the reading
-// mode each paragraph can have its Chinese translation below it; turning
-// 中文 on fetches and caches the translations once.
+// readPassage is the article itself, in the paragraph shape the lesson gives
+// it. Every word stays a click target: hovering washes it in the app accent
+// and turns the pointer into a hand, and only the click opens the lookup card.
+// In the bilingual reading each Chinese paragraph sits directly under the
+// English paragraph it belongs to, so the two read as one pair.
 func (a *App) readPassage(c *ui.Context, tk design.Palette, ink listenInk) {
 	fs := a.readFontSize()
 	box := card(c, tk).FillWidth().Padding(24).Gap(14)
@@ -1312,7 +1320,7 @@ func (a *App) readPassage(c *ui.Context, tk design.Palette, ink listenInk) {
 		for i, para := range a.readParas {
 			i, para := i, para
 			ui.Column(c).FillWidth().Gap(5).Children(func() {
-				a.englishLineLead(c, tk, para, fs, 400, tk.Text, "readw:"+itoa(i), 1.64)
+				a.englishLineClickLead(c, tk, para, fs, 400, tk.Text, "readw:"+itoa(i), 1.64)
 				if a.readShowZH && i < len(a.readZH) && a.readZH[i] != "" {
 					line := ui.Box(c).FillWidth().Padding(0, 2).Children(func() {
 						text(c, a.readZH[i], fs-3, 400, tk.Muted).LineHeight(1.55)

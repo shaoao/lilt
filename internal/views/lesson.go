@@ -572,8 +572,11 @@ func (a *App) clickWord(c *ui.Context, tk design.Palette, token, key string, e u
 }
 
 // clickHit hangs a lookup off a word that opens when the word is clicked.
-// In every other respect it follows hoverHit: the same screens can be
-// looked up in, the same one word stays marked, and the same card is drawn.
+// The word first takes a soft accent wash and the hand cursor, so it reads
+// as something to press before anything happens; the card itself stays
+// closed until the press. In every other respect it follows hoverHit: the
+// same screens can be looked up in, the same one word stays marked, and the
+// same card is drawn.
 func (a *App) clickHit(c *ui.Context, tk design.Palette, hit domain.Hit, key string, e ui.Element) ui.Element {
 	if a.sess == nil && !a.dictAll && !a.findOpen {
 		switch a.screen {
@@ -589,7 +592,16 @@ func (a *App) clickHit(c *ui.Context, tk design.Palette, hit domain.Hit, key str
 			return e
 		}
 	}
-	if a.lookupOn && a.lookupClick && a.lookupKey == key {
+	open := a.lookupOn && a.lookupClick && a.lookupKey == key
+	wash := ui.Transparent
+	if open {
+		wash = withAlpha(tk.Accent, 0.24)
+	} else if e.Hovered() {
+		wash = withAlpha(tk.Accent, 0.14)
+	}
+	e = e.Cursor(ui.CursorPointer).Radius(5).
+		Background(e.AnimateColor("word-wash", wash, design.Cross))
+	if open {
 		e = a.emphasize(e, tk)
 	}
 	if e.Clicked() {
@@ -729,6 +741,19 @@ func (a *App) lookupLayer(c *ui.Context, tk design.Palette) {
 		// A frame when the grace runs out, so a still pointer cannot leave
 		// the card on screen: a still pointer sends no events to notice it.
 		c.After(time.Until(a.lookupUntil) + time.Millisecond)
+
+		// A click-opened card is dismissed by pressing anywhere else on the
+		// page. The catcher is built only while such a card is up, and the
+		// card below is drawn after it, so the card itself stays clickable.
+		if a.lookupClick {
+			catch := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+				Key("lookup-catch")
+			if catch.Clicked() {
+				a.lookupOn, a.lookupClick = false, false
+				a.hoverKey, a.hoverSaid = "", ""
+				return
+			}
+		}
 
 		const width = 320.0
 		height := a.lookupH
