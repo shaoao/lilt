@@ -881,33 +881,43 @@ type App struct {
 	// 听力 extras: the imported articles and the online listening library
 	// live in the same player as the four NCE volumes, under virtual book
 	// numbers 5 and 6. listenAccent picks the online recording's accent.
-	listenAccent         string
-	listenImports        []listening.Imported
-	listenImportsReady   bool
-	listenImportOpen     bool
-	listenImportAt       time.Time
-	listenImportTitle    string
-	listenImportBody     string
-	listenImportErr      string
-	listenImportFocus    bool
-	listenImportScrolled bool
-	listenImportArm      string
-	listenImportArmAt    time.Time
-	listenOnlineLimit    int
-	listenOnline         []speecher.ListeningLesson
-	listenOnlineLoaded   bool
-	listenOnlineLoading  bool
-	listenOnlineErr      string
-	listenOnlineLevel    string
-	listenOnlineScroll   ui.ScrollState
-	listenOnlineCh       chan listenOnlineResult
-	listenQuiz           []speecher.Question
-	listenQuizOpen       bool
-	listenQuizAt         time.Time
-	listenQuizSel        []int
-	listenQuizChecked    bool
-	listenQuizCheckedAt  time.Time
-	listenQuizScroll     ui.ScrollState
+	listenAccent            string
+	listenAccentBusy        bool
+	listenAccentGen         int
+	listenAccentCh          chan listenAccentResult
+	listenImports           []listening.Imported
+	listenImportsReady      bool
+	listenImportOpen        bool
+	listenImportAt          time.Time
+	listenImportTitle       string
+	listenImportBody        string
+	listenImportErr         string
+	listenImportFocus       bool
+	listenImportScrolled    bool
+	listenImportArm         string
+	listenImportArmAt       time.Time
+	listenOnlineLimit       int
+	listenOnlineAll         map[string]bool
+	listenOnline            []speecher.ListeningLesson
+	listenOnlineLoaded      bool
+	listenOnlineLoading     bool
+	listenOnlineErr         string
+	listenOnlineLevel       string
+	listenOnlineScroll      ui.ScrollState
+	listenOnlineCh          chan listenOnlineResult
+	listenQuiz              []speecher.Question
+	listenQuizSel           []int
+	listenQuizChecked       bool
+	listenQuizCheckedAt     time.Time
+	listenPlayScroll        ui.ScrollState
+	listenFullScroll        ui.ScrollState
+	listenProgAnim          float32
+	listenProgAt            time.Time
+	listenImportAll         bool
+	listenImportOfflineAll  bool
+	listenOfflineImportsAll bool
+	listenImportCount       int
+	listenImportBytes       int64
 
 	// 阅读: its own little stack (0 shelf, 1 article) with a catalogue
 	// fetched once and cached, the open article, quiz answers, read-aloud
@@ -945,6 +955,10 @@ type App struct {
 	readZHGen         int
 	readZHCh          chan readZHResult
 	readAudioAccent   string
+	readAudioSpeed    float64
+	readSpeedOpen     bool
+	readSpeedAt       ui.Rect
+	readSpeedAt0      time.Time
 	readAudioBusy     bool
 	readAudioErr      string
 	readAudioPlayer   *audio.Player
@@ -962,6 +976,7 @@ type App struct {
 	readSpeakEnded    atomic.Bool
 	readSpeakScroll   ui.ScrollState
 	readShelfAt       time.Time
+	readShelfKey      string
 }
 
 // cachedFindWeb is one online answer kept for the sitting, with the shelf's
@@ -1027,12 +1042,30 @@ type readZHResult struct {
 	zh  []string
 }
 
-// readAudioLoaded is the article's natural recording arriving.
+// listenAccentResult is a recording fetched for the other accent while the
+// page keeps its subtitles and quiz in place.
+type listenAccentResult struct {
+	gen      int
+	accent   string
+	player   *audio.Player
+	duration time.Duration
+	pos      time.Duration
+	play     bool
+	err      string
+}
+
+// readAudioLoaded is the article's natural recording arriving. A swap
+// replaces the audio of the open page without rebuilding its text.
 type readAudioLoaded struct {
 	gen      int
 	player   *audio.Player
 	duration time.Duration
 	err      string
+	swap     bool
+	pos      time.Duration
+	play     bool
+	accent   string
+	prev     string
 }
 
 // readSpeakLoaded is one sentence of read-aloud speech arriving.
@@ -1059,6 +1092,7 @@ func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.S
 		onlineBookCh:    make(chan onlineBookResult, 1),
 		listenLoadCh:    make(chan listenLoaded, 4),
 		listenOnlineCh:  make(chan listenOnlineResult, 1),
+		listenAccentCh:  make(chan listenAccentResult, 1),
 		readCatalogCh:   make(chan readCatalogResult, 1),
 		readLessonCh:    make(chan readLessonResult, 1),
 		readZHCh:        make(chan readZHResult, 1),
@@ -1067,6 +1101,7 @@ func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.S
 		listenSpeed:     1,
 		listenAccent:    "gb",
 		readAudioAccent: "gb",
+		readAudioSpeed:  1,
 		readLevel:       "a1",
 		readFont:        0,
 		listenMode:      prog.Settings.ListenMode,
@@ -2259,6 +2294,11 @@ func (a *App) DebugShow(name string) {
 		a.debugLoadQuiz()
 		a.listenBook = listenBookOnline
 		a.listenView = 2
+	case "listen-full":
+		a.screen = ScreenListening
+		a.debugListenPlay()
+		a.listenText = listenTextAll
+		a.listenWordsOpen = false
 	case "listen-imports":
 		a.screen = ScreenListening
 		a.listenView = 1

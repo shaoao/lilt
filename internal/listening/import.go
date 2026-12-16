@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -16,8 +17,11 @@ import (
 
 // Imported is one article the learner brought into 听力: a title, the body
 // they pasted, the sentences it was cut into, and the Chinese line for each
-// sentence once it has been translated. It is kept beside the downloaded
-// lessons so it opens without the network next time.
+// sentence once it has been translated.
+//
+// Each article is kept as its own folder under 导入文章, with its text, its
+// translation file and its synthesised audio side by side, so the learner
+// can see and manage the files in 离线内容 and the folder stays readable.
 type Imported struct {
 	ID        string    `json:"id"`
 	Title     string    `json:"title"`
@@ -29,53 +33,132 @@ type Imported struct {
 
 var importMu sync.Mutex
 
-func importsPath() string {
+func importsRoot() string {
 	dir := CacheDir()
 	if dir == "" {
 		return ""
 	}
-	return filepath.Join(dir, "导入文章", "articles.json")
+	return filepath.Join(dir, "导入文章")
+}
+
+func validImportID(id string) bool {
+	if id == "" || id == "." || id == ".." {
+		return false
+	}
+	return !strings.ContainsAny(id, `/\`)
 }
 
 // Imports returns the learner's imported articles, newest first. A missing
-// file simply means none have been added yet.
+// folder simply means none have been added yet.
 func Imports() []Imported {
 	importMu.Lock()
 	defer importMu.Unlock()
-	return loadImports()
+	migrateLegacyLocked()
+	return loadAllLocked()
 }
 
-func loadImports() []Imported {
-	path := importsPath()
-	if path == "" {
-		return nil
+func migrateLegacyLocked() {
+	root := importsRoot()
+	if root == "" {
+		return
 	}
-	b, err := os.ReadFile(path)
+	legacy := filepath.Join(root, "articles.json")
+	b, err := os.ReadFile(legacy)
 	if err != nil || len(b) == 0 {
-		return nil
+		return
 	}
-	var out []Imported
-	if json.Unmarshal(b, &out) != nil {
-		return nil
+	var list []Imported
+	if json.Unmarshal(b, &list) != nil {
+		return
 	}
-	for i := range out {
-		if len(out[i].Sentences) == 0 && strings.TrimSpace(out[i].Body) != "" {
-			out[i].Sentences = speecher.SplitSentences(out[i].Body)
+	for _, it := range list {
+		if !validImportID(it.ID) {
+			continue
+		}
+		dir := filepath.Join(root, it.ID)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			continue
+		}
+		meta := it
+		meta.Chinese = nil
+		metaPath := filepath.Join(dir, "article.json")
+		if _, err := os.Stat(metaPath); os.IsNotExist(err) {
+			writeJSONFile(metaPath, meta)
+		}
+		if len(it.Chinese) > 0 {
+			zhPath := filepath.Join(dir, "zh.json")
+			if _, err := os.Stat(zhPath); os.IsNotExist(err) {
+				writeJSONFile(zhPath, it.Chinese)
+			}
+		}
+		oldAudio := filepath.Join(root, it.ID+".mp3")
+		if _, err := os.Stat(oldAudio); err == nil {
+			newAudio := filepath.Join(dir, "audio.mp3")
+			if _, err := os.Stat(newAudio); os.IsNotExist(err) {
+				_ = os.Rename(oldAudio, newAudio)
+			}
 		}
 	}
+	_ = os.Remove(legacy)
+}
+
+func loadAllLocked() []Imported {
+	root := importsRoot()
+	if root == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	out := make([]Imported, 0, len(entries))
+	for _, e := range entries {
+		if !e.IsDir() || !validImportID(e.Name()) {
+			continue
+		}
+		it, ok := loadOneLocked(e.Name())
+		if ok {
+			out = append(out, it)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].CreatedAt.After(out[j].CreatedAt)
+	})
 	return out
 }
 
-func saveImports(list []Imported) error {
-	path := importsPath()
-	if path == "" {
-		return errors.New("没有听力缓存目录")
+func loadOneLocked(id string) (Imported, bool) {
+	dir := filepath.Join(importsRoot(), id)
+	b, err := os.ReadFile(filepath.Join(dir, "article.json"))
+	if err != nil || len(b) == 0 {
+		return Imported{}, false
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	var it Imported
+	if json.Unmarshal(b, &it) != nil {
+		return Imported{}, false
+	}
+	if it.ID == "" {
+		it.ID = id
+	}
+	it.Chinese = nil
+	if b, err := os.ReadFile(filepath.Join(dir, "zh.json")); err == nil && len(b) > 0 {
+		var zh []string
+		if json.Unmarshal(b, &zh) == nil {
+			it.Chinese = zh
+		}
+	}
+	if len(it.Sentences) == 0 && strings.TrimSpace(it.Body) != "" {
+		it.Sentences = speecher.SplitSentences(it.Body)
+	}
+	return it, true
+}
+
+func writeJSONFile(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
 		return err
 	}
-	b, err := json.Marshal(list)
-	if err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	tmp := path + ".tmp"
@@ -118,60 +201,121 @@ func AddImport(title, body string) (Imported, error) {
 	if r := []rune(title); len(r) > 56 {
 		title = string(r[:56]) + "…"
 	}
+	root := importsRoot()
+	if root == "" {
+		return Imported{}, errors.New("没有听力数据目录")
+	}
 	now := time.Now()
 	sum := sha1.Sum([]byte(now.Format(time.RFC3339Nano) + "\x00" + body))
+	id := hex.EncodeToString(sum[:8])
 	it := Imported{
-		ID:        hex.EncodeToString(sum[:8]),
+		ID:        id,
 		Title:     title,
 		Body:      body,
 		Sentences: sentences,
 		Chinese:   make([]string, len(sentences)),
 		CreatedAt: now,
 	}
-	importMu.Lock()
-	defer importMu.Unlock()
-	list := loadImports()
-	list = append([]Imported{it}, list...)
-	if err := saveImports(list); err != nil {
+	dir := filepath.Join(root, id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return Imported{}, err
+	}
+	meta := it
+	meta.Chinese = nil
+	if err := writeJSONFile(filepath.Join(dir, "article.json"), meta); err != nil {
 		return Imported{}, err
 	}
 	return it, nil
 }
 
-// SaveImportTranslations stores the Chinese lines for an imported article.
+// SaveImportTranslations stores the Chinese lines for an imported article
+// in its own zh.json file beside the article.
 func SaveImportTranslations(id string, zh []string) (Imported, error) {
 	importMu.Lock()
 	defer importMu.Unlock()
-	list := loadImports()
-	for i := range list {
-		if list[i].ID != id {
-			continue
-		}
-		list[i].Chinese = zh
-		if err := saveImports(list); err != nil {
-			return Imported{}, err
-		}
-		return list[i], nil
+	if !validImportID(id) {
+		return Imported{}, errors.New("没有这篇文章")
 	}
-	return Imported{}, errors.New("没有这篇文章")
+	dir := filepath.Join(importsRoot(), id)
+	if _, err := os.Stat(filepath.Join(dir, "article.json")); err != nil {
+		return Imported{}, errors.New("没有这篇文章")
+	}
+	if err := writeJSONFile(filepath.Join(dir, "zh.json"), zh); err != nil {
+		return Imported{}, err
+	}
+	it, ok := loadOneLocked(id)
+	if !ok {
+		return Imported{}, errors.New("没有这篇文章")
+	}
+	return it, nil
 }
 
-// DeleteImport removes one imported article from the list.
+// DeleteImport removes one imported article and every file it owns.
 func DeleteImport(id string) error {
 	importMu.Lock()
 	defer importMu.Unlock()
-	list := loadImports()
-	out := list[:0]
-	found := false
-	for _, it := range list {
-		if it.ID == id {
-			found = true
-			continue
-		}
-		out = append(out, it)
-	}
-	if !found {
+	if !validImportID(id) {
 		return nil
 	}
-	return saveImports(out)
+	root := importsRoot()
+	if root == "" {
+		return nil
+	}
+	if err := os.RemoveAll(filepath.Join(root, id)); err != nil {
+		return err
+	}
+	_ = os.Remove(filepath.Join(root, id+".mp3"))
+	return nil
+}
+
+// ImportDir is the folder that holds one imported article's files.
+func ImportDir(id string) string {
+	root := importsRoot()
+	if root == "" || !validImportID(id) {
+		return ""
+	}
+	return filepath.Join(root, id)
+}
+
+// ImportAudioPath is where an imported article's joined speech lives.
+func ImportAudioPath(id string) string {
+	dir := ImportDir(id)
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "audio.mp3")
+}
+
+// ImportSize reports how many bytes one imported article takes on disk:
+// its text, translation file and synthesised audio.
+func ImportSize(id string) int64 {
+	dir := ImportDir(id)
+	if dir == "" {
+		return 0
+	}
+	var total int64
+	_ = filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if info, err := d.Info(); err == nil {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
+}
+
+// ImportStats reports how many imported articles are kept and how much
+// room all of them take, for 离线内容's summary.
+func ImportStats() (count int, bytes int64) {
+	importMu.Lock()
+	defer importMu.Unlock()
+	migrateLegacyLocked()
+	list := loadAllLocked()
+	for _, it := range list {
+		count++
+		bytes += ImportSize(it.ID)
+	}
+	return count, bytes
 }

@@ -1,9 +1,8 @@
 package speecher
 
 import (
+	"bytes"
 	"context"
-	"crypto/sha1"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,9 +18,11 @@ import (
 )
 
 // speecher talks to speecher.org, the public library the listening and
-// reading pages draw from. Every answer is cached under the app's own
-// listening folder, so an article or a recording fetched once opens without
-// the network afterwards.
+// reading pages draw from. Online content is read through the network and
+// kept only in memory for a short while: nothing from the site is written
+// into the learner's folders, so the disk does not grow as pages are
+// browsed. The only persistent listening audio is the one an imported
+// article synthesises, which lives in the learner's own listening folder.
 //
 // The site is a plain PHP application: pages carry their catalogues as
 // `window.LN_LESSONS = [...]`, lessons answer as JSON from `action=lesson`,
@@ -31,6 +32,15 @@ const (
 	baseURL   = "https://speecher.org/index.php"
 	siteURL   = "https://speecher.org"
 	userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Lilt/1.0"
+
+	catalogTTL   = 10 * time.Minute
+	lessonTTL    = 15 * time.Minute
+	dataTTL      = 10 * time.Minute
+	ttsTTL       = 20 * time.Minute
+	translateTTL = 30 * time.Minute
+	dataLimit    = 32 << 20
+	lessonLimit  = 80
+	transLimit   = 4000
 )
 
 var client = &http.Client{
@@ -54,31 +64,43 @@ var (
 	cacheDir string
 )
 
-// SetCacheDir names the folder the fetched pages, recordings and speech are
-// kept in. It is set once at start beside the learner's other data.
+// SetCacheDir names the folder the app keeps its listening data in. Online
+// content is no longer cached on disk, so the folder's old speecher cache is
+// swept away here and only the in-memory copies remain.
 func SetCacheDir(dir string) {
 	dirMu.Lock()
 	cacheDir = dir
 	dirMu.Unlock()
-	catMu.Lock()
-	listCat = nil
-	readCat = nil
-	catMu.Unlock()
+	resetMemory()
+	if dir != "" {
+		_ = os.RemoveAll(filepath.Join(dir, "speecher"))
+	}
 }
 
-// CacheDir is the folder this package writes to.
+// CacheDir is the folder this package's host keeps its listening data in.
 func CacheDir() string {
 	dirMu.RLock()
 	defer dirMu.RUnlock()
 	return cacheDir
 }
 
-func subPath(parts ...string) string {
-	dir := CacheDir()
-	if dir == "" {
-		return ""
-	}
-	return filepath.Join(append([]string{dir, "speecher"}, parts...)...)
+// resetMemory drops every short-lived copy, so a test or a new data folder
+// starts from a clean page.
+func resetMemory() {
+	catMu.Lock()
+	listCat, listCatAt = nil, time.Time{}
+	readCat, readCatAt = nil, time.Time{}
+	catMu.Unlock()
+	lessonMu.Lock()
+	lessonMap = map[string]lessonEntry{}
+	lessonMu.Unlock()
+	transMu.Lock()
+	transCache = map[string]transEntry{}
+	transMu.Unlock()
+	dataMu.Lock()
+	dataCache = map[string]dataEntry{}
+	dataBytes = 0
+	dataMu.Unlock()
 }
 
 // ListeningLesson is one entry on the listening shelf, as the page embeds
@@ -149,32 +171,48 @@ func (c *ReadingCatalog) Segments(slug, accent string) int {
 }
 
 var (
-	catMu     sync.Mutex
-	listCat   []ListeningLesson
-	readCat   *ReadingCatalog
-	lessonMu  sync.Mutex
-	lessonMap = map[string]Lesson{}
+	catMu      sync.Mutex
+	listCat    []ListeningLesson
+	listCatAt  time.Time
+	readCat    *ReadingCatalog
+	readCatAt  time.Time
+	lessonMu   sync.Mutex
+	lessonMap  = map[string]lessonEntry{}
+	transMu    sync.Mutex
+	transCache = map[string]transEntry{}
+	dataMu     sync.Mutex
+	dataCache  = map[string]dataEntry{}
+	dataBytes  int64
 )
 
-// ListeningLessons returns the listening library's catalogue. It reads the
-// cached copy first and only fetches the page when there is none.
+type lessonEntry struct {
+	l  Lesson
+	at time.Time
+}
+
+type transEntry struct {
+	zh string
+	at time.Time
+}
+
+type dataEntry struct {
+	data []byte
+	at   time.Time
+	last time.Time
+}
+
+// ListeningCatalog returns the listening library's catalogue, kept in
+// memory for a few minutes so flipping pages does not refetch it.
 func ListeningCatalog(ctx context.Context) ([]ListeningLesson, error) {
 	catMu.Lock()
-	if listCat != nil {
+	if listCat != nil && time.Since(listCatAt) < catalogTTL {
 		out := listCat
 		catMu.Unlock()
 		return out, nil
 	}
 	catMu.Unlock()
 
-	path := subPath("listening.json")
-	if out := readListeningCache(path); out != nil {
-		catMu.Lock()
-		listCat = out
-		catMu.Unlock()
-		return out, nil
-	}
-	body, err := getBytes(ctx, siteURL+"/zh/english/listening", nil)
+	body, err := fetchBytes(ctx, siteURL+"/zh/english/listening", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -189,44 +227,26 @@ func ListeningCatalog(ctx context.Context) ([]ListeningLesson, error) {
 	if len(out) == 0 {
 		return nil, errors.New("听力目录是空的")
 	}
-	writeJSON(path, out)
 	catMu.Lock()
-	listCat = out
+	listCat, listCatAt = out, time.Now()
 	catMu.Unlock()
 	return out, nil
 }
 
-func readListeningCache(path string) []ListeningLesson {
-	b, err := os.ReadFile(path)
-	if err != nil || len(b) == 0 {
-		return nil
-	}
-	var out []ListeningLesson
-	if json.Unmarshal(b, &out) != nil || len(out) == 0 {
-		return nil
-	}
-	return out
-}
-
-// ReadingCatalog returns the reading library's catalogue together with the
-// clip counts. Like the listening catalogue it is cached to disk.
+// ReadingLibrary returns the reading library's catalogue together with the
+// clip counts. The page embeds 880 entries, but 180 of them are course
+// lessons without a comprehension question; the site itself shows the 700
+// articles that have questions, and so does Lilt.
 func ReadingLibrary(ctx context.Context) (*ReadingCatalog, error) {
 	catMu.Lock()
-	if readCat != nil {
+	if readCat != nil && time.Since(readCatAt) < catalogTTL {
 		out := readCat
 		catMu.Unlock()
 		return out, nil
 	}
 	catMu.Unlock()
 
-	path := subPath("reading.json")
-	if out := readReadingCache(path); out != nil {
-		catMu.Lock()
-		readCat = out
-		catMu.Unlock()
-		return out, nil
-	}
-	body, err := getBytes(ctx, siteURL+"/zh/english/reading", nil)
+	body, err := fetchBytes(ctx, siteURL+"/zh/english/reading", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -239,10 +259,17 @@ func ReadingLibrary(ctx context.Context) (*ReadingCatalog, error) {
 	if err := json.Unmarshal([]byte(raw), &lessons); err != nil {
 		return nil, fmt.Errorf("阅读目录解析失败: %w", err)
 	}
-	if len(lessons) == 0 {
+	kept := make([]ReadingLesson, 0, len(lessons))
+	for _, l := range lessons {
+		if l.Questions <= 0 || strings.TrimSpace(l.Slug) == "" {
+			continue
+		}
+		kept = append(kept, l)
+	}
+	if len(kept) == 0 {
 		return nil, errors.New("阅读目录是空的")
 	}
-	out := &ReadingCatalog{Lessons: lessons}
+	out := &ReadingCatalog{Lessons: kept}
 	if raw, ok := grabJSON(page, "RD_AUDIO"); ok {
 		_ = json.Unmarshal([]byte(raw), &out.Audio)
 	}
@@ -252,51 +279,28 @@ func ReadingLibrary(ctx context.Context) (*ReadingCatalog, error) {
 	if raw, ok := grabJSON(page, "RD_ACCENTS"); ok {
 		_ = json.Unmarshal([]byte(raw), &out.Accents)
 	}
-	writeJSON(path, out)
 	catMu.Lock()
-	readCat = out
+	readCat, readCatAt = out, time.Now()
 	catMu.Unlock()
 	return out, nil
 }
 
-func readReadingCache(path string) *ReadingCatalog {
-	b, err := os.ReadFile(path)
-	if err != nil || len(b) == 0 {
-		return nil
-	}
-	var out ReadingCatalog
-	if json.Unmarshal(b, &out) != nil || len(out.Lessons) == 0 {
-		return nil
-	}
-	return &out
-}
-
-// Lesson fetches one lesson's body and questions, cached by slug. The
-// listening and reading pages share this endpoint.
+// FetchLesson fetches one lesson's body and questions, remembered in
+// memory by slug for a few minutes. Nothing is written to disk.
 func FetchLesson(ctx context.Context, slug string) (Lesson, error) {
 	slug = strings.TrimSpace(slug)
 	if slug == "" {
 		return Lesson{}, errors.New("没有文章")
 	}
 	lessonMu.Lock()
-	if l, ok := lessonMap[slug]; ok {
+	if e, ok := lessonMap[slug]; ok && time.Since(e.at) < lessonTTL {
 		lessonMu.Unlock()
-		return l, nil
+		return e.l, nil
 	}
 	lessonMu.Unlock()
 
-	path := subPath("lessons", slug+".json")
-	if b, err := os.ReadFile(path); err == nil && len(b) > 0 {
-		var l Lesson
-		if json.Unmarshal(b, &l) == nil && l.Slug != "" {
-			lessonMu.Lock()
-			lessonMap[slug] = l
-			lessonMu.Unlock()
-			return l, nil
-		}
-	}
 	u := baseURL + "?action=lesson&slug=" + url.QueryEscape(slug) + "&lang=en"
-	body, err := getBytes(ctx, u, nil)
+	body, err := fetchBytes(ctx, u, nil)
 	if err != nil {
 		return Lesson{}, err
 	}
@@ -310,43 +314,59 @@ func FetchLesson(ctx context.Context, slug string) (Lesson, error) {
 	if strings.TrimSpace(l.Body) == "" {
 		return Lesson{}, errors.New("这篇文章还没有正文")
 	}
-	writeJSON(path, l)
-	lessonMu.Lock()
-	lessonMap[slug] = l
-	lessonMu.Unlock()
+	storeLesson(slug, l)
 	return l, nil
 }
 
-// EnsureListeningAudio returns a listening lesson's recording on disk,
-// fetching it for the chosen accent (gb or us) once.
-func EnsureListeningAudio(ctx context.Context, slug, accent string, on func(done, total int64)) (string, error) {
-	accent = normAccent(accent)
-	path := subPath("audio", slug+"-"+accent+".mp3")
-	if path == "" {
-		return "", errors.New("没有听力缓存目录")
+func storeLesson(slug string, l Lesson) {
+	lessonMu.Lock()
+	defer lessonMu.Unlock()
+	if len(lessonMap) >= lessonLimit {
+		var oldestKey string
+		var oldest time.Time
+		for k, e := range lessonMap {
+			if oldestKey == "" || e.at.Before(oldest) {
+				oldestKey, oldest = k, e.at
+			}
+		}
+		delete(lessonMap, oldestKey)
 	}
-	if st, err := os.Stat(path); err == nil && st.Size() > 0 {
-		return path, nil
+	lessonMap[slug] = lessonEntry{l: l, at: time.Now()}
+}
+
+// ListeningAudioData fetches one listening lesson's recording into memory.
+// A short in-memory cache keeps switching accents fast without keeping a
+// copy on disk.
+func ListeningAudioData(ctx context.Context, slug, accent string, on func(done, total int64)) ([]byte, error) {
+	accent = normAccent(accent)
+	key := "listen\x00" + slug + "\x00" + accent
+	if data, ok := cachedData(key, dataTTL); ok {
+		if on != nil {
+			on(int64(len(data)), int64(len(data)))
+		}
+		return data, nil
 	}
 	u := baseURL + "?action=lesson_audio&lang=en&slug=" + url.QueryEscape(slug) +
 		"&kind=passage&i=0&j=0&accent=" + accent
-	if err := downloadTo(ctx, u, path, on); err != nil {
-		return "", err
+	data, err := fetchBytes(ctx, u, on)
+	if err != nil {
+		return nil, err
 	}
-	return path, nil
+	cacheData(key, data)
+	return data, nil
 }
 
-// EnsureReadingAudio returns a reading article's recording on disk. Most
-// articles are one clip; a dialogue may arrive as several, which are
-// joined into one mp3 so the player sees one recording.
-func EnsureReadingAudio(ctx context.Context, slug, accent string, on func(done, total int64)) (string, error) {
+// ReadingAudioData fetches a reading article's recording into memory. Most
+// articles are one clip; a dialogue may arrive as several, which are joined
+// into one mp3 so the player sees one continuous recording.
+func ReadingAudioData(ctx context.Context, slug, accent string, on func(done, total int64)) ([]byte, error) {
 	accent = normAccent(accent)
-	path := subPath("reading", slug+"-"+accent+".mp3")
-	if path == "" {
-		return "", errors.New("没有阅读缓存目录")
-	}
-	if st, err := os.Stat(path); err == nil && st.Size() > 0 {
-		return path, nil
+	key := "read\x00" + slug + "\x00" + accent
+	if data, ok := cachedData(key, dataTTL); ok {
+		if on != nil {
+			on(int64(len(data)), int64(len(data)))
+		}
+		return data, nil
 	}
 	segs := 1
 	if cat, err := ReadingLibrary(ctx); err == nil && cat != nil {
@@ -355,89 +375,73 @@ func EnsureReadingAudio(ctx context.Context, slug, accent string, on func(done, 
 	if segs <= 0 {
 		segs = 1
 	}
-	tmp := path + ".tmp"
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return "", err
-	}
-	f, err := os.Create(tmp)
-	if err != nil {
-		return "", err
-	}
-	var done int64
-	fail := func(e error) (string, error) {
-		_ = f.Close()
-		_ = os.Remove(tmp)
-		return "", e
-	}
+	var out bytes.Buffer
+	var got int64
 	for i := 0; i < segs; i++ {
 		if err := ctx.Err(); err != nil {
-			return fail(err)
+			return nil, err
 		}
 		u := baseURL + "?action=reading_audio&slug=" + url.QueryEscape(slug) +
 			"&lang=en&i=" + itoa(i) + "&accent=" + accent
-		seg, err := getBytes(ctx, u, func(n int64) {
-			done += n
+		seg, err := fetchBytes(ctx, u, func(done, total int64) {
 			if on != nil {
-				on(done, 0)
+				on(got+done, 0)
 			}
 		})
 		if err != nil {
-			if i > 0 && len(seg) == 0 {
+			if i > 0 {
 				break
 			}
-			return fail(err)
+			return nil, err
 		}
 		if len(seg) == 0 {
 			if i > 0 {
 				break
 			}
-			return fail(errors.New("阅读音频是空的"))
+			return nil, errors.New("阅读音频是空的")
 		}
 		seg = trimID3(seg)
-		if _, err := f.Write(seg); err != nil {
-			return fail(err)
+		out.Write(seg)
+		got += int64(len(seg))
+		if on != nil {
+			on(got, 0)
 		}
 	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return "", err
+	if out.Len() == 0 {
+		return nil, errors.New("阅读音频是空的")
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return "", err
-	}
-	return path, nil
+	data := out.Bytes()
+	cacheData(key, data)
+	return data, nil
 }
 
-// EnsureTTS turns text into speech with speecher's own TTS endpoint and
-// returns the mp3 on disk. Each piece is cached by its text and voice, so
-// replaying a sentence is instant and offline.
-func EnsureTTS(ctx context.Context, text, voice string) (string, error) {
+// TTSAudioData turns text into speech with speecher's own TTS endpoint.
+// The mp3 bytes are kept in memory for a while by text and voice, so
+// repeating a sentence or reopening a line is instant; nothing is saved to
+// the app's cache folder.
+func TTSAudioData(ctx context.Context, text, voice string) ([]byte, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return "", errors.New("没有要朗读的文字")
+		return nil, errors.New("没有要朗读的文字")
 	}
 	voice = normVoice(voice)
-	sum := sha1.Sum([]byte(voice + "\x00" + text))
-	name := hex.EncodeToString(sum[:]) + ".mp3"
-	path := subPath("tts", name)
-	if path == "" {
-		return "", errors.New("没有语音缓存目录")
-	}
-	if st, err := os.Stat(path); err == nil && st.Size() > 0 {
-		return path, nil
+	key := "tts\x00" + voice + "\x00" + text
+	if data, ok := cachedData(key, ttsTTL); ok {
+		return data, nil
 	}
 	u := baseURL + "?action=tts&text=" + url.QueryEscape(text) + "&tl=" + url.QueryEscape(voice)
-	if err := downloadTo(ctx, u, path, nil); err != nil {
-		return "", err
+	data, err := fetchBytes(ctx, u, nil)
+	if err != nil {
+		return nil, err
 	}
-	return path, nil
+	cacheData(key, data)
+	return data, nil
 }
 
-// JoinMP3 appends several mp3 files into one, dropping any ID3 tags so the
-// result decodes as a single continuous recording. It returns the path of
-// the joined file, which is written atomically.
-func JoinMP3(dst string, parts []string) error {
+// WriteJoinedMP3 appends several mp3 byte clips into one file, dropping
+// ID3 tags so the result decodes as a single recording. It is how an
+// imported article's sentence speech becomes one saved audio file.
+func WriteJoinedMP3(dst string, parts [][]byte) error {
 	if len(parts) == 0 {
 		return errors.New("没有要合并的音频")
 	}
@@ -450,13 +454,8 @@ func JoinMP3(dst string, parts []string) error {
 		return err
 	}
 	for _, p := range parts {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			_ = f.Close()
-			_ = os.Remove(tmp)
-			return err
-		}
-		if _, err := f.Write(trimID3(b)); err != nil {
+		b := trimID3(p)
+		if _, err := f.Write(b); err != nil {
 			_ = f.Close()
 			_ = os.Remove(tmp)
 			return err
@@ -489,25 +488,23 @@ func trimID3(b []byte) []byte {
 }
 
 // Translate asks speecher for a Chinese rendering of one English sentence.
-// The answer is cached by text, because subtitles ask for the same line
-// every time a lesson opens.
+// The answer is remembered in memory for a while, because subtitles ask
+// for the same line every time a lesson opens.
 func Translate(ctx context.Context, text string) (string, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return "", nil
 	}
-	sum := sha1.Sum([]byte("zh\x00" + text))
-	path := subPath("translate", hex.EncodeToString(sum[:])+".json")
-	if b, err := os.ReadFile(path); err == nil && len(b) > 0 {
-		var out struct {
-			Translation string `json:"translation"`
-		}
-		if json.Unmarshal(b, &out) == nil && out.Translation != "" {
-			return out.Translation, nil
-		}
+	transMu.Lock()
+	if e, ok := transCache[text]; ok && time.Since(e.at) < translateTTL {
+		zh := e.zh
+		transMu.Unlock()
+		return zh, nil
 	}
+	transMu.Unlock()
+
 	u := baseURL + "?action=translate&sl=en&tl=zh&q=" + url.QueryEscape(text)
-	body, err := getBytes(ctx, u, nil)
+	body, err := fetchBytes(ctx, u, nil)
 	if err != nil {
 		return "", err
 	}
@@ -520,7 +517,19 @@ func Translate(ctx context.Context, text string) (string, error) {
 	if out.Translation == "" {
 		return "", errors.New("没有译文")
 	}
-	writeJSON(path, out)
+	transMu.Lock()
+	if len(transCache) >= transLimit {
+		var oldestKey string
+		var oldest time.Time
+		for k, e := range transCache {
+			if oldestKey == "" || e.at.Before(oldest) {
+				oldestKey, oldest = k, e.at
+			}
+		}
+		delete(transCache, oldestKey)
+	}
+	transCache[text] = transEntry{zh: out.Translation, at: time.Now()}
+	transMu.Unlock()
 	return out.Translation, nil
 }
 
@@ -577,7 +586,54 @@ func normVoice(v string) string {
 	return "en-us"
 }
 
-func getBytes(ctx context.Context, rawurl string, onChunk func(int64)) ([]byte, error) {
+func cachedData(key string, ttl time.Duration) ([]byte, bool) {
+	dataMu.Lock()
+	defer dataMu.Unlock()
+	e, ok := dataCache[key]
+	if !ok {
+		return nil, false
+	}
+	if time.Since(e.at) >= ttl {
+		delete(dataCache, key)
+		dataBytes -= int64(len(e.data))
+		return nil, false
+	}
+	e.last = time.Now()
+	dataCache[key] = e
+	return e.data, true
+}
+
+func cacheData(key string, data []byte) {
+	if len(data) == 0 || len(data) > dataLimit {
+		return
+	}
+	dataMu.Lock()
+	defer dataMu.Unlock()
+	if old, ok := dataCache[key]; ok {
+		dataBytes -= int64(len(old.data))
+	}
+	dataCache[key] = dataEntry{data: data, at: time.Now(), last: time.Now()}
+	dataBytes += int64(len(data))
+	for dataBytes > dataLimit && len(dataCache) > 1 {
+		var oldestKey string
+		var oldest time.Time
+		for k, e := range dataCache {
+			if k == key {
+				continue
+			}
+			if oldestKey == "" || e.last.Before(oldest) {
+				oldestKey, oldest = k, e.last
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		dataBytes -= int64(len(dataCache[oldestKey].data))
+		delete(dataCache, oldestKey)
+	}
+}
+
+func fetchBytes(ctx context.Context, rawurl string, on func(done, total int64)) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawurl, nil)
 	if err != nil {
 		return nil, err
@@ -592,16 +648,22 @@ func getBytes(ctx context.Context, rawurl string, onChunk func(int64)) ([]byte, 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("speecher 返回 %d", resp.StatusCode)
 	}
-	if onChunk == nil {
-		return io.ReadAll(resp.Body)
+	total := resp.ContentLength
+	if on != nil {
+		on(0, total)
 	}
-	var out []byte
+	var out bytes.Buffer
+	if total > 0 && total < 64<<20 {
+		out.Grow(int(total))
+	}
 	buf := make([]byte, 32*1024)
 	for {
 		n, rerr := resp.Body.Read(buf)
 		if n > 0 {
-			out = append(out, buf[:n]...)
-			onChunk(int64(n))
+			out.Write(buf[:n])
+			if on != nil {
+				on(int64(out.Len()), total)
+			}
 		}
 		if rerr == io.EOF {
 			break
@@ -610,88 +672,10 @@ func getBytes(ctx context.Context, rawurl string, onChunk func(int64)) ([]byte, 
 			return nil, rerr
 		}
 	}
-	return out, nil
-}
-
-func downloadTo(ctx context.Context, rawurl, path string, on func(done, total int64)) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawurl, nil)
-	if err != nil {
-		return err
+	if out.Len() == 0 {
+		return nil, errors.New("speecher 返回了空内容")
 	}
-	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set("Accept-Encoding", "identity")
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("speecher 返回 %d", resp.StatusCode)
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	f, err := os.Create(tmp)
-	if err != nil {
-		return err
-	}
-	total := resp.ContentLength
-	var done int64
-	buf := make([]byte, 64*1024)
-	for {
-		n, rerr := resp.Body.Read(buf)
-		if n > 0 {
-			if _, werr := f.Write(buf[:n]); werr != nil {
-				_ = f.Close()
-				_ = os.Remove(tmp)
-				return werr
-			}
-			done += int64(n)
-			if on != nil {
-				on(done, total)
-			}
-		}
-		if rerr == io.EOF {
-			break
-		}
-		if rerr != nil {
-			_ = f.Close()
-			_ = os.Remove(tmp)
-			return rerr
-		}
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if done == 0 {
-		_ = os.Remove(tmp)
-		return errors.New("音频是空的")
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
-}
-
-func writeJSON(path string, v any) {
-	if path == "" {
-		return
-	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		return
-	}
-	_ = os.Rename(tmp, path)
+	return out.Bytes(), nil
 }
 
 // grabJSON pulls a JavaScript assignment of an array, object, string or

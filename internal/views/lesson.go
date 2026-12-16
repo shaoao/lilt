@@ -566,8 +566,22 @@ func (a *App) hoverHit(c *ui.Context, tk design.Palette, hit domain.Hit, key str
 	// listening player while its subtitles are readable. A blurred line is
 	// practice at hearing, not reading, so it is not a target.
 	if a.sess == nil && !a.dictAll && !a.findOpen {
-		if a.screen != ScreenListening || !a.Prog.Settings.ListenLookup ||
-			a.listenText == listenTextBlur {
+		switch a.screen {
+		case ScreenListening:
+			// A blurred line is practice at hearing, not reading. The whole
+			// article view is plain prose with every word a target, whether
+			// or not the graded word colours are switched on.
+			if a.listenText == listenTextBlur {
+				return e
+			}
+			if a.listenText != listenTextAll && !a.Prog.Settings.ListenLookup {
+				return e
+			}
+		case ScreenReading:
+			if a.readView != 1 || !a.readLessonLoaded {
+				return e
+			}
+		default:
 			return e
 		}
 	}
@@ -618,7 +632,8 @@ func (a *App) lookupLayer(c *ui.Context, tk design.Palette) {
 		if !a.lookupOn || a.lookupHit.Word.EN == "" {
 			return
 		}
-		if a.sess == nil && !a.dictAll && !a.findOpen && a.screen != ScreenListening {
+		if a.sess == nil && !a.dictAll && !a.findOpen && a.screen != ScreenListening &&
+			!(a.screen == ScreenReading && a.readView == 1) {
 			a.lookupOn = false
 			a.hoverKey, a.hoverSaid = "", ""
 			return
@@ -745,6 +760,28 @@ func (a *App) lookupCard(c *ui.Context, tk design.Palette, hit domain.Hit) {
 // two words that each mean something else.
 func (a *App) englishLine(c *ui.Context, tk design.Palette, s string, size float32, weight int, col ui.Color, key string) ui.Element {
 	return a.englishLineAt(c, tk, s, size, weight, col, key, true)
+}
+
+// englishLineLead is englishLine with a chosen line height, for long
+// paragraphs of prose where the measure of the lines is part of the reading.
+func (a *App) englishLineLead(c *ui.Context, tk design.Palette, s string, size float32, weight int, col ui.Color, key string, leading float32) ui.Element {
+	row := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Start).AlignContent(ui.Start).Gap(size * 0.28)
+	row.Children(func() {
+		fields := strings.Fields(s)
+		for i := 0; i < len(fields); {
+			if n, hit, ok := domain.ResolvePhrase(fields[i:]); ok {
+				span := strings.Join(fields[i:i+n], " ")
+				w := text(c, span, size, weight, col).LineHeight(leading)
+				a.hoverHit(c, tk, hit, key+":"+itoa(i), w)
+				i += n
+				continue
+			}
+			w := text(c, fields[i], size, weight, col).LineHeight(leading)
+			a.hoverWord(c, tk, fields[i], key+":"+itoa(i), w)
+			i++
+		}
+	})
+	return row
 }
 
 // englishLineOne is the same line cut to a single row, for a list where a

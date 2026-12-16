@@ -94,6 +94,11 @@ type Settings struct {
 	// the order of LevelNames. Zero shows every level, which is where a
 	// learner starts.
 	ListenOffLevels uint8 `json:"listen_off_levels,omitempty"`
+	// ListenHeard and ListenDone remember the online listening lessons the
+	// learner has opened and finished the quiz for, keyed by slug, so the
+	// shelf can show per-level progress like the site does.
+	ListenHeard map[string]bool `json:"listen_heard,omitempty"`
+	ListenDone  map[string]bool `json:"listen_done,omitempty"`
 	// TypingMode is 0 for words, 1 for sentences, 2 for dictation: what the
 	// typing app asks for when a round starts.
 	TypingMode int `json:"typing_mode,omitempty"`

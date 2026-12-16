@@ -48,20 +48,35 @@ func TestGrabJSONBalanced(t *testing.T) {
 	}
 }
 
-func TestTrimID3AndJoinMP3(t *testing.T) {
+func TestTrimID3AndWriteJoinedMP3(t *testing.T) {
 	dir := t.TempDir()
 	setTestDir(t, dir)
-	a := filepath.Join(dir, "a.mp3")
-	b := filepath.Join(dir, "b.mp3")
-	_ = os.WriteFile(a, []byte("ID3\x04\x00\x00\x00\x00\x00\x02xxMP3A"), 0o644)
-	_ = os.WriteFile(b, []byte("MP3B"), 0o644)
 	dst := filepath.Join(dir, "out.mp3")
-	if err := JoinMP3(dst, []string{a, b}); err != nil {
+	parts := [][]byte{
+		[]byte("ID3\x04\x00\x00\x00\x00\x00\x02xxMP3A"),
+		[]byte("MP3B"),
+	}
+	if err := WriteJoinedMP3(dst, parts); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(dst)
 	if string(got) != "MP3AMP3B" {
 		t.Fatalf("joined = %q", got)
+	}
+}
+
+func TestSetCacheDirClearsOldDiskCache(t *testing.T) {
+	dir := t.TempDir()
+	old := filepath.Join(dir, "speecher")
+	if err := os.MkdirAll(old, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(old, "old.bin"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	setTestDir(t, dir)
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatalf("old speecher cache folder should be removed, err=%v", err)
 	}
 }
 
@@ -85,8 +100,19 @@ func TestLiveCatalogAndTranslate(t *testing.T) {
 		t.Fatalf("listening catalogue: %d %v", len(list), err)
 	}
 	cat, err := ReadingLibrary(ctx)
-	if err != nil || len(cat.Lessons) < 100 {
-		t.Fatalf("reading catalogue: %v %v", cat, err)
+	if err != nil || len(cat.Lessons) != 700 {
+		t.Fatalf("reading catalogue: %d %v", len(cat.Lessons), err)
+	}
+	counts := map[string]int{}
+	for _, l := range cat.Lessons {
+		if l.Questions <= 0 {
+			t.Fatalf("reading catalogue kept a lesson without questions: %s", l.Slug)
+		}
+		counts[l.Level]++
+	}
+	if counts["a1"] != 150 || counts["a2"] != 170 || counts["b1"] != 170 ||
+		counts["b2"] != 130 || counts["c1"] != 80 {
+		t.Fatalf("reading level counts = %v", counts)
 	}
 	if cat.Segments("a-hotel-with-no-address", "gb") <= 1 {
 		t.Fatalf("multi-clip article reported one clip")
@@ -99,11 +125,12 @@ func TestLiveCatalogAndTranslate(t *testing.T) {
 	if err != nil || l.Body == "" || len(l.Questions) == 0 {
 		t.Fatalf("lesson: %v %v", l.Title, err)
 	}
-	p, err := EnsureListeningAudio(ctx, "a-bad-saturday", "gb", nil)
-	if err != nil {
-		t.Fatalf("audio: %v", err)
+	data, err := ListeningAudioData(ctx, "a-bad-saturday", "gb", nil)
+	if err != nil || len(data) < 10000 {
+		t.Fatalf("audio: %d %v", len(data), err)
 	}
-	if st, err := os.Stat(p); err != nil || st.Size() < 10000 {
-		t.Fatalf("audio file: %v", st)
+	// Online data stays in memory: nothing is written under the data dir.
+	if _, err := os.Stat(filepath.Join(dir, "speecher")); !os.IsNotExist(err) {
+		t.Fatalf("online audio should not be written to disk, err=%v", err)
 	}
 }

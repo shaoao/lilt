@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/audio"
@@ -50,12 +51,14 @@ const (
 	listenModeBook
 )
 
-// The four ways the subtitles can be shown.
+// The ways the subtitles can be shown. 全部文章 shows the whole transcript
+// as one readable block with clickable words instead of timed lines.
 const (
 	listenTextBoth = iota
 	listenTextEnglish
 	listenTextChinese
 	listenTextBlur
+	listenTextAll
 )
 
 // The menus over the player.
@@ -84,10 +87,10 @@ var listenModeIcons = []*ui.SVG{
 }
 
 // listenTextLabels is what each subtitle mode is called.
-var listenTextLabels = []string{"显示双语", "显示英文", "显示中文", "模糊内容"}
+var listenTextLabels = []string{"显示双语", "显示英文", "显示中文", "模糊内容", "全部文章"}
 
 // listenTextShorts is what fits on the button.
-var listenTextShorts = []string{"双语", "英文", "中文", "模糊"}
+var listenTextShorts = []string{"双语", "英文", "中文", "模糊", "全文"}
 
 // listenSpeedChoices are the readings the player offers.
 var listenSpeedChoices = []float64{0.5, 0.8, 1, 1.2, 1.5, 1.8, 2}
@@ -158,9 +161,6 @@ func (a *App) listeningPage(c *ui.Context, tk design.Palette) {
 	a.listenMenus(c, tk)
 	if a.listenImportOpen {
 		a.listenImportSheet(c, tk)
-	}
-	if a.listenQuizOpen {
-		a.listenQuizSheet(c, tk)
 	}
 }
 
@@ -827,16 +827,13 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 							}
 							if a.listenBook == listenBookOnline {
 								a.listenAccentChip(c, tk, ink)
-								if len(a.listenQuiz) > 0 {
-									a.listenQuizButton(c, tk, ink)
-								}
 							}
 							pickIdx := a.listenLesson
 							if !a.listenSwapHold.IsZero() {
 								pickIdx = a.listenSwapFromLesson
 							}
 							a.listenLessonPickButton(c, tk, a.listenBook, pickIdx)
-							if a.Prog.Settings.ListenLevels {
+							if a.Prog.Settings.ListenLevels && a.listenText != listenTextAll {
 								wordsBtn, clicked := iconButton(c, tk, lucide.Bookmark(), 14, 30,
 									pick(tk.Muted, tk.Text, a.listenWordsOpen))
 								wordsBtn.Label("生词面板")
@@ -870,6 +867,39 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 							}
 						} else if a.listenErr != "" {
 							a.listenErrorCard(c, tk)
+						} else if a.listenText == listenTextAll {
+							// 全部文章: the whole transcript as one readable
+							// block with every word a target for lookup, above
+							// the online lesson's questions when it has them.
+							if a.listenBook == listenBookOnline && len(a.listenQuiz) > 0 {
+								ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
+									TrackScroll(&a.listenPlayScroll).Children(func() {
+									ui.Column(c).FillWidth().Gap(16).Children(func() {
+										box := ui.Column(c).FillWidth().Height(340)
+										box.Children(func() {
+											a.listenFullArticle(c, tk, ink)
+										})
+										a.listenQuizInline(c, tk, ink)
+									})
+								})
+							} else {
+								a.listenFullArticle(c, tk, ink)
+							}
+						} else if a.listenBook == listenBookOnline && len(a.listenQuiz) > 0 {
+							// Online listening keeps its comprehension
+							// questions in the page beneath the subtitles:
+							// scroll down to answer without a sheet covering
+							// the recording or the lines.
+							ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
+								TrackScroll(&a.listenPlayScroll).Children(func() {
+								ui.Column(c).FillWidth().Gap(16).Children(func() {
+									lyricsBox := ui.Column(c).FillWidth().Height(320)
+									lyricsBox.Children(func() {
+										a.listenLyrics(c, tk, ink)
+									})
+									a.listenQuizInline(c, tk, ink)
+								})
+							})
 						} else {
 							a.listenLyrics(c, tk, ink)
 						}
@@ -1300,12 +1330,18 @@ func (a *App) listenMenuItems() []listenMenuItem {
 			})
 		}
 	case listenMenuText:
+		// If the text mode changes to the full article, close the word
+		// panel: the whole transcript is read plainly there, with every
+		// word still a target for lookup.
 		for i, label := range listenTextLabels {
 			i, label := i, label
 			out = append(out, listenMenuItem{
 				label: label, active: a.listenText == i,
 				act: func() {
 					a.listenText = i
+					if i == listenTextAll {
+						a.listenWordsOpen = false
+					}
 					a.Prog.Settings.ListenText = i
 					a.save()
 				},
@@ -1404,48 +1440,95 @@ func (a *App) listenStepButton(c *ui.Context, tk design.Palette, icon *ui.SVG, t
 	}
 }
 
-// listenLoadingCard shows a fetch in progress, with the bytes that have
-// arrived. It is the same bar for the audio and for the first open of a
-// lesson, so a slow network is never a silent spinner.
+// listenLoadingCard shows a fetch in progress: a turning mark, a sentence,
+// a progress bar that eases towards the bytes that have arrived, and a
+// percentage that counts up with the same ease instead of jumping between
+// whole numbers.
 func (a *App) listenLoadingCard(c *ui.Context, tk design.Palette, ink listenInk) {
 	done := a.listenProgDone.Load()
 	total := a.listenProgTotal.Load()
-	pct := float32(0)
+	target := float32(0)
 	if total > 0 {
-		pct = float32(done) / float32(total)
+		target = float32(done) / float32(total)
 	}
-	pct = min(1, max(0, pct))
-	box := card(c, tk).FillWidth().Padding(22).Gap(10)
+	target = min(1, max(0, target))
+
+	// The shown value chases the real one with a soft ease. When a lesson
+	// resets the counters, it drops to rest at once rather than sliding back.
+	if target < a.listenProgAnim {
+		a.listenProgAnim = target
+	}
+	if d := target - a.listenProgAnim; d > 0 {
+		step := d * 0.14
+		if step < 0.0015 {
+			step = 0.0015
+		}
+		a.listenProgAnim = min(target, a.listenProgAnim+step)
+	}
+	shown := a.listenProgAnim
+	unknown := total <= 0
+	if unknown {
+		// No length yet: a soft breath sweeps the bar while waiting.
+		if a.listenProgAt.IsZero() {
+			a.listenProgAt = time.Now()
+		}
+		t := float32(time.Since(a.listenProgAt).Seconds())
+		shown = 0.16 + 0.68*(0.5-0.5*float32(math.Cos(float64(t)*3.4)))
+	}
+
+	box := card(c, tk).FillWidth().Padding(22).Gap(12)
 	title := "正在把这一课收到本地…"
+	note := "下载一次后就会留在本机，下次打开不用再等。"
 	switch a.listenBook {
 	case listenBookImports:
 		title = "正在合成朗读语音…"
+		note = "首次合成后会保存到离线内容里，下次打开不用再等。"
 	case listenBookOnline:
-		title = "正在下载听力录音…"
+		title = "正在在线加载听力录音…"
+		note = "在线播放，不保存到本地，也不占用磁盘空间。"
+	}
+	bh := float32(5)
+	if tk.Sketch {
+		bh = 8
 	}
 	box.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-			ui.Icon(c, lucide.Download()).FontSize(16).TextColor(tk.Muted)
+			if a.listenBook >= listenBookImports && a.listenBook <= listenBookOnline {
+				spinner(c, tk, ink.text(tk), 17)
+			} else {
+				ui.Icon(c, lucide.Download()).FontSize(16).TextColor(tk.Muted)
+			}
 			text(c, title, design.SizeCallout, 500, tk.Text)
 			ui.Spacer(c).Grow(1)
-			if total > 0 {
-				text(c, itoa(int(pct*100))+"%", design.SizeCaption, 600, tk.Faint)
+			if !unknown {
+				pct := int(a.listenProgAnim*100 + 0.5)
+				text(c, itoa(pct)+"%", design.SizeCaption, 600, ink.text(tk))
+			} else {
+				text(c, "加载中", design.SizeCaption, 600, tk.Faint)
 			}
 		})
+		bar := ui.Box(c).FillWidth().Height(bh).Radius(bh / 2).Background(tk.Well)
 		if tk.Sketch {
-			rail := skBarTrack(ui.Box(c).FillWidth().Height(6).Radius(3).Background(tk.Well), tk, 3, 3.4)
-			rail.Children(func() {
-				fill := skBarFill(ui.Box(c).Height(6).Radius(3).WidthPercent(pct*100).Background(ink.bright), tk, 3, 5.2)
-				_ = fill
-			})
-		} else {
-			ui.Box(c).FillWidth().Height(5).Radius(3).Background(tk.Well).Children(func() {
-				ui.Box(c).Height(5).Radius(3).WidthPercent(pct * 100).Background(ink.bright)
-			})
+			bar = skBarTrack(bar, tk, 3, 3.4)
 		}
-		text(c, "下载一次后就会留在本机，下次打开不用再等。", design.SizeMicro, 400, tk.Faint)
+		bar.Children(func() {
+			fill := ui.Box(c).Height(bh).Radius(bh/2).WidthPercent(shown*100).
+				Gradient(lighten(ink.bright, 0.30), ink.bright, 90)
+			if tk.Sketch {
+				fill = skBarFill(fill, tk, 3, 4.8)
+			}
+			fill.Children(func() {
+				// A soft bead at the head makes the moving end read as
+				// progress being poured in rather than a bar that resized.
+				ui.Box(c).Absolute().Right(-2).Top(0).Size(bh, bh).Radius(bh / 2).
+					Background(withAlpha(ink.bright, 0.55)).PassThrough()
+			})
+		})
+		text(c, note, design.SizeMicro, 400, tk.Faint)
 	})
-	c.After(80 * time.Millisecond)
+	if a.listenLoading {
+		c.After(16 * time.Millisecond)
+	}
 }
 
 func (a *App) listenErrorCard(c *ui.Context, tk design.Palette) {
@@ -1577,6 +1660,55 @@ func (a *App) listenLyrics(c *ui.Context, tk design.Palette, ink listenInk) {
 	if a.listenPlayer != nil && (a.listenPlayer.Playing() || !a.listenHoldUntil.IsZero()) {
 		c.After(60 * time.Millisecond)
 	}
+}
+
+// listenFullArticle is 全部文章: the whole transcript set as one block of
+// prose rather than timed lines. Every word can be looked up, while the
+// graded colours of the word levels stay off so the article reads plainly.
+func (a *App) listenFullArticle(c *ui.Context, tk design.Palette, ink listenInk) {
+	if len(a.listenLines) == 0 {
+		msg := "这一课没有字幕，直接听就好。"
+		if a.listenWaitText {
+			msg = "字幕加载中…"
+		}
+		box := ui.Box(c).Grow(1).Basis(0).Center().Children(func() {
+			text(c, msg, design.SizeCallout, 400, tk.Faint)
+		})
+		box.MinHeight(120)
+		return
+	}
+	var b strings.Builder
+	for i, l := range a.listenLines {
+		if i > 0 {
+			b.WriteString(" ")
+		}
+		if l.Text != "" {
+			b.WriteString(l.Text)
+		} else {
+			b.WriteString(l.Chinese)
+		}
+	}
+	scroll := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
+		Radius(design.RadiusCard).ClipInset(0, 0, 0, 0, design.RadiusCard).
+		Background(tk.Well).TrackScroll(&a.listenFullScroll)
+	if tk.Sketch {
+		scroll = skFrame(scroll, tk, design.RadiusCard)
+	}
+	scroll.Children(func() {
+		inner := ui.Column(c).FillWidth().Padding(22, 20).Radius(design.RadiusCard).Gap(12)
+		inner.Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
+				ui.Icon(c, lucide.BookOpenText()).FontSize(14).TextColor(ink.text(tk))
+				text(c, "全部文章 · "+itoa(len(a.listenLines))+" 句", design.SizeCaption, 600,
+					ink.text(tk))
+			})
+			a.englishLineLead(c, tk, b.String(), 17, 400, tk.Text, "listen-full", 1.74)
+			ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+				ui.Icon(c, lucide.Search()).FontSize(11).TextColor(tk.Faint)
+				text(c, "点击或把指针停在单词上可以查词", design.SizeMicro, 400, tk.Faint)
+			})
+		})
+	})
 }
 
 // listenTextFade is the subtitle mode change as one short dip: the block
@@ -1948,6 +2080,8 @@ func (a *App) listenOpenAt(book, idx int, pos time.Duration) {
 	a.save()
 	a.listenProgDone.Store(0)
 	a.listenProgTotal.Store(max(0, l.Bytes))
+	a.listenProgAnim = 0
+	a.listenProgAt = time.Now()
 	if len(keepLines) > 0 {
 		a.listenLines = keepLines
 		a.listenPos = keepPos
@@ -2087,7 +2221,6 @@ func (a *App) applyListenLoad(r listenLoaded) {
 			}
 			a.listenQuizChecked = false
 			a.listenQuizCheckedAt = time.Time{}
-			a.listenQuizScroll.Y = 0
 		}
 		pos := time.Duration(0)
 		if a.listenPlayer != nil {
@@ -2444,6 +2577,7 @@ func (a *App) listenOpenOffline(from int) {
 	a.listenView = 3
 	a.listenDir = 1
 	a.listenSpaceReady = false
+	a.listenOfflineImportsAll = false
 }
 
 // listenOpenDir shows the lessons in Finder. They live under Application
@@ -2487,6 +2621,7 @@ func (a *App) listenRefreshSpace() {
 		sp.Books[b.Number] = bs
 	}
 	a.listenSpace = sp
+	a.listenImportCount, a.listenImportBytes = listening.ImportStats()
 	a.listenSpaceReady = true
 	a.listenSpaceDone = a.listenDlDone.Load()
 }
@@ -2518,11 +2653,15 @@ func (a *App) listenOfflinePage(c *ui.Context, tk design.Palette) {
 	if !a.listenRevealAt.IsZero() && time.Since(a.listenRevealAt) < 800*time.Millisecond {
 		c.AnimationFrame()
 	}
+	a.ensureImports()
 	sp := a.listenSpace
 	totalLessons := 0
 	for _, bs := range sp.Books {
 		totalLessons += bs.Count
 	}
+	imports := a.listenImports
+	importCount, importBytes := len(imports), a.listenImportBytes
+	totalBytes := sp.Total + importBytes
 
 	scroll := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.listenOfflineScroll)
 	scroll.Children(func() {
@@ -2532,7 +2671,7 @@ func (a *App) listenOfflinePage(c *ui.Context, tk design.Palette) {
 			ui.Row(c).FillWidth().AlignItems(ui.End).Children(func() {
 				ui.Column(c).Gap(4).Children(func() {
 					text(c, "离线内容", design.SizeTitle, 700, tk.Text)
-					text(c, "下载过的音频与中英字幕，都在这一台 Mac 上。", design.SizeCallout, 400, tk.Muted)
+					text(c, "下载过的音频、中英字幕与导入的文章，都在这一台 Mac 上。", design.SizeCallout, 400, tk.Muted)
 				})
 				ui.Spacer(c).Grow(1)
 				openBtn, clicked := tagButton(c, tk, "nce-open-dir", "打开目录", lucide.FolderOpen())
@@ -2542,7 +2681,7 @@ func (a *App) listenOfflinePage(c *ui.Context, tk design.Palette) {
 				}
 			})
 
-			if totalLessons == 0 {
+			if totalLessons == 0 && importCount == 0 {
 				empty := card(c, tk).FillWidth().Padding(36).Center().Gap(10)
 				empty.Children(func() {
 					ui.Box(c).Size(52, 52).Radius(26).Center().Background(tk.Well).Children(func() {
@@ -2550,7 +2689,7 @@ func (a *App) listenOfflinePage(c *ui.Context, tk design.Palette) {
 					})
 					text(c, "还没有离线内容", design.SizeHeadline, 600, tk.Text)
 					ui.Box(c).Width(420).Children(func() {
-						text(c, "在册页点「下载整册」，或在播放页开始听。下载完的课次会分册出现在这里，占用多少空间也一眼看得到。",
+						text(c, "在册页点「下载整册」，或在播放页开始听；导入的文章也会分篇出现在这里，占用多少空间一眼看得到。",
 							design.SizeCallout, 400, tk.Muted).TextAlign(ui.Center)
 					})
 				})
@@ -2568,9 +2707,13 @@ func (a *App) listenOfflinePage(c *ui.Context, tk design.Palette) {
 				ui.Column(c).Gap(12).Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(22).Children(func() {
 						ui.Column(c).Gap(2).Children(func() {
-							text(c, listenBytes(sp.Total), design.SizeDisplay, 700, tk.Text)
-							text(c, "共 "+itoa(totalLessons)+" 课 · 分 "+itoa(booksWith)+" 册保存",
-								design.SizeCallout, 400, tk.Muted)
+							text(c, listenBytes(totalBytes), design.SizeDisplay, 700, tk.Text)
+							sub := "共 " + itoa(totalLessons) + " 课"
+							if importCount > 0 {
+								sub += " · " + itoa(importCount) + " 篇导入文章"
+							}
+							sub += " · 分 " + itoa(booksWith) + " 册保存"
+							text(c, sub, design.SizeCallout, 400, tk.Muted)
 						})
 						ui.Spacer(c).Grow(1)
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -2583,16 +2726,24 @@ func (a *App) listenOfflinePage(c *ui.Context, tk design.Palette) {
 								pill(c, tk, "第 "+itoa(b.Number)+" 册 · "+itoa(bs.Count)+" 课", nil,
 									ink.text(tk), ink.tint)
 							}
+							if importCount > 0 {
+								ink := listenColors(tk, listenBookImports)
+								pill(c, tk, "导入文章 · "+itoa(importCount)+" 篇", nil,
+									ink.text(tk), ink.tint)
+							}
 						})
 					})
-					// One bar, four colours: how the whole footprint divides
-					// between the volumes, at a glance.
+					// One bar: how the whole footprint divides between the
+					// volumes and the imported articles, at a glance.
 					bar := ui.Row(c).FillWidth().Height(8).Radius(4).
 						ClipInset(0, 0, 0, 0, 4).Background(tk.Well)
 					if tk.Sketch {
 						bar = skBarTrack(bar, tk, 4, 8.3)
 					}
 					bar.Children(func() {
+						if totalBytes <= 0 {
+							return
+						}
 						for _, b := range listening.Books() {
 							bs := sp.Books[b.Number]
 							if bs == nil || bs.Bytes <= 0 {
@@ -2600,18 +2751,162 @@ func (a *App) listenOfflinePage(c *ui.Context, tk design.Palette) {
 							}
 							ink := listenColors(tk, b.Number)
 							seg := ui.Box(c).Height(8).
-								WidthPercent(float32(bs.Bytes) / float32(sp.Total) * 100).
+								WidthPercent(float32(bs.Bytes) / float32(totalBytes) * 100).
 								Background(ink.bright)
 							if tk.Sketch {
 								seg = skBarFill(seg, tk, 4, 2.6+float32(b.Number)*1.3)
+							}
+						}
+						if importBytes > 0 {
+							ink := listenColors(tk, listenBookImports)
+							seg := ui.Box(c).Height(8).
+								WidthPercent(float32(importBytes) / float32(totalBytes) * 100).
+								Background(ink.bright)
+							if tk.Sketch {
+								seg = skBarFill(seg, tk, 4, 3.4)
 							}
 						}
 					})
 				})
 			})
 
+			if importCount > 0 {
+				a.listenOfflineImports(c, tk, imports, importBytes)
+			}
 			for _, b := range listening.Books() {
 				a.listenOfflineBook(c, tk, b, sp.Books[b.Number])
+			}
+		})
+	})
+}
+
+// listenOfflineImports is the 导入文章 folder in the offline library: every
+// imported article is a folder of its own, and this card lets the learner
+// see how much room each takes, open it, or delete it after a second press.
+func (a *App) listenOfflineImports(c *ui.Context, tk design.Palette, imports []listening.Imported, bytes int64) {
+	ink := listenColors(tk, listenBookImports)
+	box := card(c, tk).FillWidth().Padding(16).Gap(12)
+	box.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(14).Children(func() {
+			mini := ui.Box(c).Width(46).Height(46).Radius(11).Shrink(0).Center().
+				Background(ink.tint)
+			if tk.Sketch {
+				mini = skFrameStrong(mini, tk, 10)
+			}
+			mini.Children(func() {
+				ui.Icon(c, lucide.FileText()).FontSize(20).TextColor(ink.text(tk))
+			})
+			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
+				text(c, "导入文章", design.SizeBody, 600, tk.Text)
+				text(c, itoa(len(imports))+" 篇 · "+listenBytes(bytes)+
+					" · 每篇一个文件夹，放在离线目录的「导入文章」里", design.SizeCaption, 400, tk.Faint)
+			})
+		})
+		show := len(imports)
+		if !a.listenOfflineImportsAll && show > 8 {
+			show = 8
+		}
+		ui.Column(c).FillWidth().Gap(1).Padding(5).Radius(10).Background(tk.Well).Children(func() {
+			for i := 0; i < show; i++ {
+				imp := imports[i]
+				delKey := "off-imp:" + imp.ID
+				armed := a.listenArmed(delKey)
+				row := ui.Row(c).Key("offimp:" + imp.ID).FillWidth().Height(48).PaddingX(8).
+					Radius(8).AlignItems(ui.Center).Gap(8)
+				if row.Hovered() {
+					row.Background(withAlpha(tk.Ink, 0.05))
+				}
+				row.Children(func() {
+					ui.Box(c).Width(38).Height(28).Radius(8).Center().Shrink(0).
+						Background(ink.tint).Children(func() {
+						text(c, itoa(len(imp.Sentences))+" 句", 10, 650, ink.text(tk))
+					})
+					ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
+						text(c, imp.Title, design.SizeCallout, 500, tk.Text).
+							MaxLines(1).Ellipsis("…")
+						meta := imp.CreatedAt.Local().Format("2006-01-02")
+						if len(imp.Chinese) > 0 {
+							meta += " · 已翻译"
+						}
+						meta += " · " + listenBytes(listening.ImportSize(imp.ID))
+						text(c, meta, design.SizeMicro, 400, tk.Faint)
+					})
+					play := ui.ButtonBase(c).Key("offimp-play:" + imp.ID).Width(58).Height(26).
+						Radius(7).Row().AlignItems(ui.Center).Justify(ui.Center).Gap(5).
+						Shrink(0).Cursor(ui.CursorPointer)
+					play.Label("学习 " + imp.Title)
+					pbg := ui.Transparent
+					if play.Hovered() || play.Pressed() {
+						pbg = ink.tint
+					}
+					play.Background(play.AnimateColor("bg", pbg, design.Cross))
+					pressPose(play)
+					play.Children(func() {
+						ui.Icon(c, lucide.Play()).FontSize(10).TextColor(ink.text(tk))
+						text(c, "学习", design.SizeMicro, 600, ink.text(tk))
+					})
+					smallTip(c, tk, play, "打开这篇文章，开始学习")
+					if play.Clicked() {
+						a.listenArmKey = ""
+						for j, it := range a.listenImports {
+							if it.ID == imp.ID {
+								a.listenOpen(listenBookImports, j)
+								break
+							}
+						}
+					}
+					del := tap(c).Key("offimp-del:"+imp.ID).Size(22, 22).Radius(11).Center().
+						Cursor(ui.CursorPointer)
+					fg, dbg := tk.Faint, ui.Transparent
+					if armed {
+						fg, dbg = ui.RGB(255, 255, 255), tk.Error
+					} else if del.Hovered() {
+						fg, dbg = tk.Muted, tk.Well
+					}
+					del.Background(del.AnimateColor("bg", dbg, design.Cross))
+					if armed {
+						del.Translate(a.listenShake(), 0)
+					}
+					del.Label("删除")
+					smallTip(c, tk, del, "再点一次删除这篇文章及其文件")
+					del.Children(func() {
+						ui.Icon(c, lucide.Trash2()).FontSize(11).TextColor(fg)
+					})
+					if del.Clicked() {
+						if armed {
+							a.listenArmKey = ""
+							_ = listening.DeleteImport(imp.ID)
+							if a.listenBook == listenBookImports && a.listenLesson >= len(a.listenImports) {
+								a.listenLesson = max(0, len(a.listenImports)-1)
+							}
+							a.refreshImports()
+							a.listenRefreshSpace()
+							c.Invalidate()
+						} else {
+							a.listenArmKey = delKey
+							a.listenArmAt = time.Now()
+						}
+					}
+				})
+			}
+			if rest := len(imports) - show; rest > 0 {
+				more := tap(c).Key("offimp-more").FillWidth().Height(34).Radius(8).
+					Row().AlignItems(ui.Center).Justify(ui.Center).Gap(6).
+					Cursor(ui.CursorPointer)
+				mbg := ui.Transparent
+				if more.Hovered() || more.Pressed() {
+					mbg = withAlpha(tk.Ink, 0.04)
+				}
+				more.Background(more.AnimateColor("bg", mbg, design.Cross))
+				more.Label("加载剩余 " + itoa(rest) + " 条")
+				more.Children(func() {
+					ui.Icon(c, lucide.ChevronDown()).FontSize(11).TextColor(ink.text(tk))
+					text(c, "加载剩余 "+itoa(rest)+" 条", design.SizeCaption, 600, ink.text(tk))
+				})
+				if more.Clicked() {
+					a.listenOfflineImportsAll = true
+					c.Invalidate()
+				}
 			}
 		})
 	})
@@ -2676,7 +2971,7 @@ func (a *App) listenOfflineBook(c *ui.Context, tk design.Palette, b listening.Bo
 					downloaded = append(downloaded, i)
 				}
 			}
-			const perPage = 12
+			const perPage = 8
 			shown := len(downloaded)
 			if !a.listenExpanded[b.Number] && shown > perPage {
 				shown = perPage

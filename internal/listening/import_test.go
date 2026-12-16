@@ -1,6 +1,8 @@
 package listening
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -25,6 +27,20 @@ func TestImportArticleRoundTrip(t *testing.T) {
 	list := Imports()
 	if len(list) != 1 || list[0].ID != it.ID || len(list[0].Chinese) != 3 {
 		t.Fatalf("imports = %+v", list)
+	}
+	// Each article is a folder of its own with readable files, not one
+	// opaque cache blob.
+	folder := ImportDir(it.ID)
+	for _, name := range []string{"article.json", "zh.json"} {
+		if st, err := os.Stat(filepath.Join(folder, name)); err != nil || st.Size() == 0 {
+			t.Fatalf("%s missing: %v", name, err)
+		}
+	}
+	if audio := ImportAudioPath(it.ID); filepath.Dir(audio) != folder {
+		t.Fatalf("audio path %q is not in the article folder %q", audio, folder)
+	}
+	if n, bytes := ImportStats(); n != 1 || bytes <= 0 {
+		t.Fatalf("import stats = %d, %d", n, bytes)
 	}
 	if err := DeleteImport(it.ID); err != nil {
 		t.Fatal(err)

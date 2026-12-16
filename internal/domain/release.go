@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.68"
+const Version = "0.1.69"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,18 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.69",
+		Date:    "2026-12-16",
+		Changes: []Change{
+			{"修复", "导入文章列表错位、重叠且点不进去的问题；每篇导入文章改为独立文件夹（正文、译文、朗读音频），在离线内容里显示大小、篇数并可管理删除。"},
+			{"优化", "在线精听与阅读全程在线加载，只在内存短暂缓存，不再写入磁盘；旧 speecher 磁盘缓存自动清理，在线听力正文与录音并行读取。"},
+			{"优化", "在线听力加载进度条与百分比加入平滑动画；精听、阅读目录与文章的加载分别加上旋转图标、骨架占位与过渡动画。"},
+			{"新功能", "在线精听显示各级别名称与说明、已收听与已完成统计；英音/美音切换只替换音频并保持播放位置，不再重载页面。"},
+			{"新功能", "在线听力理解题移到字幕下方，滑下去即可作答，全部选完才能查看答案；新增「全部文章」模式，自动收起生词面板并支持逐词查词。"},
+			{"新功能", "阅读文章单词可点击查词，底部左侧改为「上一篇」，文章录音增加倍速菜单，逐句朗读面板图标区分；各级列表最多显示 8 条并「加载剩余 N 条」，阅读目录准确为 700 篇。"},
+		},
+	},
 	{
 		Version: "0.1.68",
 		Date:    "2026-12-16",

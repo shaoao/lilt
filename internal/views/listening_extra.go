@@ -1,13 +1,14 @@
 package views
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -78,8 +79,8 @@ func (a *App) ensureOnline() {
 	}()
 }
 
-// pollListenExtras takes the catalogue when it arrives and keeps the page
-// repainting while it is on its way.
+// pollListenExtras takes the catalogue and an accent swap when they
+// arrive, and keeps the page repainting while either is on its way.
 func (a *App) pollListenExtras(c *ui.Context) {
 	select {
 	case r := <-a.listenOnlineCh:
@@ -93,8 +94,13 @@ func (a *App) pollListenExtras(c *ui.Context) {
 		a.listenOnlineErr = ""
 	default:
 	}
-	if a.listenOnlineLoading {
-		c.After(90 * time.Millisecond)
+	select {
+	case r := <-a.listenAccentCh:
+		a.applyListenAccent(c, r)
+	default:
+	}
+	if a.listenOnlineLoading || a.listenAccentBusy {
+		c.After(70 * time.Millisecond)
 	}
 }
 
@@ -184,11 +190,11 @@ func (a *App) listenOpenExtra(book int) {
 	a.listenDir = 1
 	if book == listenBookImports {
 		a.refreshImports()
+		a.listenImportAll = false
 		a.listenBookScroll.Y = 0
 	} else {
 		a.ensureOnline()
 		a.listenOnlineScroll.Y = 0
-		a.listenOnlineLimit = 80
 	}
 }
 
@@ -308,42 +314,50 @@ func (a *App) listenImportPage(c *ui.Context, tk design.Palette) {
 					ui.Spacer(c).Grow(1)
 					text(c, itoa(len(a.listenImports))+" 篇 · 保存在本地", design.SizeCaption, 400, tk.Faint)
 				})
+				show := len(a.listenImports)
+				if !a.listenImportAll && show > 8 {
+					show = 8
+				}
 				list := card(c, tk).FillWidth().Padding(6).Gap(1)
 				list.Children(func() {
-					for i, it := range a.listenImports {
-						it := it
-						i := i
-						row := ui.Row(c).Key("imp-row:" + it.ID).FillWidth().AlignItems(ui.Center).Gap(4)
-						playBtn := ui.ButtonBase(c).Key("imp:" + it.ID).Grow(1).Basis(0).Height(58).
-							PaddingX(10).Radius(9).Row().AlignItems(ui.Center).Gap(12).
-							Cursor(ui.CursorPointer)
-						playBtn.Label(it.Title)
-						bg := ui.Transparent
-						if playBtn.Hovered() {
-							bg = tk.Well
-						}
-						playBtn.Background(playBtn.AnimateColor("bg", bg, design.Cross))
-						pressPose(playBtn)
-						playBtn.Children(func() {
-							ui.Box(c).Size(34, 34).Radius(10).Center().Shrink(0).
-								Background(ink.tint).Children(func() {
-								ui.Icon(c, lucide.Play()).FontSize(14).TextColor(ink.text(tk))
-							})
-							ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
-								text(c, it.Title, design.SizeCallout, 600, tk.Text).
-									MaxLines(1).Ellipsis("…")
-								meta := itoa(len(it.Sentences)) + " 句"
-								if !it.CreatedAt.IsZero() {
-									meta += " · " + it.CreatedAt.Format("1月2日")
-								}
-								text(c, meta, design.SizeMicro, 400, tk.Faint)
-							})
-							ui.Icon(c, lucide.ChevronRight()).FontSize(15).TextColor(tk.Faint)
-						})
-						if playBtn.Clicked() {
-							a.listenOpen(listenBookImports, i)
-						}
+					for i, it := range a.listenImports[:show] {
+						it, i := it, i
+						row := ui.Row(c).Key("imp-row:" + it.ID).FillWidth().Height(66).
+							AlignItems(ui.Center).Gap(4).PaddingX(2)
 						row.Children(func() {
+							playBtn := ui.ButtonBase(c).Key("imp:" + it.ID).Grow(1).Basis(0).Height(56).
+								PaddingX(10).Radius(10).Row().AlignItems(ui.Center).Gap(12).
+								Cursor(ui.CursorPointer)
+							playBtn.Label(it.Title)
+							bg := ui.Transparent
+							if playBtn.Hovered() {
+								bg = tk.Well
+							}
+							playBtn.Background(playBtn.AnimateColor("bg", bg, design.Cross))
+							pressPose(playBtn)
+							playBtn.Children(func() {
+								ui.Box(c).Size(36, 36).Radius(10).Center().Shrink(0).
+									Background(ink.tint).Children(func() {
+									ui.Icon(c, lucide.Play()).FontSize(14).TextColor(ink.text(tk))
+								})
+								ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
+									text(c, it.Title, design.SizeCallout, 600, tk.Text).
+										MaxLines(1).Ellipsis("…")
+									meta := itoa(len(it.Sentences)) + " 句"
+									if !it.CreatedAt.IsZero() {
+										meta += " · " + it.CreatedAt.Format("1月2日")
+									}
+									if sz := listening.ImportSize(it.ID); sz > 0 {
+										meta += " · " + listenBytes(sz)
+									}
+									text(c, meta, design.SizeMicro, 400, tk.Faint)
+								})
+								ui.Icon(c, lucide.ChevronRight()).FontSize(15).TextColor(tk.Faint)
+							})
+							if playBtn.Clicked() {
+								a.listenOpen(listenBookImports, i)
+								c.Invalidate()
+							}
 							armed := a.listenImportArm == it.ID &&
 								time.Since(a.listenImportArmAt) < 2500*time.Millisecond
 							del, clicked := iconButton(c, tk, lucide.Trash2(), 14, 34,
@@ -357,6 +371,7 @@ func (a *App) listenImportPage(c *ui.Context, tk design.Palette) {
 									_ = listening.DeleteImport(it.ID)
 									a.listenImportArm = ""
 									a.refreshImports()
+									a.listenRefreshSpace()
 									a.noteNow("已删除这篇文章")
 								} else {
 									a.listenImportArm = it.ID
@@ -367,6 +382,18 @@ func (a *App) listenImportPage(c *ui.Context, tk design.Palette) {
 						})
 					}
 				})
+				if show < len(a.listenImports) {
+					more := ui.Row(c).FillWidth().Center().PaddingTop(6)
+					more.Children(func() {
+						btn, clicked := tagButton(c, tk, "imp-more",
+							"加载剩余 "+itoa(len(a.listenImports)-show)+" 条", lucide.ChevronDown())
+						_ = btn
+						if clicked {
+							a.listenImportAll = true
+							c.Invalidate()
+						}
+					})
+				}
 			}
 
 			ui.Column(c).Gap(3).PaddingTop(2).Children(func() {
@@ -521,6 +548,67 @@ func (a *App) listenImportSheet(c *ui.Context, tk design.Palette) {
 var listenLevels = []string{"", "a1", "a2", "b1", "b2", "c1"}
 var listenLevelNames = []string{"全部", "A1", "A2", "B1", "B2", "C1"}
 
+// listenLevelNamesFull and listenLevelDescs are the level captions and
+// short descriptions speecher shows above each group of recordings.
+var listenLevelNamesFull = map[string]string{
+	"a1": "初级", "a2": "基础", "b1": "中级", "b2": "中高级", "c1": "高级",
+}
+var listenLevelDescs = map[string]string{
+	"a1": "非常简短的文本，使用简单词汇和现在时句子。",
+	"a2": "简短的日常故事，包含常用词汇和过去时态。",
+	"b1": "较长的叙述，包含更广泛的时态和连接词。",
+	"b2": "详细的文本，词汇更丰富，句子更复杂。",
+	"c1": "细腻、接近母语水平的文本，包含习语和抽象语言。",
+}
+
+// listenOnlineStats counts a level's recordings and how many the learner
+// has heard and completed.
+func (a *App) listenOnlineStats(level string) (total, heard, done int) {
+	for _, l := range a.listenOnline {
+		if l.Level != level {
+			continue
+		}
+		total++
+		if a.Prog.Settings.ListenHeard[l.Slug] {
+			heard++
+		}
+		if a.Prog.Settings.ListenDone[l.Slug] {
+			done++
+		}
+	}
+	return
+}
+
+// markListenOnline records that an online recording was opened or its quiz
+// was checked, so the level header can show the progress.
+func (a *App) markListenOnline(slug string, done bool) {
+	if slug == "" {
+		return
+	}
+	if done {
+		if a.Prog.Settings.ListenDone == nil {
+			a.Prog.Settings.ListenDone = map[string]bool{}
+		}
+		if a.Prog.Settings.ListenDone[slug] {
+			return
+		}
+		a.Prog.Settings.ListenDone[slug] = true
+		if a.Prog.Settings.ListenHeard == nil {
+			a.Prog.Settings.ListenHeard = map[string]bool{}
+		}
+		a.Prog.Settings.ListenHeard[slug] = true
+	} else {
+		if a.Prog.Settings.ListenHeard == nil {
+			a.Prog.Settings.ListenHeard = map[string]bool{}
+		}
+		if a.Prog.Settings.ListenHeard[slug] {
+			return
+		}
+		a.Prog.Settings.ListenHeard[slug] = true
+	}
+	a.save()
+}
+
 func (a *App) listenOnlinePage(c *ui.Context, tk design.Palette) {
 	if !a.listenOnlineLoaded && !a.listenOnlineLoading && a.listenOnlineErr == "" {
 		a.ensureOnline()
@@ -571,8 +659,7 @@ func (a *App) listenOnlinePage(c *ui.Context, tk design.Palette) {
 					})
 					if b.Clicked() {
 						a.listenOnlineLevel = lv
-						a.listenOnlineLimit = 80
-						a.listenOnlineScroll.Y = 0
+						a.listenOnlineListScrollReset()
 						c.Invalidate()
 					}
 				}
@@ -590,8 +677,8 @@ func (a *App) listenOnlinePage(c *ui.Context, tk design.Palette) {
 
 			switch {
 			case a.listenOnlineLoading && len(a.listenOnline) == 0:
-				a.listenExtraNotice(c, tk, ink, lucide.Download(), "正在获取在线目录…",
-					"第一次打开会读取 speecher 的听力列表，之后留在本地。", false)
+				a.loadingPanel(c, tk, ink, "正在准备在线听力…",
+					"从 speecher.org 读取分级目录，内容只在线加载，不占用本地空间。")
 			case a.listenOnlineErr != "" && len(a.listenOnline) == 0:
 				box := card(c, tk).FillWidth().Padding(22).Gap(10)
 				box.Children(func() {
@@ -609,87 +696,135 @@ func (a *App) listenOnlinePage(c *ui.Context, tk design.Palette) {
 					}
 				})
 			case a.listenOnlineLoaded:
-				filtered := make([]int, 0, len(a.listenOnline))
-				for i, l := range a.listenOnline {
-					if a.listenOnlineLevel == "" || l.Level == a.listenOnlineLevel {
-						filtered = append(filtered, i)
+				any := false
+				for _, lv := range listenLevels {
+					if lv == "" || (a.listenOnlineLevel != "" && lv != a.listenOnlineLevel) {
+						continue
 					}
+					var idxs []int
+					for i, l := range a.listenOnline {
+						if l.Level == lv {
+							idxs = append(idxs, i)
+						}
+					}
+					if len(idxs) == 0 {
+						continue
+					}
+					any = true
+					a.listenOnlineSection(c, tk, ink, lv, idxs)
 				}
-				limit := a.listenOnlineLimit
-				if limit <= 0 {
-					limit = 80
-				}
-				if len(filtered) == 0 {
+				if !any {
 					a.listenExtraNotice(c, tk, ink, lucide.Headphones(),
 						"这一级暂时没有内容", "换一个级别看看。", false)
-				} else {
-					show := min(len(filtered), limit)
-					list := card(c, tk).FillWidth().Padding(6).Gap(1)
-					list.Children(func() {
-						for _, idx := range filtered[:show] {
-							if _, ok := a.listenInfo(listenBookOnline, idx); !ok {
-								continue
-							}
-							l := a.listenOnline[idx]
-							idx := idx
-							row := ui.ButtonBase(c).Key("onl:" + l.Slug).FillWidth().Height(62).
-								PaddingX(12).Radius(9).Row().AlignItems(ui.Center).Gap(12).
-								Cursor(ui.CursorPointer)
-							cur := a.screen == ScreenListening && a.listenView == 2 &&
-								a.listenBook == listenBookOnline && a.listenLesson == idx
-							bg := ui.Transparent
-							if cur {
-								bg = ink.tint
-							} else if row.Hovered() {
-								bg = tk.Well
-							}
-							row.Background(row.AnimateColor("bg", bg, design.Cross))
-							pressPose(row)
-							row.Label(l.Title)
-							row.Children(func() {
-								ui.Box(c).Width(40).Height(28).Radius(8).Center().Shrink(0).
-									Background(ink.tint).Children(func() {
-									text(c, strings.ToUpper(l.Level), 11, 700, ink.text(tk))
-								})
-								ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
-									text(c, l.Title, design.SizeBody, 600, tk.Text).
-										MaxLines(1).Ellipsis("…")
-									meta := clockOf(time.Duration(l.Secs*float64(time.Second))) +
-										" · " + itoa(l.Questions) + " 题"
-									text(c, meta, design.SizeMicro, 400, tk.Faint)
-								})
-								ui.Icon(c, pickIcon(lucide.Play(), lucide.CirclePlay(), cur)).
-									FontSize(16).TextColor(pick(ink.text(tk), tk.Faint, cur))
-							})
-							if row.Clicked() {
-								a.listenOpen(listenBookOnline, idx)
-							}
-						}
-					})
-					if show < len(filtered) {
-						more := ui.Row(c).FillWidth().Center().PaddingTop(4)
-						more.Children(func() {
-							btn, clicked := tagButton(c, tk, "online-more",
-								"显示更多 · 还有 "+itoa(len(filtered)-show)+" 篇", lucide.ChevronDown())
-							_ = btn
-							if clicked {
-								a.listenOnlineLimit = show + 80
-								c.Invalidate()
-							}
-						})
-					}
 				}
 			}
 
 			ui.Column(c).Gap(3).PaddingTop(2).Children(func() {
-				text(c, "录音、原文与理解题来自 speecher.org，音频打开一次后缓存在本地。",
+				text(c, "录音、原文与理解题来自 speecher.org，在线播放，不保存到本地。",
 					design.SizeMicro, 400, tk.Faint)
 				text(c, "播放页里可以切换英音 / 美音、答题并查看原文翻译。",
 					design.SizeMicro, 400, tk.Faint)
 			})
 		})
 	})
-	_ = ink
+}
+
+// listenOnlineListScrollReset clears the reveal state of level groups when
+// the filter changes, so every group opens with its first eight rows.
+func (a *App) listenOnlineListScrollReset() {
+	a.listenOnlineAll = nil
+}
+
+// listenOnlineSection is one level's heading, description, progress and
+// list of recordings. The list shows eight rows at a time and offers
+// 加载剩余 N 条 for the rest, like every other list in the app.
+func (a *App) listenOnlineSection(c *ui.Context, tk design.Palette, ink listenInk, level string, idxs []int) {
+	total, heard, done := a.listenOnlineStats(level)
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+			ui.Box(c).Height(30).PaddingX(10).Radius(9).Center().Shrink(0).
+				Background(ink.tint).Children(func() {
+				text(c, strings.ToUpper(level), 12, 700, ink.text(tk))
+			})
+			text(c, listenLevelNamesFull[level], design.SizeHeadline, 650, tk.Text)
+			text(c, itoa(total)+" 段录音", design.SizeCaption, 500, tk.Faint)
+			ui.Spacer(c).Grow(1)
+			stat := "已收听 " + itoa(heard) + " / " + itoa(total) +
+				" · 已完成 " + itoa(done) + " / " + itoa(total)
+			text(c, stat, design.SizeMicro, 600, pick(tk.Success, tk.Faint, heard > 0 || done > 0))
+		})
+		if desc := listenLevelDescs[level]; desc != "" {
+			text(c, desc, design.SizeCaption, 400, tk.Muted)
+		}
+		show := len(idxs)
+		if !a.listenOnlineAll[level] && show > 8 {
+			show = 8
+		}
+		list := card(c, tk).FillWidth().Padding(6).Gap(1)
+		list.Children(func() {
+			for _, idx := range idxs[:show] {
+				idx := idx
+				l := a.listenOnline[idx]
+				row := ui.ButtonBase(c).Key("onl:" + l.Slug).FillWidth().Height(62).
+					PaddingX(12).Radius(9).Row().AlignItems(ui.Center).Gap(12).
+					Cursor(ui.CursorPointer)
+				cur := a.screen == ScreenListening && a.listenView == 2 &&
+					a.listenBook == listenBookOnline && a.listenLesson == idx
+				bg := ui.Transparent
+				if cur {
+					bg = ink.tint
+				} else if row.Hovered() {
+					bg = tk.Well
+				}
+				row.Background(row.AnimateColor("bg", bg, design.Cross))
+				pressPose(row)
+				row.Label(l.Title)
+				row.Children(func() {
+					ui.Box(c).Width(40).Height(28).Radius(8).Center().Shrink(0).
+						Background(ink.tint).Children(func() {
+						text(c, strings.ToUpper(l.Level), 11, 700, ink.text(tk))
+					})
+					ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							text(c, l.Title, design.SizeBody, 600, tk.Text).
+								MaxLines(1).Ellipsis("…")
+						})
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							meta := clockOf(time.Duration(l.Secs*float64(time.Second))) +
+								" · " + itoa(l.Questions) + " 题"
+							text(c, meta, design.SizeMicro, 400, tk.Faint)
+							if a.Prog.Settings.ListenDone[l.Slug] {
+								text(c, "已完成", 10, 600, tk.Success)
+							} else if a.Prog.Settings.ListenHeard[l.Slug] {
+								text(c, "已收听", 10, 600, ink.text(tk))
+							}
+						})
+					})
+					ui.Icon(c, pickIcon(lucide.Play(), lucide.CirclePlay(), cur)).
+						FontSize(16).TextColor(pick(ink.text(tk), tk.Faint, cur))
+				})
+				if row.Clicked() {
+					a.listenOpen(listenBookOnline, idx)
+					c.Invalidate()
+				}
+			}
+		})
+		if show < len(idxs) {
+			more := ui.Row(c).FillWidth().Center().PaddingTop(4)
+			more.Children(func() {
+				btn, clicked := tagButton(c, tk, "online-more:"+level,
+					"加载剩余 "+itoa(len(idxs)-show)+" 条", lucide.ChevronDown())
+				_ = btn
+				if clicked {
+					if a.listenOnlineAll == nil {
+						a.listenOnlineAll = map[string]bool{}
+					}
+					a.listenOnlineAll[level] = true
+					c.Invalidate()
+				}
+			})
+		}
+	})
 }
 
 func (a *App) listenExtraNotice(c *ui.Context, tk design.Palette, ink listenInk,
@@ -742,13 +877,14 @@ func (a *App) listenPrepareVirtual(book, idx int, pos time.Duration) {
 	a.listenQuiz = nil
 	a.listenQuizSel = nil
 	a.listenQuizChecked = false
-	a.listenQuizOpen = false
 	a.listenQuizCheckedAt = time.Time{}
 	a.Prog.Settings.ListenBook = book
 	a.Prog.Settings.ListenLesson = idx
 	a.save()
 	a.listenProgDone.Store(0)
 	a.listenProgTotal.Store(0)
+	a.listenProgAnim = 0
+	a.listenProgAt = time.Now()
 }
 
 func openListenAudio(path string) (*audio.Player, error) {
@@ -798,36 +934,47 @@ func alignListenLines(lines []listening.Line, dur time.Duration) {
 	}
 }
 
-// ensureImportAudio builds one audio file for an imported article: every
-// sentence is turned into speech by speecher's TTS endpoint and cached, then
-// the pieces are joined into a single recording the player can seek in.
-func ensureImportAudio(ctx context.Context, imp listening.Imported, on func(done, total int64)) (string, error) {
-	dir := listening.CacheDir()
-	if dir == "" {
-		return "", errors.New("没有听力缓存目录")
+// openListenAudioBytes opens an mp3 that was fetched into memory, so an
+// online recording plays without ever being written to disk.
+func openListenAudioBytes(data []byte) (*audio.Player, error) {
+	p, err := audio.OpenStream(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
 	}
-	dst := filepath.Join(dir, "导入文章", imp.ID+".mp3")
+	p.SetPreservesPitch(true)
+	return p, nil
+}
+
+// ensureImportAudio builds one audio file for an imported article: every
+// sentence is turned into speech by speecher's TTS endpoint, then the
+// pieces are joined into the article's own audio.mp3 under 导入文章/<id>/.
+// That file is the learner's offline copy and is listed in 离线内容.
+func ensureImportAudio(ctx context.Context, imp listening.Imported, on func(done, total int64)) (string, error) {
+	dst := listening.ImportAudioPath(imp.ID)
+	if dst == "" {
+		return "", errors.New("没有听力数据目录")
+	}
 	if st, err := os.Stat(dst); err == nil && st.Size() > 0 {
 		return dst, nil
 	}
 	if len(imp.Sentences) == 0 {
 		return "", errors.New("这篇文章没有句子")
 	}
-	parts := make([]string, len(imp.Sentences))
+	parts := make([][]byte, len(imp.Sentences))
 	for i, s := range imp.Sentences {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		p, err := speecher.EnsureTTS(ctx, s, "en-us")
+		data, err := speecher.TTSAudioData(ctx, s, "en-us")
 		if err != nil {
 			return "", err
 		}
-		parts[i] = p
+		parts[i] = data
 		if on != nil {
 			on(int64(i+1), int64(len(imp.Sentences)))
 		}
 	}
-	if err := speecher.JoinMP3(dst, parts); err != nil {
+	if err := speecher.WriteJoinedMP3(dst, parts); err != nil {
 		return "", err
 	}
 	return dst, nil
@@ -920,22 +1067,39 @@ func (a *App) listenOpenOnline(idx int, pos time.Duration) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 170*time.Second)
 		defer cancel()
-		lesson, err := speecher.FetchLesson(ctx, l.Slug)
-		if err != nil {
-			a.deliverListen(listenLoaded{gen: gen, err: "没有拿到这篇听力：" + speecherError(err)})
+		// The transcript and the recording travel together: starting both now
+		// means opening a lesson waits for the slower one, not for their sum.
+		var (
+			lesson speecher.Lesson
+			lerr   error
+			data   []byte
+			derr   error
+			wg     sync.WaitGroup
+		)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			lesson, lerr = speecher.FetchLesson(ctx, l.Slug)
+		}()
+		go func() {
+			defer wg.Done()
+			data, derr = speecher.ListeningAudioData(ctx, l.Slug, accent, func(done, total int64) {
+				a.listenProgDone.Store(done)
+				if total > 0 {
+					a.listenProgTotal.Store(total)
+				}
+			})
+		}()
+		wg.Wait()
+		if lerr != nil {
+			a.deliverListen(listenLoaded{gen: gen, err: "没有拿到这篇听力：" + speecherError(lerr)})
 			return
 		}
-		path, err := speecher.EnsureListeningAudio(ctx, l.Slug, accent, func(done, total int64) {
-			a.listenProgDone.Store(done)
-			if total > 0 {
-				a.listenProgTotal.Store(total)
-			}
-		})
-		if err != nil {
-			a.deliverListen(listenLoaded{gen: gen, err: "录音没有下载下来：" + speecherError(err)})
+		if derr != nil {
+			a.deliverListen(listenLoaded{gen: gen, err: "录音没有加载下来：" + speecherError(derr)})
 			return
 		}
-		p, err := openListenAudio(path)
+		p, err := openListenAudioBytes(data)
 		if err != nil {
 			a.deliverListen(listenLoaded{gen: gen, err: "录音读不出来：" + err.Error()})
 			return
@@ -944,6 +1108,9 @@ func (a *App) listenOpenOnline(idx int, pos time.Duration) {
 		if a.listenGen != gen {
 			p.Close()
 			return
+		}
+		if a.Prog.Settings.ListenHeard == nil || !a.Prog.Settings.ListenHeard[l.Slug] {
+			a.markListenOnline(l.Slug, false)
 		}
 		a.deliverListen(listenLoaded{gen: gen, player: p, duration: p.Duration()})
 
@@ -968,252 +1135,304 @@ func (a *App) listenOpenOnline(idx int, pos time.Duration) {
 }
 
 // listenAccentChip toggles the online recording between British and
-// American and reopens the lesson at the same place.
+// American. The subtitles, quiz and place in the lesson stay exactly where
+// they are: only the audio is replaced, at the same playhead, so the switch
+// is quick and never redraws the page.
 func (a *App) listenAccentChip(c *ui.Context, tk design.Palette, ink listenInk) {
 	label := "英音"
 	if a.listenAccent == "us" {
 		label = "美音"
 	}
+	if a.listenAccentBusy {
+		label = "切换中…"
+	}
 	b := tap(c).Key("listen-accent").Height(30).PaddingX(10).Radius(9).
 		Row().AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer).
 		Background(tk.Well)
-	if b.Hovered() {
+	if b.Hovered() && !a.listenAccentBusy {
 		b.Background(b.AnimateColor("bg", hoverWash(tk), design.Cross))
 	}
 	b.Label("切换口音")
 	smallTip(c, tk, b, "切换英音 / 美音")
 	pressPose(b)
 	b.Children(func() {
-		ui.Icon(c, lucide.Languages()).FontSize(12).TextColor(ink.text(tk))
+		if a.listenAccentBusy {
+			spinner(c, tk, ink.text(tk), 12)
+		} else {
+			ui.Icon(c, lucide.Languages()).FontSize(12).TextColor(ink.text(tk))
+		}
 		text(c, label, design.SizeMicro, 600, tk.Text)
 	})
-	if b.Clicked() {
-		pos := a.listenPos
-		if a.listenPlayer != nil {
-			pos = a.listenPlayer.Position()
-		}
-		if a.listenAccent == "us" {
-			a.listenAccent = "gb"
-		} else {
-			a.listenAccent = "us"
-		}
-		a.listenOpenAt(listenBookOnline, a.listenLesson, pos)
-		c.Invalidate()
+	if !b.Clicked() || a.listenAccentBusy {
+		return
 	}
+	prev, next := "gb", "us"
+	if a.listenAccent == "us" {
+		prev, next = "us", "gb"
+	}
+	if a.listenBook == listenBookOnline && a.listenPlayer != nil {
+		pos := a.listenPlayer.Position()
+		play := a.listenPlayer.Playing()
+		if play {
+			a.listenPlayer.Pause()
+		}
+		slug := ""
+		if a.listenLesson >= 0 && a.listenLesson < len(a.listenOnline) {
+			slug = a.listenOnline[a.listenLesson].Slug
+		}
+		a.listenAccent = next
+		a.listenAccentBusy = true
+		a.listenAccentGen++
+		gen := a.listenAccentGen
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			data, err := speecher.ListeningAudioData(ctx, slug, next, nil)
+			if err != nil {
+				a.listenAccentCh <- listenAccentResult{gen: gen, accent: prev, pos: pos, play: play,
+					err: speecherError(err)}
+				return
+			}
+			p, err := openListenAudioBytes(data)
+			if err != nil {
+				a.listenAccentCh <- listenAccentResult{gen: gen, accent: prev, pos: pos, play: play,
+					err: "录音读不出来：" + err.Error()}
+				return
+			}
+			a.listenAccentCh <- listenAccentResult{gen: gen, accent: next, player: p,
+				duration: p.Duration(), pos: pos, play: play}
+		}()
+		c.Invalidate()
+		return
+	}
+	a.listenAccent = next
+	if a.listenBook == listenBookOnline && a.listenLoading {
+		// The first recording is still arriving: restart it for the new
+		// accent while the loading card stays on screen.
+		a.listenOpenOnline(a.listenLesson, a.listenPos)
+	}
+	c.Invalidate()
 }
 
-// ---- quiz for online listening ---------------------------------------------
+// applyListenAccent puts the newly fetched accent on the open player
+// without touching the lines, quiz or scroll position.
+func (a *App) applyListenAccent(c *ui.Context, r listenAccentResult) {
+	if r.gen != a.listenAccentGen {
+		if r.player != nil {
+			r.player.Close()
+		}
+		return
+	}
+	a.listenAccentBusy = false
+	if r.err != "" {
+		if r.accent != "" {
+			a.listenAccent = r.accent
+		}
+		if old := a.listenPlayer; old != nil {
+			if r.pos > 0 && r.pos < a.listenDuration {
+				old.Seek(r.pos)
+			}
+			if r.play {
+				old.Play()
+			}
+		}
+		a.noteNow("口音切换没有成功，继续使用原来的录音")
+		c.Invalidate()
+		return
+	}
+	if r.player == nil {
+		c.Invalidate()
+		return
+	}
+	if old := a.listenPlayer; old != nil {
+		old.Close()
+	}
+	p := r.player
+	p.SetPreservesPitch(true)
+	p.SetSpeed(a.listenSpeed)
+	p.OnEnd(func() { a.listenEnded.Store(true) })
+	a.listenPlayer = p
+	a.listenDuration = r.duration
+	a.listenPos = r.pos
+	if len(a.listenLines) > 0 {
+		// The other accent runs a different length; spread the sentences
+		// over the new recording so the highlight stays with the voice.
+		alignListenLines(a.listenLines, r.duration)
+		a.listenScrollLine = -1
+	}
+	if r.pos > 0 && r.pos < r.duration {
+		p.Seek(r.pos)
+	}
+	if r.accent != "" {
+		a.listenAccent = r.accent
+	}
+	if r.play {
+		p.Play()
+	}
+	c.Invalidate()
+}
 
-func (a *App) listenQuizButton(c *ui.Context, tk design.Palette, ink listenInk) {
-	label := "答题"
-	if a.listenQuizChecked {
-		right := 0
-		for i, q := range a.listenQuiz {
-			if i < len(a.listenQuizSel) && a.listenQuizSel[i] == q.Correct {
+// ---- quiz inline beneath the subtitles -----------------------------------
+
+// listenQuizInline is the comprehension check under an online lesson's
+// subtitles. It sits in the page's own scroll, so that scrolling down from
+// the recording and transcript arrives at the questions without a sheet
+// covering either. Every question has to be answered before 查看答案 opens;
+// each lesson is checked once, marks right and wrong where they were picked,
+// and can then be tried again.
+func (a *App) listenQuizInline(c *ui.Context, tk design.Palette, ink listenInk) {
+	qs := a.listenQuiz
+	if len(qs) == 0 {
+		return
+	}
+	right, answered := 0, 0
+	for i, q := range qs {
+		if i < len(a.listenQuizSel) && a.listenQuizSel[i] >= 0 {
+			answered++
+			if a.listenQuizSel[i] == q.Correct {
 				right++
 			}
 		}
-		label = itoa(right) + "/" + itoa(len(a.listenQuiz))
 	}
-	b := tap(c).Key("listen-quiz").Height(30).PaddingX(10).Radius(9).
-		Row().AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer).
-		Background(tk.Well)
-	if a.listenQuizOpen {
-		b.Background(tk.Raised)
-	} else if b.Hovered() {
-		b.Background(b.AnimateColor("bg", hoverWash(tk), design.Cross))
-	}
-	b.Label("答题")
-	smallTip(c, tk, b, "听力理解题")
-	pressPose(b)
-	b.Children(func() {
-		ui.Icon(c, lucide.ListChecks()).FontSize(12).TextColor(ink.text(tk))
-		text(c, label, design.SizeMicro, 600, tk.Text)
-	})
-	if b.Clicked() {
-		a.listenQuizOpen = true
-		a.listenQuizAt = time.Now()
-		a.listenQuizScroll.Y = 0
-		c.Invalidate()
-	}
-}
-
-// listenQuizSheet is the comprehension questions over the player. Each
-// lesson is checked once, showing right and wrong where they were picked,
-// and can then be tried again. The audio keeps playing underneath so the
-// learner can listen back to a line while answering.
-func (a *App) listenQuizSheet(c *ui.Context, tk design.Palette) {
-	if !a.listenQuizOpen || len(a.listenQuiz) == 0 {
-		a.listenQuizOpen = false
-		return
-	}
-	if c.KeyDown(ui.KeyEscape) {
-		a.listenQuizOpen = false
-		return
-	}
-	winW, winH := c.Size()
-	w := min(float32(580), winW-32)
-	h := min(float32(660), winH-44)
-	x := (winW - w) / 2
-	y := (winH - h) / 2
-	k := windowIn(a.listenQuizAt, time.Time{}, false)
-	ink := listenColors(tk, listenBookOnline)
-
-	ui.Overlay(c, func() {
-		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
-		back.OnClick(func() { a.listenQuizOpen = false })
-	})
-	ui.Overlay(c, func() {
-		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(w).Height(h).
-			Radius(design.RadiusPanel).Modal()
-		panel.OnClick(func() {})
-		windowSurface(c, tk, panel, k, false)
-		panel.Children(func() {
-			ui.Column(c).FillWidth().Grow(1).Basis(0).MinHeight(0).Padding(4).Children(func() {
-				// Header
-				ui.Row(c).FillWidth().Padding(18, 16, 10, 16).AlignItems(ui.Center).Gap(10).Children(func() {
-					ui.Box(c).Size(34, 34).Radius(10).Center().Background(ink.tint).
-						Children(func() {
-							ui.Icon(c, lucide.ListChecks()).FontSize(17).TextColor(ink.text(tk))
-						})
-					ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
-						text(c, "听力理解", design.SizeHeadline, 700, tk.Text)
-						text(c, "共 "+itoa(len(a.listenQuiz))+" 题 · 选好后查看答案，可重新作答",
-							design.SizeMicro, 400, tk.Faint)
-					})
-					if _, clicked := iconButton(c, tk, lucide.X(), 15, 30, tk.Muted); clicked {
-						a.listenQuizOpen = false
-						return
-					}
+	ui.Column(c).FillWidth().Gap(10).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+			ui.Box(c).Size(34, 34).Radius(10).Center().Shrink(0).Background(ink.tint).
+				Children(func() {
+					ui.Icon(c, lucide.ListChecks()).FontSize(16).TextColor(ink.text(tk))
 				})
-				hairline(c, tk)
+			ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
+				text(c, "听力理解", design.SizeHeadline, 700, tk.Text)
+				text(c, "共 "+itoa(len(qs))+" 题 · 全部选好后查看答案，可重新作答",
+					design.SizeMicro, 400, tk.Faint)
+			})
+			if a.listenQuizChecked {
+				pill(c, tk, "答对 "+itoa(right)+" / "+itoa(len(qs)),
+					lucide.CircleCheck(), tk.Success, tk.SuccessTint)
+			} else {
+				text(c, "已答 "+itoa(answered)+" / "+itoa(len(qs)),
+					design.SizeCaption, 500, tk.Faint)
+			}
+		})
 
-				// Questions
-				ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.listenQuizScroll).Children(func() {
-					ui.Column(c).FillWidth().Padding(16, 12).Gap(16).Children(func() {
-						for qi, q := range a.listenQuiz {
-							qi, q := qi, q
-							sel := -1
-							if qi < len(a.listenQuizSel) {
-								sel = a.listenQuizSel[qi]
+		box := card(c, tk).FillWidth().Padding(18).Gap(18)
+		box.Children(func() {
+			for qi, q := range qs {
+				qi, q := qi, q
+				sel := -1
+				if qi < len(a.listenQuizSel) {
+					sel = a.listenQuizSel[qi]
+				}
+				ui.Column(c).FillWidth().Gap(8).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(10).Children(func() {
+						ui.Box(c).Width(26).Height(24).Radius(8).Center().Shrink(0).
+							Background(ink.tint).Children(func() {
+							text(c, fmt.Sprintf("%02d", qi+1), 10, 700, ink.text(tk))
+						})
+						text(c, q.Prompt, design.SizeBody, 600, tk.Text).Grow(1).Basis(0)
+					})
+					ui.Column(c).FillWidth().Gap(6).PaddingLeft(36).Children(func() {
+						for ci, choice := range q.Choices {
+							ci, choice := ci, choice
+							row := ui.ButtonBase(c).Key(fmt.Sprintf("quiz:%d:%d", qi, ci)).
+								FillWidth().Height(42).PaddingX(12).Radius(10).
+								Row().AlignItems(ui.Center).Gap(10).Cursor(ui.CursorPointer)
+							row.Label(choice)
+							chosen := sel == ci
+							bg := tk.Well
+							border := ui.Transparent
+							fg := tk.Text
+							mark := ""
+							switch {
+							case a.listenQuizChecked && ci == q.Correct:
+								bg, border, fg = tk.SuccessTint, tk.Success, tk.Text
+								mark = "correct"
+							case a.listenQuizChecked && chosen && ci != q.Correct:
+								bg, border, fg = tk.ErrorTint, tk.Error, tk.Text
+								mark = "wrong"
+							case chosen:
+								bg, border = withAlpha(ink.bright, 0.16), ink.bright
+							case row.Hovered() && !a.listenQuizChecked:
+								bg = hoverWash(tk)
 							}
-							box := ui.Column(c).FillWidth().Gap(8)
-							box.Children(func() {
-								ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(9).Children(func() {
-									ui.Box(c).Width(24).Height(22).Radius(7).Center().Shrink(0).
-										Background(tk.Well).Children(func() {
-										text(c, fmt.Sprintf("%02d", qi+1), 10, 700, tk.Muted)
-									})
-									text(c, q.Prompt, design.SizeBody, 600, tk.Text).Grow(1).Basis(0)
-								})
-								for ci, choice := range q.Choices {
-									ci, choice := ci, choice
-									row := ui.ButtonBase(c).Key(fmt.Sprintf("quiz:%d:%d", qi, ci)).
-										FillWidth().Height(40).PaddingX(10).Radius(10).
-										Row().AlignItems(ui.Center).Gap(10).
-										Cursor(ui.CursorPointer)
-									row.Label(choice)
-									chosen := sel == ci
-									bg := tk.Well
-									border := ui.Transparent
-									fg := tk.Text
-									mark := ""
-									switch {
-									case a.listenQuizChecked && ci == q.Correct:
-										bg, border, fg = tk.SuccessTint, tk.Success, tk.Text
-										mark = "correct"
-									case a.listenQuizChecked && chosen && ci != q.Correct:
-										bg, border, fg = tk.ErrorTint, tk.Error, tk.Text
-										mark = "wrong"
-									case chosen:
-										bg, border = withAlpha(ink.bright, 0.16), ink.bright
-									case row.Hovered() && !a.listenQuizChecked:
-										bg = hoverWash(tk)
-									}
-									row.Background(row.AnimateColor("bg", bg, design.Cross))
-									row.BorderColor(row.AnimateColor("border", border, design.Cross))
-									row.Border(1, ui.Transparent)
-									pressPose(row)
-									row.Children(func() {
-										ui.Box(c).Size(22, 22).Radius(11).Center().Shrink(0).
-											Background(pick(tk.Surface, border, border != ui.Transparent)).
-											Children(func() {
-												switch mark {
-												case "correct":
-													ui.Icon(c, lucide.Check()).FontSize(12).
-														TextColor(tk.Success)
-												case "wrong":
-													ui.Icon(c, lucide.X()).FontSize(12).
-														TextColor(tk.Error)
-												default:
-													text(c, string(rune('A'+ci)), 10, 700, tk.Muted)
-												}
-											})
-										text(c, choice, design.SizeCaption, 500, fg).Grow(1).Basis(0)
-									})
-									if row.Clicked() && !a.listenQuizChecked {
-										if qi >= len(a.listenQuizSel) {
-											a.listenQuizSel = make([]int, len(a.listenQuiz))
-											for j := range a.listenQuizSel {
-												a.listenQuizSel[j] = -1
-											}
+							row.Background(row.AnimateColor("bg", bg, design.Cross))
+							row.BorderColor(row.AnimateColor("border", border, design.Cross))
+							row.Border(1, ui.Transparent)
+							pressPose(row)
+							row.Children(func() {
+								ui.Box(c).Size(24, 24).Radius(12).Center().Shrink(0).
+									Background(pick(tk.Surface, border, border != ui.Transparent)).
+									Children(func() {
+										switch mark {
+										case "correct":
+											ui.Icon(c, lucide.Check()).FontSize(12).
+												TextColor(tk.Success)
+										case "wrong":
+											ui.Icon(c, lucide.X()).FontSize(12).
+												TextColor(tk.Error)
+										default:
+											text(c, string(rune('A'+ci)), 10, 700,
+												pick(tk.Muted, ink.text(tk), chosen))
 										}
-										a.listenQuizSel[qi] = ci
-										c.Invalidate()
+									})
+								text(c, choice, design.SizeCaption, 500, fg).Grow(1).Basis(0)
+							})
+							if row.Clicked() && !a.listenQuizChecked {
+								if qi >= len(a.listenQuizSel) {
+									a.listenQuizSel = make([]int, len(qs))
+									for j := range a.listenQuizSel {
+										a.listenQuizSel[j] = -1
 									}
 								}
-							})
+								a.listenQuizSel[qi] = ci
+								c.Invalidate()
+							}
 						}
 					})
 				})
+			}
 
-				// Footer
-				hairline(c, tk)
-				ui.Row(c).FillWidth().Padding(16, 12, 16, 16).AlignItems(ui.Center).Gap(10).Children(func() {
-					answered := 0
-					right := 0
-					for i, q := range a.listenQuiz {
-						if i < len(a.listenQuizSel) && a.listenQuizSel[i] >= 0 {
-							answered++
-							if a.listenQuizSel[i] == q.Correct {
-								right++
-							}
-						}
+			hairline(c, tk)
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+				if a.listenQuizChecked {
+					msg := "答对 " + itoa(right) + " / " + itoa(len(qs))
+					if right == len(qs) {
+						msg = "全部答对 · 很好"
 					}
-					if a.listenQuizChecked {
-						text(c, "答对 "+itoa(right)+" / "+itoa(len(a.listenQuiz)), design.SizeCallout, 650, tk.Text)
+					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, lucide.Sparkles()).FontSize(14).TextColor(tk.Success)
+						text(c, msg, design.SizeCallout, 650, tk.Text)
+					})
+					ui.Spacer(c).Grow(1)
+					btn, clicked := tagButton(c, tk, "quiz-again", "重新作答", lucide.RotateCcw())
+					_ = btn
+					if clicked {
+						for i := range a.listenQuizSel {
+							a.listenQuizSel[i] = -1
+						}
+						a.listenQuizChecked = false
+						a.listenQuizCheckedAt = time.Time{}
+						c.Invalidate()
+					}
+				} else {
+					if answered < len(qs) {
+						text(c, "还有 "+itoa(len(qs)-answered)+" 题没选，全部选好后再查看答案",
+							design.SizeCaption, 500, tk.Faint)
 					} else {
-						text(c, "已答 "+itoa(answered)+" / "+itoa(len(a.listenQuiz)), design.SizeCaption, 500, tk.Faint)
+						text(c, "全部选好了，可以查看答案", design.SizeCaption, 500, tk.Faint)
 					}
 					ui.Spacer(c).Grow(1)
-					if a.listenQuizChecked {
-						again, clicked := tagButton(c, tk, "quiz-again", "重新作答", lucide.RotateCcw())
-						_ = again
-						if clicked {
-							for i := range a.listenQuizSel {
-								a.listenQuizSel[i] = -1
-							}
-							a.listenQuizChecked = false
-							a.listenQuizCheckedAt = time.Time{}
-							a.listenQuizScroll.Y = 0
-							c.Invalidate()
+					btn, clicked := primary(c, tk, "查看答案", answered == len(qs))
+					_ = btn
+					if clicked && answered == len(qs) {
+						a.listenQuizChecked = true
+						a.listenQuizCheckedAt = time.Now()
+						if a.listenBook == listenBookOnline && a.listenLesson >= 0 &&
+							a.listenLesson < len(a.listenOnline) {
+							a.markListenOnline(a.listenOnline[a.listenLesson].Slug, true)
 						}
-						done, clicked := primary(c, tk, "完成", true)
-						_ = done
-						if clicked {
-							a.listenQuizOpen = false
-							c.Invalidate()
-						}
-					} else {
-						btn, clicked := primary(c, tk, "查看答案", answered > 0)
-						_ = btn
-						if clicked && answered > 0 {
-							a.listenQuizChecked = true
-							a.listenQuizCheckedAt = time.Now()
-							c.Invalidate()
-						}
+						c.Invalidate()
 					}
-				})
+				}
 			})
 		})
 	})
@@ -1258,12 +1477,17 @@ func (a *App) debugLoadQuiz() {
 	a.listenQuizSel = make([]int, len(lesson.Questions))
 	for i := range a.listenQuizSel {
 		a.listenQuizSel[i] = -1
-		if lesson.Questions[i].Correct == 0 {
-			a.listenQuizSel[i] = 1
-		} else {
-			a.listenQuizSel[i] = 0
-		}
 	}
-	a.listenQuizOpen = true
-	a.listenQuizAt = time.Now()
+	a.listenQuizChecked = false
+	a.listenQuizCheckedAt = time.Time{}
+	sentences := speecher.SplitSentences(lesson.Body)
+	a.listenLines = make([]listening.Line, len(sentences))
+	for i, s := range sentences {
+		a.listenLines[i] = listening.Line{Text: s}
+	}
+	alignListenLines(a.listenLines, 55*time.Second)
+	a.listenDuration = 55 * time.Second
+	a.listenPos = 8 * time.Second
+	a.listenLoading = false
+	a.listenErr = ""
 }

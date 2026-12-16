@@ -227,7 +227,7 @@ func (a *App) listenSentenceWords() []listenWordGroup {
 // opens and closes with the same motion, and the lesson makes room for it as
 // it arrives instead of being covered.
 func (a *App) listenWordsPanel(c *ui.Context, tk design.Palette) {
-	if !a.Prog.Settings.ListenLevels || a.listenView != 2 {
+	if !a.Prog.Settings.ListenLevels || a.listenView != 2 || a.listenText == listenTextAll {
 		return
 	}
 	const width = float32(304)

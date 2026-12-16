@@ -1,6 +1,7 @@
 package views
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -106,7 +107,7 @@ func TestImportSheetRenders(t *testing.T) {
 	}
 }
 
-func TestListeningQuizSheetRendersAndChecks(t *testing.T) {
+func TestListeningQuizInlineRendersAndChecks(t *testing.T) {
 	setExtraCache(t)
 	a, tt := newTestApp(t)
 	a.listenOnline = []speecher.ListeningLesson{
@@ -117,21 +118,25 @@ func TestListeningQuizSheetRendersAndChecks(t *testing.T) {
 	a.listenView = 2
 	a.listenBook = listenBookOnline
 	a.listenLesson = 0
-	a.listenLoading = true
+	a.listenLines = []listening.Line{{Text: "Reuben sleeps until ten o'clock."}}
+	a.listenLoading = false
 	a.listenQuiz = []speecher.Question{
 		{Prompt: "Until what time does Reuben sleep?", Choices: []string{"ten o'clock", "nine o'clock"}, Correct: 1},
 		{Prompt: "Which sport does he play?", Choices: []string{"golf", "tennis"}, Correct: 1},
 	}
-	a.listenQuizSel = []int{1, 0}
-	a.listenQuizOpen = true
-	a.listenQuizAt = time.Now()
+	a.listenQuizSel = []int{-1, -1}
 	tt.Frame()
 	for _, want := range []string{"听力理解", "Until what time does Reuben sleep?", "nine o'clock"} {
 		if !tt.HasText(want) {
-			t.Fatalf("quiz sheet missing %q", want)
+			t.Fatalf("inline quiz missing %q", want)
 		}
 	}
+	// Not everything is answered yet: 查看答案 must stay out of reach.
+	if a.listenQuizChecked {
+		t.Fatalf("checked before answering")
+	}
 	// Checking marks the right one and counts the score.
+	a.listenQuizSel = []int{1, 0}
 	a.listenQuizChecked = true
 	a.listenQuizCheckedAt = time.Now()
 	tt.Frame()
@@ -179,7 +184,7 @@ func TestReadingShelfAndArticleRender(t *testing.T) {
 	}
 	a.applyReadLesson(a.readLesson)
 	tt.Frame()
-	for _, want := range []string{"A Bench in the Yard", "I live in a block of flats in Swansea.", "理解题",
+	for _, want := range []string{"A Bench in the Yard", "Swansea.", "理解题",
 		"What colour is the new bench?", "听录音", "朗读", "中文"} {
 		if !tt.HasText(want) {
 			t.Fatalf("article page missing %q", want)
@@ -256,4 +261,300 @@ func TestReadingSwitcherEntryAndBack(t *testing.T) {
 		t.Fatalf("restoreLastScreen did not reopen reading on its shelf")
 	}
 	_ = domain.Version
+}
+
+func TestReadingQuizNeedsEveryAnswer(t *testing.T) {
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	a.readCatalog = []speecher.ReadingLesson{
+		{Slug: "a-card", Level: "a1", Title: "A Card", Words: 20, Questions: 2},
+	}
+	a.readCatalogLoaded = true
+	a.readLevel = "a1"
+	a.readSlug = "a-card"
+	a.readView = 1
+	a.screen = ScreenReading
+	a.readLesson = speecher.Lesson{
+		Slug: "a-card", Level: "a1", Title: "A Card", Body: "A card for you.",
+		Questions: []speecher.Question{
+			{Prompt: "Who sent it?", Choices: []string{"Ann", "Ben"}, Correct: 1},
+			{Prompt: "What is it?", Choices: []string{"card", "book"}, Correct: 0},
+		},
+	}
+	a.applyReadLesson(a.readLesson)
+	tt.SetSize(1180, 1400)
+	tt.Frame()
+	a.readAnswers = []int{1, -1}
+	tt.Frame()
+	if !tt.HasText("还有 1 题没选") {
+		t.Fatalf("unfinished quiz did not say one question is left")
+	}
+	_ = tt.Click("查看答案")
+	tt.Frame()
+	if a.readChecked {
+		t.Fatalf("查看答案 checked the quiz with a question unanswered")
+	}
+	a.readAnswers = []int{1, 0}
+	tt.Frame()
+	if err := tt.Click("查看答案"); err != nil {
+		t.Fatalf("click 查看答案: %v", err)
+	}
+	tt.Frame()
+	if !a.readChecked || !tt.HasText("答对 2 / 2") {
+		t.Fatalf("checked=%v, texts=%v", a.readChecked, tt.Texts())
+	}
+}
+
+func TestReadingShelfShowsEightThenRemaining(t *testing.T) {
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	for i := 0; i < 10; i++ {
+		a.readCatalog = append(a.readCatalog, speecher.ReadingLesson{
+			Slug: fmt.Sprintf("s-%d", i), Level: "a1", Title: fmt.Sprintf("Story %02d", i+1),
+			Words: 100, Questions: 1,
+		})
+	}
+	a.readCatalogLoaded = true
+	a.readLevel = "a1"
+	a.readLimit = 0
+	a.screen = ScreenReading
+	a.readView = 0
+	tt.SetSize(1180, 1700)
+	tt.Frame()
+	if !tt.HasText("Story 01") || !tt.HasText("Story 08") || tt.HasText("Story 09") {
+		t.Fatalf("shelf did not stop at eight rows")
+	}
+	if !tt.HasText("加载剩余 2 条") {
+		t.Fatalf("shelf missing 加载剩余 2 条")
+	}
+	if err := tt.Click("加载剩余 2 条"); err != nil {
+		t.Fatalf("click more: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("Story 09") || !tt.HasText("Story 10") {
+		t.Fatalf("loading the rest did not show the remaining rows")
+	}
+}
+
+func TestReadingLookupAndPrevNext(t *testing.T) {
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	a.readCatalog = []speecher.ReadingLesson{
+		{Slug: "one", Level: "a1", Title: "First Story", Words: 12, Questions: 0},
+		{Slug: "two", Level: "a1", Title: "Second Story", Words: 12, Questions: 0},
+		{Slug: "three", Level: "a1", Title: "Third Story", Words: 12, Questions: 0},
+	}
+	a.readCatalogLoaded = true
+	a.readLevel = "a1"
+	a.readSlug = "two"
+	a.readView = 1
+	a.screen = ScreenReading
+	a.readLesson = speecher.Lesson{Slug: "two", Level: "a1", Title: "Second Story", Body: "A bench is in the yard."}
+	a.applyReadLesson(a.readLesson)
+	tt.SetSize(1180, 1400)
+	tt.Frame()
+	if !tt.HasText("上一篇") || !tt.HasText("下一篇") {
+		t.Fatalf("article bottom missing 上一篇 / 下一篇")
+	}
+	// Words in the passage can be looked up.
+	w, ok := domain.Lookup("bench")
+	if !ok || w.IPA == "" {
+		t.Skip("bench missing from the dictionary")
+	}
+	rect, ok := tt.Find("bench")
+	if !ok {
+		t.Fatalf("passage word is not a separate lookup target")
+	}
+	tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+	tt.Advance(700 * time.Millisecond)
+	tt.Frame()
+	if !a.lookupOn || !tt.HasText(w.IPA) {
+		t.Fatalf("hovering bench did not open its card (lookupOn=%v)", a.lookupOn)
+	}
+	// The left control goes to the previous passage. Move off the word so
+	// the lookup card has closed before pressing it.
+	tt.Move(4, 4)
+	time.Sleep(420 * time.Millisecond)
+	tt.Frame()
+	if err := tt.Click("上一篇"); err != nil {
+		t.Fatalf("click 上一篇: %v", err)
+	}
+	tt.Frame()
+	if a.readSlug != "one" {
+		t.Fatalf("上一篇 opened %q, want one", a.readSlug)
+	}
+}
+
+func TestReadingSpeedMenuChangesPlaybackRate(t *testing.T) {
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	a.readCatalog = []speecher.ReadingLesson{{Slug: "one", Level: "a1", Title: "First Story", Words: 12, Questions: 0}}
+	a.readCatalogLoaded = true
+	a.readLevel = "a1"
+	a.readSlug = "one"
+	a.readView = 1
+	a.screen = ScreenReading
+	a.readLesson = speecher.Lesson{Slug: "one", Level: "a1", Title: "First Story", Body: "A short story."}
+	a.applyReadLesson(a.readLesson)
+	tt.SetSize(1180, 1000)
+	tt.Frame()
+	if err := tt.Click("1×"); err != nil {
+		t.Fatalf("click speed chip: %v", err)
+	}
+	tt.Frame()
+	if !a.readSpeedOpen {
+		t.Fatalf("speed menu did not open")
+	}
+	if err := tt.Click("1.5×"); err != nil {
+		t.Fatalf("click 1.5×: %v", err)
+	}
+	tt.Frame()
+	if a.readAudioSpeed != 1.5 || a.readSpeedOpen {
+		t.Fatalf("speed=%v open=%v", a.readAudioSpeed, a.readSpeedOpen)
+	}
+}
+
+func TestOnlineListeningLevelsEightAndProgress(t *testing.T) {
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	for i := 0; i < 10; i++ {
+		a.listenOnline = append(a.listenOnline, speecher.ListeningLesson{
+			Slug: fmt.Sprintf("clip-%d", i), Level: "a1", Title: fmt.Sprintf("Clip %02d", i+1),
+			Questions: 3, Secs: 60,
+		})
+	}
+	a.listenOnlineLoaded = true
+	a.screen = ScreenListening
+	a.listenView = 1
+	a.listenBook = listenBookOnline
+	tt.SetSize(1180, 1800)
+	tt.Frame()
+	if !tt.HasText("Clip 08") || tt.HasText("Clip 09") {
+		t.Fatalf("online level list did not stop at eight rows")
+	}
+	for _, want := range []string{"加载剩余 2 条", "已收听 0 / 10", "已完成 0 / 10",
+		"初级", "10 段录音", listenLevelDescs["a1"]} {
+		if !tt.HasText(want) {
+			t.Fatalf("online level header missing %q", want)
+		}
+	}
+	if err := tt.Click("加载剩余 2 条"); err != nil {
+		t.Fatalf("click online more: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("Clip 09") || !tt.HasText("Clip 10") {
+		t.Fatalf("online remaining rows did not load")
+	}
+}
+
+func TestListeningQuizNeedsEveryAnswerAndMarksDone(t *testing.T) {
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	a.listenOnline = []speecher.ListeningLesson{
+		{Slug: "a-bad-saturday", Level: "a1", Title: "A Bad Saturday", Questions: 2, Secs: 55.4},
+	}
+	a.listenOnlineLoaded = true
+	a.screen = ScreenListening
+	a.listenView = 2
+	a.listenBook = listenBookOnline
+	a.listenLesson = 0
+	a.listenLoading = false
+	a.listenLines = []listening.Line{{Text: "Reuben sleeps until ten o'clock."}}
+	a.listenQuiz = []speecher.Question{
+		{Prompt: "Until what time does Reuben sleep?", Choices: []string{"ten o'clock", "nine o'clock"}, Correct: 1},
+		{Prompt: "Which sport does he play?", Choices: []string{"golf", "tennis"}, Correct: 1},
+	}
+	a.listenQuizSel = []int{1, -1}
+	a.listenQuizChecked = false
+	tt.SetSize(1180, 1500)
+	tt.Frame()
+	if !tt.HasText("还有 1 题没选") {
+		t.Fatalf("inline quiz did not say one question is left")
+	}
+	_ = tt.Click("查看答案")
+	tt.Frame()
+	if a.listenQuizChecked {
+		t.Fatalf("listening quiz was checked with a question unanswered")
+	}
+	a.listenQuizSel = []int{1, 0}
+	tt.Frame()
+	if err := tt.Click("查看答案"); err != nil {
+		t.Fatalf("click 查看答案: %v", err)
+	}
+	tt.Frame()
+	if !a.listenQuizChecked || !tt.HasText("答对 1 / 2") {
+		t.Fatalf("checked=%v texts=%v", a.listenQuizChecked, tt.Texts())
+	}
+	if !a.Prog.Settings.ListenHeard["a-bad-saturday"] || !a.Prog.Settings.ListenDone["a-bad-saturday"] {
+		t.Fatalf("checking the quiz did not mark heard/done")
+	}
+}
+
+func TestListenFullArticleShowsPlainTextWithLookup(t *testing.T) {
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	a.screen = ScreenListening
+	a.debugListenPlay()
+	a.listenBook = 1
+	a.listenView = 2
+	a.listenText = listenTextAll
+	a.listenTextShown = listenTextAll
+	a.listenWordsOpen = false
+	a.Prog.Settings.ListenLookup = false
+	a.Prog.Settings.ListenLevels = true
+	tt.SetSize(1180, 1000)
+	tt.Frame()
+	if !tt.HasText("全部文章") || !tt.HasText("11 句") {
+		t.Fatalf("full article view missing its heading")
+	}
+	if tt.HasText("生词面板") {
+		t.Fatalf("word panel control should be hidden in full-article mode")
+	}
+	w, ok := domain.Lookup("excuse")
+	if !ok || w.IPA == "" {
+		t.Skip("excuse missing from the dictionary")
+	}
+	rect, ok := tt.Find("Excuse")
+	if !ok {
+		t.Fatalf("full article words are not separate lookup targets")
+	}
+	tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
+	tt.Advance(700 * time.Millisecond)
+	tt.Frame()
+	if !a.lookupOn || !tt.HasText(w.IPA) {
+		t.Fatalf("full article word lookup did not open (lookupOn=%v)", a.lookupOn)
+	}
+}
+
+func TestImportRowOpensPlayerAndOfflineLibraryListsIt(t *testing.T) {
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	if _, err := listening.AddImport("My Sunday Walk", "I walked by the river. The sun was warm."); err != nil {
+		t.Fatal(err)
+	}
+	a.refreshImports()
+	a.screen = ScreenListening
+	a.listenView = 1
+	a.listenBook = listenBookImports
+	tt.Frame()
+	if !tt.HasText("My Sunday Walk") || !tt.HasText("2 句") {
+		t.Fatalf("imported list missing the article row")
+	}
+	if err := tt.Click("My Sunday Walk"); err != nil {
+		t.Fatalf("click imported row: %v", err)
+	}
+	tt.Frame()
+	if a.listenView != 2 || a.listenBook != listenBookImports || a.listenLesson != 0 {
+		t.Fatalf("clicking the row did not open the player: view=%d book=%d lesson=%d",
+			a.listenView, a.listenBook, a.listenLesson)
+	}
+	// The offline library lists imported articles with their size.
+	a.DebugListenOffline()
+	tt.SetSize(1180, 1400)
+	tt.Frame()
+	for _, want := range []string{"离线内容", "导入文章", "My Sunday Walk", "1 篇"} {
+		if !tt.HasText(want) {
+			t.Fatalf("offline library missing %q", want)
+		}
+	}
 }
