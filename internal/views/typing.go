@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/rand"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -180,14 +181,12 @@ func (a *App) typingPlanLine() string {
 		if d, ok := domain.DictByID(a.typingBook()); ok {
 			title = d.Title
 		}
-		if total := domain.TypingGroupCount(a.typingBook()); total > 0 {
-			source = "第 " + itoa(a.Prog.TypingNextGroup(a.typingBook())+1) + "/" + itoa(total) +
-				" 组 · " + title
+		if total := domain.TypingGroupCount(a.typingBook(), a.typingCount); total > 0 {
+			source = "第 " + itoa(a.Prog.TypingNextGroup(a.typingBook(), a.typingCount)+1) + "/" +
+				itoa(total) + " 组 · " + title
 		} else {
 			source = title
 		}
-		// 整本书一轮正好是一组，不受「一组多长」影响。
-		return itoa(domain.TypingGroupSize) + " 个 · " + typingModeTitles[a.typingMode] + " · " + source
 	} else {
 		source = "到期复习 · " + itoa(a.Prog.DueCount(time.Now())) + " 个词"
 	}
@@ -199,14 +198,14 @@ func (a *App) typingPlanLine() string {
 // round's 本组词 sheet, so the front page stays quiet.
 func (a *App) typingGroupProgressLine() string {
 	book := a.typingBook()
-	total := domain.TypingGroupCount(book)
+	total := domain.TypingGroupCount(book, a.typingCount)
 	if total == 0 {
 		return "尚未分组"
 	}
-	if a.Prog.TypingGroupDoneCount(book) >= total {
+	if a.Prog.TypingGroupDoneCount(book, a.typingCount) >= total {
 		return "全部打完"
 	}
-	return "第 " + itoa(a.Prog.TypingNextGroup(book)+1) + " / " + itoa(total) + " 组"
+	return "第 " + itoa(a.Prog.TypingNextGroup(book, a.typingCount)+1) + " / " + itoa(total) + " 组"
 }
 
 // typingModeRow is three cards: the modes are different enough to deserve
@@ -290,12 +289,7 @@ func (a *App) typingChoices(c *ui.Context, tk design.Palette) {
 	box := card(c, tk).FillWidth().Padding(20).Gap(16)
 	design.RiseIn(c, box)
 	box.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.End).Children(func() {
-			ui.Column(c).Gap(3).Children(func() {
-				text(c, "这一组", design.SizeHeadline, 650, tk.Text)
-				text(c, "先选词从哪里来，再定打多长。", design.SizeCaption, 400, tk.Faint)
-			})
-		})
+		text(c, "这一组", design.SizeHeadline, 650, tk.Text)
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Stretch).Children(func() {
 			for i := range typingSourceTitles {
 				a.typingSourceTile(c, tk, i)
@@ -316,16 +310,19 @@ func (a *App) typingChoices(c *ui.Context, tk design.Palette) {
 				ui.Spacer(c).Grow(1)
 				text(c, a.typingGroupProgressLine(), design.SizeCaption, 500, tk.Faint)
 			})
-		} else {
+		}
+		if a.typingSource != 2 {
+			// 本课与当前词书共用同一套每组词数；三个预设和一个自定义
+			// 输入框放在同一行，自定义只要在框里敲数字即可。
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-				text(c, "一组多长", design.SizeCaption, 600, tk.Muted)
+				text(c, "每组多长", design.SizeCaption, 600, tk.Muted)
 				ui.Spacer(c).Grow(1)
 				for i, n := range typingCounts {
 					a.typingLengthPill(c, tk, i, n)
 				}
+				a.typingCustomCount(c, tk)
 			})
 		}
-		text(c, a.typingSourceNote(), design.SizeMicro, 400, tk.Faint)
 	})
 }
 
@@ -483,6 +480,14 @@ func (a *App) typingBookList(c *ui.Context, tk design.Palette) {
 			bg = tk.Well
 		}
 		row.Background(row.AnimateColor("bg", bg, design.Cross))
+		// Opening the shelf should land on the book in use, not at the top
+		// of a long list. One scroll per opening keeps it calm and direct.
+		if on && !a.typingBookScrolled {
+			row.ScrollIntoView(ui.ScrollIntoViewOptions{
+				Block: ui.ScrollCenter, Animation: &ui.Smooth,
+			})
+			a.typingBookScrolled = true
+		}
 		if tk.Sketch {
 			if on {
 				row = skFrameStrong(row, tk, 13)
@@ -517,12 +522,13 @@ func (a *App) typingBookList(c *ui.Context, tk design.Palette) {
 // typingBookMeta is the one quiet line under a book in the typing shelf:
 // its shelf, its size and how far this book's whole-book typing has reached.
 func (a *App) typingBookMeta(d domain.Dict) string {
-	line := d.Group + " · " + itoa(d.Words) + " 词"
-	if total := domain.TypingGroupCount(d.ID); total > 0 {
-		if a.Prog.TypingGroupDoneCount(d.ID) >= total {
+	line := d.Group + " · " + itoa(len(domain.BookWordIDs(d.ID))) + " 词"
+	if total := domain.TypingGroupCount(d.ID, a.typingCount); total > 0 {
+		if a.Prog.TypingGroupDoneCount(d.ID, a.typingCount) >= total {
 			return line + " · 已打完"
 		}
-		return line + " · 第 " + itoa(a.Prog.TypingNextGroup(d.ID)+1) + "/" + itoa(total) + " 组"
+		return line + " · 第 " +
+			itoa(a.Prog.TypingNextGroup(d.ID, a.typingCount)+1) + "/" + itoa(total) + " 组"
 	}
 	return line + " · " + itoa(d.Lessons) + " 课"
 }
@@ -533,6 +539,7 @@ func (a *App) openTypingBooks() {
 	a.typingBookAt = time.Now()
 	a.typingBookQuery = ""
 	a.typingBookScroll = ui.ScrollState{}
+	a.typingBookScrolled = false
 }
 
 // closeTypingBooks puts the shelf away and gives the keyboard back.
@@ -547,14 +554,13 @@ func (a *App) closeTypingBooks(c *ui.Context) {
 func (a *App) typingSourceMeta(src int) string {
 	switch src {
 	case 1:
-		total := domain.TypingGroupCount(a.typingBook())
-		if total > 0 {
-			return itoa(total) + " 组 · 每组 " + itoa(domain.TypingGroupSize) + " 词"
+		book := a.typingBook()
+		words := len(domain.BookWordIDs(book))
+		total := domain.TypingGroupCount(book, a.typingCount)
+		if words > 0 && total > 0 {
+			return itoa(words) + " 词 · " + itoa(total) + " 组"
 		}
-		if d, ok := domain.DictByID(a.typingBook()); ok {
-			return itoa(d.Words) + " 词"
-		}
-		return "整本词书"
+		return "当前词书"
 	case 2:
 		return "今天 " + itoa(a.Prog.DueCount(time.Now())) + " 个"
 	default:
@@ -597,33 +603,35 @@ func (a *App) typingLengthPill(c *ui.Context, tk design.Palette, i, n int) {
 			pickColor(on, tk.AccentText, tk.Muted))
 	})
 	if b.Clicked() && !on {
-		a.typingCount = typingCounts[i]
-		a.Prog.Settings.TypingCount = typingCounts[i]
-		a.save()
+		a.setTypingCount(typingCounts[i])
 	}
 }
 
-// typingSourceNote explains the source in one quiet line, including what
-// happens when it is empty.
-func (a *App) typingSourceNote() string {
-	switch a.typingSource {
-	case 1:
-		if domain.TypingGroupCount(a.typingBook()) > 0 {
-			return "每次一组 " + itoa(domain.TypingGroupSize) + " 词；在「本组词」里可以选组。"
-		}
-		return "从当前词书里抽词，够凑满一组。"
-	case 2:
-		n := a.Prog.DueCount(time.Now())
-		if n == 0 {
-			return "今天没有到期词，开始时会改用已学词。"
-		}
-		return "用今天到期的 " + itoa(n) + " 个词热身；打对会作为一次复习记入安排。"
-	default:
-		if l, ok := a.typingLesson(); ok {
-			return "用「" + l.Title + "」的 " + itoa(len(l.Words)) + " 个词开场，不足一组时从本词书补足。"
-		}
-		return "用当前这一课的词，不足一组时从本词书补足。"
+// typingCustomCount is the escape hatch behind the three presets: one small
+// field where any group length from 1 to 200 can be typed.
+func (a *App) typingCustomCount(c *ui.Context, tk design.Palette) {
+	a.countField(c, tk, 58)
+	if n, err := strconv.Atoi(strings.TrimSpace(a.typingCountText)); err == nil {
+		a.setTypingCount(n)
 	}
+}
+
+// setTypingCount is the single place the round length changes. Clamping here
+// keeps a typed value from turning a group into an empty or endless queue.
+func (a *App) setTypingCount(n int) {
+	if n < 1 {
+		n = 1
+	}
+	if n > 200 {
+		n = 200
+	}
+	if n == a.typingCount {
+		return
+	}
+	a.typingCount = n
+	a.typingCountText = itoa(n)
+	a.Prog.Settings.TypingCount = n
+	a.save()
 }
 
 // typingStatsRow is the record at a glance: the best speed as the one big
@@ -1624,9 +1632,11 @@ func (a *App) DebugTypeAuto() {
 func (a *App) typingStart() {
 	a.typingCardOpen = false
 	// Pin the source this round belongs to before drawing the words. Only
-	// 本课 finishes a lesson; only 整本书 finishes a 20-word group. The book
-	// is pinned too, so its own group record is the one that moves.
+	// 本课 finishes a lesson; only 整本书 finishes one group. The book and
+	// the group length are pinned too, so nothing later can move the wrong
+	// book's progress.
 	a.typingRoundLesson, a.typingRoundGroup, a.typingRoundBook = "", -1, ""
+	a.typingRoundSize = 0
 	if a.typingSource == 0 {
 		if l, ok := a.typingLesson(); ok {
 			a.typingRoundLesson = l.ID
@@ -1634,7 +1644,8 @@ func (a *App) typingStart() {
 	} else if a.typingSource == 1 {
 		book := a.typingBook()
 		a.typingRoundBook = book
-		a.typingRoundGroup = a.Prog.TypingNextGroup(book)
+		a.typingRoundSize = a.typingCount
+		a.typingRoundGroup = a.Prog.TypingNextGroup(book, a.typingCount)
 	}
 	a.typingBegin(a.typingItems())
 }
@@ -1657,6 +1668,7 @@ func (a *App) typingStartWords(words []string, mode int) {
 	// A retry of missed words is practice, not progress: it owns no lesson
 	// and no whole-book group.
 	a.typingRoundLesson, a.typingRoundGroup, a.typingRoundBook = "", -1, ""
+	a.typingRoundSize = 0
 	build := func(m int) []typingItem {
 		a.typingMode = m
 		items := make([]typingItem, 0, len(words))
@@ -1686,15 +1698,10 @@ func (a *App) typingBegin(items []typingItem) {
 		a.noteAt = time.Now()
 		return
 	}
-	// A whole-book round is exactly one 20-word group; the group size wins
-	// over the general "how many per round" choice. Other sources keep the
-	// chosen round length.
-	limit := a.typingCount
-	if a.typingRoundGroup >= 0 {
-		limit = domain.TypingGroupSize
-	}
-	if len(items) > limit {
-		items = items[:limit]
+	// The same chosen length governs 本课 and 当前词书; a whole-book group
+	// is already cut to that length, so this only guards other sources.
+	if len(items) > a.typingCount {
+		items = items[:a.typingCount]
 	}
 	a.typingQueue = items
 	a.typingIdx = 0
@@ -1737,9 +1744,11 @@ func (a *App) typingItems() []typingItem {
 		}
 	}
 	if a.typingSource == 1 {
-		// 整本书按组推进：从当前组取词，而不是把整本打乱。这样一组
-		// 打完可以记下来，下次接着打后面没打的部分。
-		if out := a.typingGroupItems(rng, a.Prog.TypingNextGroup(a.typingBook())); len(out) > 0 {
+		// 整本书按组推进：取已经洗好的当前组，照固定顺序打，而不是每次
+		// 都重洗整本。这样一组打完可以记下来，下次接着打后面的部分。
+		book := a.typingBook()
+		group := a.Prog.TypingNextGroup(book, a.typingCount)
+		if out := a.typingGroupItems(rng, book, group, a.typingCount); len(out) > 0 {
 			return out
 		}
 	}
@@ -1789,22 +1798,19 @@ func (a *App) typingLessonItems(rng *rand.Rand) []typingItem {
 	return append(own, rest...)
 }
 
-// typingGroupItems 是一个分组的题目：这一组的词打乱后按顺序出题。句子
-// 模式里没有可用例句的词会被跳过，于是这一组实际打的词可能略少。
-func (a *App) typingGroupItems(rng *rand.Rand, group int) []typingItem {
-	ids := domain.TypingGroupWords(a.typingBook(), group)
+// typingGroupItems 是一个分组的题目：这一组的词洗好后固定顺序，之后每次
+// 都照同一顺序出题。句子模式里没有可用例句的词会被跳过。
+func (a *App) typingGroupItems(rng *rand.Rand, book string, group, size int) []typingItem {
+	ids := a.Prog.TypingGroupOrder(book, group, size, rng)
 	if len(ids) == 0 {
 		return nil
 	}
-	words := make([]domain.Word, 0, len(ids))
+	out := make([]typingItem, 0, len(ids))
 	for _, id := range ids {
-		if w := domain.MustWord(id); w.EN != "" {
-			words = append(words, w)
+		w := domain.MustWord(id)
+		if w.EN == "" {
+			continue
 		}
-	}
-	rng.Shuffle(len(words), func(i, j int) { words[i], words[j] = words[j], words[i] })
-	out := make([]typingItem, 0, len(words))
-	for _, w := range words {
 		if item, ok := a.typingItemFor(w); ok {
 			out = append(out, item)
 		}
@@ -2218,12 +2224,16 @@ func (a *App) advanceStudyFromRound(acc float64) {
 	}
 	if a.typingRoundGroup >= 0 {
 		// 整本书 completed one group. This never writes Lessons, and the
-		// group is banked against the book the round actually drew from.
+		// group is banked against the book and length the round drew from.
 		book := a.typingRoundBook
 		if book == "" {
 			book = a.typingBook()
 		}
-		a.Prog.FinishTypingGroup(book, a.typingRoundGroup)
+		size := a.typingRoundSize
+		if size <= 0 {
+			size = a.typingCount
+		}
+		a.Prog.FinishTypingGroup(book, a.typingRoundGroup, size)
 	}
 }
 
@@ -2374,8 +2384,8 @@ func (a *App) typingWordsSheet(c *ui.Context, tk design.Palette) {
 
 // typingWordsHead is the panel's title and the one line that says what is in
 // it. For the whole-book source the group picker lives here: the learner can
-// change which 20-word group this book continues from without leaving the
-// word list and without any buttons on the shelf.
+// change which group this book continues from without leaving the word list
+// and without any buttons on the shelf.
 func (a *App) typingWordsHead(c *ui.Context, tk design.Palette, close func()) {
 	ui.Column(c).Shrink(0).Padding(22, 20, 16, 20).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
@@ -2388,50 +2398,55 @@ func (a *App) typingWordsHead(c *ui.Context, tk design.Palette, close func()) {
 				close()
 			}
 		})
-		if book, group := a.typingSheetGroup(); group >= 0 {
+		if book, group, size := a.typingSheetGroup(); group >= 0 {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 				text(c, "打字组", design.SizeMicro, 600, tk.Faint).Shrink(0)
-				a.typingSheetGroupSelect(c, tk, book, group)
+				a.typingSheetGroupSelect(c, tk, book, group, size)
 			})
 		}
 	})
 	a.typingPanelRule(c, tk)
 }
 
-// typingSheetGroup is the book and group the 本组词 sheet is looking at.
-// During a whole-book round the pinned book wins; the group follows the
-// saved continue point so a choice made in the sheet is shown at once.
-func (a *App) typingSheetGroup() (string, int) {
+// typingSheetGroup is the book, group and group length the 本组词 sheet is
+// looking at. During a whole-book round the pinned source wins; the group
+// follows the saved continue point so a choice made in the sheet shows at once.
+func (a *App) typingSheetGroup() (string, int, int) {
 	if a.typingSource != 1 {
-		return "", -1
+		return "", -1, 0
 	}
 	book := a.typingRoundBook
+	size := a.typingRoundSize
 	if a.typingRoundGroup < 0 || book == "" {
-		book = a.typingBook()
+		book, size = a.typingBook(), a.typingCount
 	}
-	total := domain.TypingGroupCount(book)
+	if size <= 0 {
+		size = a.typingCount
+	}
+	total := domain.TypingGroupCount(book, size)
 	if total == 0 {
-		return book, -1
+		return book, -1, size
 	}
-	group := a.Prog.TypingNextGroup(book)
+	group := a.Prog.TypingNextGroup(book, size)
 	if group < 0 || group >= total {
 		group = 0
 	}
-	return book, group
+	return book, group, size
 }
 
 // typingSheetGroupSelect is a small select inside the sheet, styled by the
 // theme: the native popup elsewhere, the pencil sheet in the sketch theme.
 // Choosing a row only moves that book's continue point; it never touches a
 // lesson and never rewrites the round already on screen.
-func (a *App) typingSheetGroupSelect(c *ui.Context, tk design.Palette, book string, group int) {
-	total := domain.TypingGroupCount(book)
+func (a *App) typingSheetGroupSelect(c *ui.Context, tk design.Palette, book string, group, size int) {
+	total := domain.TypingGroupCount(book, size)
 	if total <= 0 {
 		return
 	}
 	options := make([]string, total)
 	for i := range options {
-		options[i] = "第" + itoa(i+1) + "组 · " + itoa(len(domain.TypingGroupWords(book, i))) + "词"
+		options[i] = "第" + itoa(i+1) + "组 · " +
+			itoa(len(domain.TypingGroupWords(book, i, size))) + "词"
 	}
 	current := options[group]
 	picked := current
@@ -2443,7 +2458,7 @@ func (a *App) typingSheetGroupSelect(c *ui.Context, tk design.Palette, book stri
 	}
 	for i, opt := range options {
 		if opt == picked && i != group {
-			a.Prog.SelectTypingGroup(book, i)
+			a.Prog.SelectTypingGroup(book, i, size)
 			a.save()
 			c.Invalidate()
 			return
@@ -2452,36 +2467,52 @@ func (a *App) typingSheetGroupSelect(c *ui.Context, tk design.Palette, book stri
 }
 
 // typingSheetSubtitle names the words the sheet is showing and where the
-// hands are. A group chosen for next time is said plainly, so browsing a
-// different group cannot be mistaken for changing the live round.
+// hands are. The position is counted in the displayed order, not the round's
+// internal index, so row 18 is never described as word one.
 func (a *App) typingSheetSubtitle() string {
 	items := a.typingSheetItems()
 	sub := itoa(len(items)) + " 个词"
-	book, group := a.typingSheetGroup()
+	book, group, _ := a.typingSheetGroup()
 	if group >= 0 {
 		if d, ok := domain.DictByID(book); ok {
 			sub = d.Title + " · " + sub
 		}
 		sub += " · 第 " + itoa(group+1) + " 组"
 		if group == a.typingRoundGroup {
-			sub += " · 正在打第 " + itoa(a.typingIdx+1) + " 个"
+			sub += " · 正在打第 " + itoa(a.typingSheetCurrentIndex(items)) + " 个"
 		} else {
 			sub += " · 下轮继续"
 		}
 		return sub
 	}
-	return sub + " · 正在打第 " + itoa(a.typingIdx+1) + " 个"
+	return sub + " · 正在打第 " + itoa(a.typingSheetCurrentIndex(items)) + " 个"
 }
 
-// typingSheetItems is the sheet's word set. The whole-book source reads the
-// chosen group in the book's own order, like a page of that book; other
-// sources keep the round's queue. It is a view of words, not a second round.
+// typingSheetCurrentIndex reports the current word's place in the list the
+// learner actually sees. A one-based fallback keeps the line sane if the word
+// is no longer in the sheet.
+func (a *App) typingSheetCurrentIndex(items []typingItem) int {
+	word := a.typingSheetCurrentWord()
+	if word == "" {
+		return 0
+	}
+	for i, item := range items {
+		if item.Word == word {
+			return i + 1
+		}
+	}
+	return a.typingIdx + 1
+}
+
+// typingSheetItems is the sheet's word set. The whole-book source uses the
+// shuffled order fixed for that group, so the list and the typing queue agree;
+// other sources keep the round's queue. It is a view of words, not a round.
 func (a *App) typingSheetItems() []typingItem {
-	book, group := a.typingSheetGroup()
+	book, group, size := a.typingSheetGroup()
 	if group < 0 {
 		return a.typingQueue
 	}
-	ids := domain.TypingGroupWords(book, group)
+	ids := a.Prog.TypingGroupOrder(book, group, size, nil)
 	out := make([]typingItem, 0, len(ids))
 	for _, id := range ids {
 		w := domain.MustWord(id)
@@ -2524,7 +2555,7 @@ func (a *App) typingWordsList(c *ui.Context, tk design.Palette) {
 	scroll := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
 		TrackScroll(&a.typingListScroll)
 	items := a.typingSheetItems()
-	_, sheetGroup := a.typingSheetGroup()
+	_, sheetGroup, _ := a.typingSheetGroup()
 	curWord := a.typingSheetCurrentWord()
 	scroll.Children(func() {
 		ui.Column(c).FillWidth().Padding(8, 10, 12, 10).Gap(2).Children(func() {

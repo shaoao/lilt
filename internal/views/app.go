@@ -130,10 +130,11 @@ type App struct {
 
 	// The typing app: its page (0 shelf, 1 round, 2 result), the choices the
 	// next round uses, and the live state of the round on screen.
-	typingView   int
-	typingMode   int
-	typingSource int
-	typingCount  int
+	typingView      int
+	typingMode      int
+	typingSource    int
+	typingCount     int
+	typingCountText string
 	// typingRoundLesson is the lesson a 本课 round was drawn from. It is
 	// fixed when the round begins: only this source finishes a lesson.
 	typingRoundLesson string
@@ -142,6 +143,7 @@ type App struct {
 	// never write the group into the wrong book.
 	typingRoundBook  string
 	typingRoundGroup int
+	typingRoundSize  int
 	typingScroll     ui.ScrollState
 	typingQueue      []typingItem
 	typingIdx        int
@@ -156,10 +158,11 @@ type App struct {
 	// typingBookOpen is the book shelf of the typing app: a small page for
 	// choosing which word list the hands practise, kept apart from the book
 	// the path is studying.
-	typingBookOpen   bool
-	typingBookAt     time.Time
-	typingBookQuery  string
-	typingBookScroll ui.ScrollState
+	typingBookOpen     bool
+	typingBookAt       time.Time
+	typingBookQuery    string
+	typingBookScroll   ui.ScrollState
+	typingBookScrolled bool
 	// typingCardOpen is the result's share card: a ticket of the round,
 	// raised over the page.
 	typingCardOpen bool
@@ -942,9 +945,10 @@ func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.S
 	if a.typingCount <= 0 {
 		a.typingCount = 10
 	}
+	a.typingCountText = itoa(a.typingCount)
 	// A round that is not a 本课 or whole-book group starts with no lesson
 	// and no group to finish (the weak-word retry).
-	a.typingRoundGroup, a.typingRoundBook = -1, ""
+	a.typingRoundGroup, a.typingRoundBook, a.typingRoundSize = -1, "", 0
 	// A stored speed of zero is a setting from before speeds existed, not
 	// the fastest possible reading: only a real choice is restored.
 	if prog.Settings.ListenSpeed >= 0.5 {

@@ -1,6 +1,7 @@
 package views
 
 import (
+	"math/rand"
 	"strings"
 	"testing"
 
@@ -40,14 +41,13 @@ func TestTypingLessonRoundFinishesCourse(t *testing.T) {
 // whole-book group rounds record groups only, never lessons.
 func TestTypingBookRoundDoesNotTouchCourse(t *testing.T) {
 	a, _ := newTestApp(t)
-	book := a.typingBook()
+	book, size := a.typingBook(), a.typingCount
 	first := a.Prog.NextLessonIn(a.Prog.Settings.Book)
 	before := a.Prog.DoneCount()
 
 	a.typingView = 1
-	a.typingAttempts = 20
-	a.typingCorrect = 20
-	a.typingRoundLesson, a.typingRoundGroup = "", 0
+	a.typingAttempts, a.typingCorrect = size, size
+	a.typingRoundLesson, a.typingRoundGroup, a.typingRoundBook, a.typingRoundSize = "", 0, book, size
 	a.typingFinish()
 
 	if a.Prog.DoneCount() != before {
@@ -56,10 +56,10 @@ func TestTypingBookRoundDoesNotTouchCourse(t *testing.T) {
 	if got := a.Prog.NextLessonIn(a.Prog.Settings.Book); got != first {
 		t.Fatal("整本书 round moved the course pointer")
 	}
-	if !a.Prog.TypingGroupDone(book, 0) {
+	if !a.Prog.TypingGroupDone(book, 0, size) {
 		t.Fatal("整本书 round did not record its group")
 	}
-	if a.Prog.TypingNextGroup(book) != 1 {
+	if a.Prog.TypingNextGroup(book, size) != 1 {
 		t.Fatal("整本书 round did not advance to the next group")
 	}
 }
@@ -69,33 +69,26 @@ func TestTypingBookRoundDoesNotTouchCourse(t *testing.T) {
 func TestTypingRetryFinishesNothing(t *testing.T) {
 	a, _ := newTestApp(t)
 	a.typingStartWords([]string{"hello"}, 0)
-	if a.typingRoundLesson != "" || a.typingRoundGroup != -1 {
-		t.Fatalf("retry pinned lesson=%q group=%d", a.typingRoundLesson, a.typingRoundGroup)
+	if a.typingRoundLesson != "" || a.typingRoundGroup != -1 || a.typingRoundSize != 0 {
+		t.Fatalf("retry pinned lesson=%q group=%d size=%d",
+			a.typingRoundLesson, a.typingRoundGroup, a.typingRoundSize)
 	}
 }
 
-// TestTypingBookRoundUsesGroupWords checks the whole-book round draws the
-// current group's words and no more than one group fits in the queue.
-func TestTypingBookRoundUsesGroupWords(t *testing.T) {
+// TestTypingBookRoundUsesChosenSize checks a whole-book round is cut to the
+// learner's chosen group length, not a hard-coded twenty.
+func TestTypingBookRoundUsesChosenSize(t *testing.T) {
 	a, _ := newTestApp(t)
-	book := a.typingBook()
-	group := a.Prog.TypingNextGroup(book)
-	want := domain.TypingGroupWords(book, group)
-	if len(want) == 0 {
-		t.Fatal("first group is empty")
-	}
+	book, size := a.typingBook(), 7
 	a.typingSource = 1
-	a.typingRoundLesson, a.typingRoundGroup = "", group
-	a.typingCount = 10 // smaller than a group on purpose
-	a.typingBegin(a.typingItems())
-	if len(a.typingQueue) == 0 || len(a.typingQueue) > domain.TypingGroupSize {
-		t.Fatalf("group round has %d items, want 1..%d", len(a.typingQueue), domain.TypingGroupSize)
-	}
-	// Without a sentence mode filter the whole group should be present.
+	a.typingCount = size
 	a.typingMode = 0
+	a.typingRoundLesson, a.typingRoundGroup, a.typingRoundBook, a.typingRoundSize = "", 0, book, size
 	a.typingBegin(a.typingItems())
-	if len(a.typingQueue) != len(want) {
-		t.Fatalf("group round has %d items, want %d", len(a.typingQueue), len(want))
+
+	want := domain.TypingGroupWords(book, 0, size)
+	if len(want) == 0 || len(a.typingQueue) != len(want) {
+		t.Fatalf("round has %d items, chosen group has %d", len(a.typingQueue), len(want))
 	}
 	seen := map[string]bool{}
 	for _, it := range a.typingQueue {
@@ -108,13 +101,39 @@ func TestTypingBookRoundUsesGroupWords(t *testing.T) {
 	}
 }
 
+// TestTypingCustomSizeRoundAdvancesItsOwnGroup checks a custom length is
+// pinned for the round and banked under that length, never the default one.
+func TestTypingCustomSizeRoundAdvancesItsOwnGroup(t *testing.T) {
+	a, _ := newTestApp(t)
+	book, size := a.typingBook(), 9
+	before := a.Prog.DoneCount()
+	a.typingSource, a.typingCount = 1, size
+	a.typingStart()
+	if a.typingRoundSize != size || len(a.typingQueue) == 0 || len(a.typingQueue) > size {
+		t.Fatalf("round pinned size=%d with %d items", a.typingRoundSize, len(a.typingQueue))
+	}
+	a.typingView = 1
+	a.typingAttempts, a.typingCorrect = size, size
+	a.typingFinish()
+	if !a.Prog.TypingGroupDone(book, 0, size) {
+		t.Fatal("custom-size group not recorded")
+	}
+	if a.Prog.TypingGroupDone(book, 0, domain.TypingGroupDefaultSize) {
+		t.Fatal("custom-size group wrote the default-size record")
+	}
+	if a.Prog.DoneCount() != before {
+		t.Fatal("current-book round wrote a lesson completion")
+	}
+}
+
 // TestTypingGroupRoundBanksPinnedBook checks that a group is written to the
 // book the round actually came from, even if the chosen book changes later.
 func TestTypingGroupRoundBanksPinnedBook(t *testing.T) {
 	a, _ := newTestApp(t)
+	size := 7
 	var other string
 	for _, d := range domain.Dicts() {
-		if d.ID != a.typingBook() && domain.TypingGroupCount(d.ID) > 1 {
+		if d.ID != a.typingBook() && domain.TypingGroupCount(d.ID, size) > 1 {
 			other = d.ID
 			break
 		}
@@ -124,15 +143,15 @@ func TestTypingGroupRoundBanksPinnedBook(t *testing.T) {
 	}
 	before := a.Prog.DoneCount()
 	a.typingView = 1
-	a.typingAttempts, a.typingCorrect = 20, 20
-	a.typingRoundLesson, a.typingRoundGroup, a.typingRoundBook = "", 0, other
+	a.typingAttempts, a.typingCorrect = size, size
+	a.typingRoundLesson, a.typingRoundGroup, a.typingRoundBook, a.typingRoundSize = "", 0, other, size
 	// The shelf has moved on; the round must still belong to its own book.
 	a.Prog.Settings.TypingBook = domain.BookIntro
 	a.typingFinish()
-	if !a.Prog.TypingGroupDone(other, 0) {
+	if !a.Prog.TypingGroupDone(other, 0, size) {
 		t.Fatal("group not banked against the round's book")
 	}
-	if a.Prog.TypingGroupDone(domain.BookIntro, 0) {
+	if a.Prog.TypingGroupDone(domain.BookIntro, 0, size) {
 		t.Fatal("group was banked against the newly chosen book")
 	}
 	if a.Prog.DoneCount() != before {
@@ -144,41 +163,62 @@ func TestTypingGroupRoundBanksPinnedBook(t *testing.T) {
 // inside it, rather than staying locked to the words of the live round.
 func TestTypingSheetFollowsChosenGroup(t *testing.T) {
 	a, _ := newTestApp(t)
-	book := a.typingBook()
-	if domain.TypingGroupCount(book) < 2 {
+	book, size := a.typingBook(), 7
+	if domain.TypingGroupCount(book, size) < 2 {
 		t.Skip("book has only one group")
 	}
-	a.typingSource = 1
-	a.typingRoundBook, a.typingRoundGroup = book, 0
-	a.Prog.SelectTypingGroup(book, 1)
-	gotBook, gotGroup := a.typingSheetGroup()
-	if gotBook != book || gotGroup != 1 {
-		t.Fatalf("sheet group = %q/%d, want %q/1", gotBook, gotGroup, book)
+	a.typingSource, a.typingCount = 1, size
+	a.typingRoundBook, a.typingRoundGroup, a.typingRoundSize = book, 0, size
+	a.Prog.SelectTypingGroup(book, 1, size)
+	gotBook, gotGroup, gotSize := a.typingSheetGroup()
+	if gotBook != book || gotGroup != 1 || gotSize != size {
+		t.Fatalf("sheet group = %q/%d/%d, want %q/1/%d", gotBook, gotGroup, gotSize, book, size)
 	}
 	want := map[string]bool{}
-	for _, id := range domain.TypingGroupWords(book, 1) {
+	for _, id := range domain.TypingGroupWords(book, 1, size) {
 		if w := domain.MustWord(id); w.EN != "" {
 			want[w.EN] = true
 		}
 	}
 	items := a.typingSheetItems()
 	if len(items) != len(want) || len(items) == 0 {
-		t.Fatalf("sheet has %d words, want %d", len(items), len(want))
+		t.Fatalf("sheet has %d items, want %d", len(items), len(want))
 	}
-	for _, it := range items {
-		if !want[it.Word] {
-			t.Fatalf("sheet word %q is not in the chosen group", it.Word)
+	for _, item := range items {
+		if !want[item.Word] {
+			t.Fatalf("sheet word %q is not in the chosen group", item.Word)
 		}
 	}
 }
 
-// TestTypingGroupTextIsQuiet checks the two places that must show progress
-// without showing the old row of group buttons.
+// TestTypingSheetIndexUsesDisplayedOrder is the regression for the report:
+// the current row's place is counted in the list on screen, not in the
+// shuffled queue the round keeps internally.
+func TestTypingSheetIndexUsesDisplayedOrder(t *testing.T) {
+	a, _ := newTestApp(t)
+	book, size, group := a.typingBook(), 7, 0
+	a.typingSource, a.typingCount = 1, size
+	a.typingRoundBook, a.typingRoundGroup, a.typingRoundSize = book, group, size
+	a.typingQueue = a.typingGroupItems(rand.New(rand.NewSource(3)), book, group, size)
+	if len(a.typingQueue) < 4 {
+		t.Skip("group too small for the index check")
+	}
+	a.typingIdx = 3
+	items := a.typingSheetItems()
+	if got := a.typingSheetCurrentIndex(items); got != 4 {
+		t.Fatalf("current display index = %d, want 4", got)
+	}
+	if sub := a.typingSheetSubtitle(); !strings.Contains(sub, "正在打第 4 个") {
+		t.Fatalf("subtitle = %q, want the displayed position", sub)
+	}
+}
+
+// TestTypingGroupTextIsQuiet checks the two places that report progress.
 func TestTypingGroupTextIsQuiet(t *testing.T) {
 	a, _ := newTestApp(t)
-	book := a.typingBook()
-	a.typingSource = 1
-	a.Prog.SelectTypingGroup(book, 2)
+	book, size := a.typingBook(), 7
+	a.typingSource, a.typingCount = 1, size
+	a.Prog.SelectTypingGroup(book, 2, size)
 	if got := a.typingGroupProgressLine(); !strings.Contains(got, "第 3 / ") {
 		t.Fatalf("shelf progress = %q, want the third group", got)
 	}
@@ -188,5 +228,23 @@ func TestTypingGroupTextIsQuiet(t *testing.T) {
 	}
 	if got := a.typingBookMeta(d); !strings.Contains(got, "第 3/") {
 		t.Fatalf("book shelf meta = %q, want the third group", got)
+	}
+	if got := a.typingSourceMeta(1); !strings.Contains(got, "词") {
+		t.Fatalf("current book meta = %q, want a word count", got)
+	}
+}
+
+// TestSetTypingCountKeepsFieldAndBound checks the custom field and the stored
+// length stay one value, and a typed value cannot escape the safe range.
+func TestSetTypingCountKeepsFieldAndBound(t *testing.T) {
+	a, _ := newTestApp(t)
+	a.setTypingCount(13)
+	if a.typingCount != 13 || a.typingCountText != "13" || a.Prog.Settings.TypingCount != 13 {
+		t.Fatalf("length=%d field=%q stored=%d", a.typingCount,
+			a.typingCountText, a.Prog.Settings.TypingCount)
+	}
+	a.setTypingCount(999)
+	if a.typingCount != 200 || a.typingCountText != "200" {
+		t.Fatalf("upper clamp failed: length=%d field=%q", a.typingCount, a.typingCountText)
 	}
 }

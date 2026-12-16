@@ -754,6 +754,43 @@ func (a *App) searchField(c *ui.Context, tk design.Palette, query *string,
 	return box
 }
 
+// countField is a compact numeric input for the group length. It shares the
+// spelling box's spring caret and has no stepper: one small box is enough.
+func (a *App) countField(c *ui.Context, tk design.Palette, width float32) ui.Element {
+	const padX, fontSize, caretH float32 = 9, 13, 17
+
+	box := ui.Row(c).AlignItems(ui.Center).PaddingX(padX).Height(30).Width(width).
+		Radius(10).Background(tk.Surface).Border(1, tk.Border).Cursor(ui.CursorText)
+	box.OnClick(func() {})
+	var input ui.Element
+	box.Children(func() {
+		input = ui.TextInputBase(c, &a.typingCountText).Grow(1).MinWidth(24).
+			FontSize(fontSize).CaretWidth(0).PaddingX(0).PaddingY(0).
+			Label("每组词数")
+		if input.Focused() {
+			w, _ := c.MeasureText(0, ui.Span{Text: a.typingCountText,
+				Size: fontSize, Weight: 400})
+			caret := ui.Box(c).Key("caret").Absolute().Top((30 - caretH) / 2).
+				Width(2).Height(caretH).Radius(1).Background(tk.Text).IgnoreInput(true)
+			cx := caret.AnimateTo("caretX", min(w, width-padX-2), ui.Animation{
+				Spring: ui.SpringOptions{Duration: 130 * time.Millisecond, Bounce: 0.12},
+			})
+			caret.Left(cx)
+		}
+	})
+	if box.Clicked() {
+		input.Focus()
+	}
+	if tk.Sketch {
+		box = skField(box, tk, 10)
+	} else if input.Focused() {
+		box.BorderColor(tk.Accent)
+	} else if box.Hovered() {
+		box.BorderColor(mixColor(tk.Border, tk.Text, 0.25))
+	}
+	return box
+}
+
 // gap is a spacer of a number of grid units.
 func gap(c *ui.Context, units float32) ui.Element {
 	return ui.Box(c).Height(design.Unit * units).Shrink(0)
