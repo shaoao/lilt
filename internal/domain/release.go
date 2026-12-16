@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.71"
+const Version = "0.1.72"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,16 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.72",
+		Date:    "2026-12-17",
+		Changes: []Change{
+			{"修复", "全文模式的卡顿与卡死：短语解析不再为每个词复制整篇剩余文本，查词结果加入有界缓存，880 词的文章每帧约 25ms。全文里的单词改为点击查词，指针扫过不再弹出卡片。"},
+			{"优化", "带题目的在线精听：字幕与听力理解分为两个独立滚动区，字幕框内滚动字幕，框外滚动到达题目，与阅读文章一致。"},
+			{"优化", "A1/A2/B1/B2/C1 用绿、青、蓝、紫、粉五色区分，等级筛选按钮与文章徽标在浅色、深色主题下统一配色；手绘主题下的排序与等级按钮补上手绘描边。"},
+			{"优化", "阅读「全部」模式改为按等级分组，往下滑依次看到 A1 到 C1 的文章，每组可单独加载剩余内容。"},
+		},
+	},
 	{
 		Version: "0.1.71",
 		Date:    "2026-12-17",

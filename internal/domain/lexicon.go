@@ -2,8 +2,15 @@ package domain
 
 import (
 	"strings"
+	"sync"
 	"unicode"
 )
+
+// cleanReplacer folds curly apostrophes once, at package load. Building a
+// strings.Replacer for every token was the single biggest cost of a long
+// article: the full transcript is re-laid out on every frame, so a reader
+// looking at one paragraph paid for thousands of throwaway replacers.
+var cleanReplacer = strings.NewReplacer("’", "'", "‘", "'")
 
 // The shelf is a vocabulary, not a dictionary: it holds the words a course
 // teaches, and a sentence always carries a few words the course has not
@@ -37,14 +44,86 @@ type Hit struct {
 func CleanToken(token string) string {
 	s := strings.ToLower(strings.TrimSpace(token))
 	s = strings.Trim(s, ".,!?;:\"'“”‘’()[]{}-—…/")
-	s = strings.NewReplacer("’", "'", "‘", "'").Replace(s)
+	s = cleanReplacer.Replace(s)
 	return s
+}
+
+// resolveCache and phraseCache keep the result of a lookup that never
+// changes: the word books are compiled into the app and nothing adds to them
+// while it runs. A long article resolves the same handful of words again on
+// every frame; answering from these maps turns that into a handful of map
+// reads and is what keeps 全部文章 smooth even at several thousand words.
+// Both maps are bounded so a rambling session cannot grow them without end.
+const lookupCacheLimit = 4096
+
+var (
+	lookupMu     sync.RWMutex
+	resolveCache = make(map[string]hitResult, 512)
+	phraseCache  = make(map[string]phraseResult, 256)
+)
+
+type hitResult struct {
+	hit Hit
+	ok  bool
+}
+
+type phraseResult struct {
+	n   int
+	hit Hit
+	ok  bool
+}
+
+func cacheResolve(key string) (hitResult, bool) {
+	lookupMu.RLock()
+	v, found := resolveCache[key]
+	lookupMu.RUnlock()
+	return v, found
+}
+
+func cacheResolvePut(key string, v hitResult) {
+	lookupMu.Lock()
+	if _, exists := resolveCache[key]; !exists && len(resolveCache) >= lookupCacheLimit {
+		for k := range resolveCache {
+			delete(resolveCache, k)
+			break
+		}
+	}
+	resolveCache[key] = v
+	lookupMu.Unlock()
+}
+
+func cachePhrase(key string) (phraseResult, bool) {
+	lookupMu.RLock()
+	v, found := phraseCache[key]
+	lookupMu.RUnlock()
+	return v, found
+}
+
+func cachePhrasePut(key string, v phraseResult) {
+	lookupMu.Lock()
+	if _, exists := phraseCache[key]; !exists && len(phraseCache) >= lookupCacheLimit {
+		for k := range phraseCache {
+			delete(phraseCache, k)
+			break
+		}
+	}
+	phraseCache[key] = v
+	lookupMu.Unlock()
 }
 
 // Resolve looks a single token up: as written, as a possessive, as a
 // contraction, as a regular or irregular inflection, and finally as one of
 // the common words the shelf does not teach.
 func Resolve(token string) (Hit, bool) {
+	if v, ok := cacheResolve(token); ok {
+		return v.hit, v.ok
+	}
+	hit, ok := resolveUncached(token)
+	cacheResolvePut(token, hitResult{hit, ok})
+	return hit, ok
+}
+
+func resolveUncached(token string) (Hit, bool) {
 	term := CleanToken(token)
 	if term == "" {
 		return Hit{}, false
@@ -132,8 +211,21 @@ func ResolvePhrase(tokens []string) (int, Hit, bool) {
 		return 0, Hit{}, false
 	}
 	max := min(4, len(tokens))
-	raw := make([]string, 0, len(tokens))
-	for _, t := range tokens {
+	// The key only needs the first four tokens: a phrase never looks past
+	// them, whatever follows is irrelevant to the answer.
+	key := strings.Join(tokens[:max], "\x00")
+	if v, ok := cachePhrase(key); ok {
+		return v.n, v.hit, v.ok
+	}
+	n, hit, ok := phraseUncached(tokens)
+	cachePhrasePut(key, phraseResult{n, hit, ok})
+	return n, hit, ok
+}
+
+func phraseUncached(tokens []string) (int, Hit, bool) {
+	max := min(4, len(tokens))
+	raw := make([]string, 0, max)
+	for _, t := range tokens[:max] {
 		raw = append(raw, CleanToken(t))
 	}
 	for n := max; n >= 2; n-- {

@@ -558,6 +558,82 @@ func (a *App) hoverWord(c *ui.Context, tk design.Palette, token, key string, e u
 	return a.hoverHit(c, tk, hit, key, e)
 }
 
+// clickWord is the word target for a long article. The card opens on a tap,
+// never on hover: in a passage of thousands of words a hover target under
+// every word means a hit test and a scheduled speech on every pointer move,
+// which is what made 全部文章 stutter. A click is deliberate, so the card
+// can also stay open until the reader taps elsewhere.
+func (a *App) clickWord(c *ui.Context, tk design.Palette, token, key string, e ui.Element) ui.Element {
+	hit, ok := domain.Resolve(token)
+	if !ok || hit.Word.EN == "" {
+		return e
+	}
+	return a.clickHit(c, tk, hit, key, e)
+}
+
+// clickHit hangs a lookup off a word that opens when the word is clicked.
+// In every other respect it follows hoverHit: the same screens can be
+// looked up in, the same one word stays marked, and the same card is drawn.
+func (a *App) clickHit(c *ui.Context, tk design.Palette, hit domain.Hit, key string, e ui.Element) ui.Element {
+	if a.sess == nil && !a.dictAll && !a.findOpen {
+		switch a.screen {
+		case ScreenListening:
+			if a.listenText == listenTextBlur {
+				return e
+			}
+		case ScreenReading:
+			if a.readView != 1 || !a.readLessonLoaded {
+				return e
+			}
+		default:
+			return e
+		}
+	}
+	if a.lookupOn && a.lookupClick && a.lookupKey == key {
+		e = a.emphasize(e, tk)
+	}
+	if e.Clicked() {
+		// Tapping the marked word again puts the card away.
+		if a.lookupOn && a.lookupClick && a.lookupKey == key {
+			a.lookupOn, a.lookupClick = false, false
+			a.hoverKey, a.hoverSaid = "", ""
+		} else {
+			a.lookupOn, a.lookupClick = true, true
+			a.lookupHit, a.lookupKey = hit, key
+			a.lookupAnchor = e.Bounds()
+			a.lookupUntil = time.Now().Add(6 * time.Second)
+			a.hoverKey, a.hoverSaid = "", ""
+			if a.Voice != nil && a.Prog.Settings.SpeakOnHover() {
+				a.Voice.Say(hit.Display)
+			}
+		}
+		c.Invalidate()
+	}
+	return e
+}
+
+// englishLineClickLead is the long-article line: the same wrapped prose,
+// with each word a tap target rather than a hover target.
+func (a *App) englishLineClickLead(c *ui.Context, tk design.Palette, s string, size float32, weight int, col ui.Color, key string, leading float32) ui.Element {
+	row := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Start).AlignContent(ui.Start).Gap(size * 0.28)
+	row.Children(func() {
+		fields := strings.Fields(s)
+		for i := 0; i < len(fields); {
+			if n, hit, ok := domain.ResolvePhrase(fields[i:]); ok {
+				span := strings.Join(fields[i:i+n], " ")
+				w := text(c, span, size, weight, col).LineHeight(leading)
+				a.clickHit(c, tk, hit, key+":"+itoa(i), w)
+				i += n
+				continue
+			}
+			w := text(c, fields[i], size, weight, col).LineHeight(leading)
+			a.clickWord(c, tk, fields[i], key+":"+itoa(i), w)
+			i++
+		}
+	})
+	return row
+}
+
 // hoverHit is hoverWord for an entry already resolved, which a phrase is:
 // its card belongs to three words at once and cannot be looked up from one.
 func (a *App) hoverHit(c *ui.Context, tk design.Palette, hit domain.Hit, key string, e ui.Element) ui.Element {
@@ -638,6 +714,10 @@ func (a *App) lookupLayer(c *ui.Context, tk design.Palette) {
 			return
 		}
 		now := time.Now()
+		if a.lookupClick && c.Shortcut(0, ui.KeyEscape) {
+			a.lookupOn, a.lookupClick = false, false
+			return
+		}
 		if !now.Before(a.lookupUntil) {
 			// The pointer has left the word and the card for the whole
 			// grace period. Not building the card lets its exit copy

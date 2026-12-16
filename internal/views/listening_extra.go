@@ -368,6 +368,9 @@ func (a *App) listenImportPage(c *ui.Context, tk design.Palette) {
 						fg = ink.text(tk)
 					}
 					sb.Background(sb.AnimateColor("sb", pick(tk.Well, ink.tint, a.listenImpSortOpen), design.Cross))
+					if tk.Sketch {
+						skOutline(sb, 9, withAlpha(fg, 0.55), 1.4, skSeed("impsort"))
+					}
 					pressPose(sb)
 					sb.Children(func() {
 						ui.Icon(c, lucide.ArrowDownUp()).FontSize(13).TextColor(fg)
@@ -777,14 +780,22 @@ func (a *App) listenOnlinePage(c *ui.Context, tk design.Palette) {
 					for i, lv := range listenLevels {
 						i, lv := i, lv
 						on := a.listenOnlineLevel == lv
+						onlvlInk := levelInk(tk, lv)
 						b := tap(c).Key("onlvl:" + itoa(i)).Height(30).PaddingX(12).Radius(9).
 							Center().Cursor(ui.CursorPointer)
 						if on {
-							b.Background(tk.Accent)
+							b.Background(onlvlInk.tint)
 						} else {
 							b.Background(tk.Well)
 							if b.Hovered() {
 								b.Background(hoverWash(tk))
+							}
+						}
+						if tk.Sketch {
+							if on {
+								skOutline(b, 8, withAlpha(onlvlInk.bright, 0.62), 1.4, skSeed("onlvl"+itoa(i)))
+							} else {
+								skOutline(b, 8, withAlpha(tk.Ink, 0.45), 1.2, skSeed("onlvl"+itoa(i)))
 							}
 						}
 						b.Label(listenLevelNames[i])
@@ -792,9 +803,9 @@ func (a *App) listenOnlinePage(c *ui.Context, tk design.Palette) {
 						b.Children(func() {
 							fg := tk.Muted
 							if on {
-								fg = tk.AccentText
+								fg = onlvlInk.text(tk)
 							}
-							text(c, listenLevelNames[i], design.SizeCaption, 600, fg)
+							text(c, listenLevelNames[i], design.SizeCaption, pickN(500, 700, on), fg)
 						})
 						if b.Clicked() {
 							a.listenOnlineLevel = lv
@@ -908,6 +919,7 @@ func (a *App) listenOnlineListScrollReset() {
 // list of recordings. The list shows eight rows at a time and offers
 // 加载剩余 N 条 for the rest, like every other list in the app.
 func (a *App) listenOnlineSection(c *ui.Context, tk design.Palette, ink listenInk, level string, idxs []int) {
+	ink = levelInk(tk, level)
 	total, heard, done := a.listenOnlineStats(level)
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {

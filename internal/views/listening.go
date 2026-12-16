@@ -95,6 +95,42 @@ var listenTextShorts = []string{"双语", "英文", "中文", "模糊", "全文"
 // listenSpeedChoices are the readings the player offers.
 var listenSpeedChoices = []float64{0.5, 0.8, 1, 1.2, 1.5, 1.8, 2}
 
+// levelInk is the colour of a CEFR level. The five steps read as a
+// progression at a glance — green, cyan, blue, violet, pink — on either a
+// light or a dark page. Every level badge and level button in the listening
+// and reading shelves uses it, so A1 in one place is A1 everywhere.
+func levelInk(tk design.Palette, level string) listenInk {
+	dark := tk.Dark
+	switch strings.ToLower(level) {
+	case "a1":
+		if dark {
+			return listenInk{ui.RGB(24, 58, 42), ui.RGB(126, 222, 166), ui.RGBA(126, 222, 166, 0.15)}
+		}
+		return listenInk{ui.RGB(26, 92, 56), ui.RGB(24, 132, 76), ui.RGBA(24, 132, 76, 0.12)}
+	case "a2":
+		if dark {
+			return listenInk{ui.RGB(20, 54, 60), ui.RGB(112, 214, 226), ui.RGBA(112, 214, 226, 0.15)}
+		}
+		return listenInk{ui.RGB(22, 88, 98), ui.RGB(16, 124, 142), ui.RGBA(16, 124, 142, 0.12)}
+	case "b1":
+		if dark {
+			return listenInk{ui.RGB(26, 46, 82), ui.RGB(132, 174, 244), ui.RGBA(132, 174, 244, 0.15)}
+		}
+		return listenInk{ui.RGB(38, 66, 126), ui.RGB(50, 94, 184), ui.RGBA(50, 94, 184, 0.12)}
+	case "b2":
+		if dark {
+			return listenInk{ui.RGB(52, 38, 88), ui.RGB(178, 150, 246), ui.RGBA(178, 150, 246, 0.15)}
+		}
+		return listenInk{ui.RGB(76, 52, 128), ui.RGB(104, 70, 176), ui.RGBA(104, 70, 176, 0.12)}
+	case "c1":
+		if dark {
+			return listenInk{ui.RGB(78, 34, 64), ui.RGB(240, 146, 206), ui.RGBA(240, 146, 206, 0.15)}
+		}
+		return listenInk{ui.RGB(124, 42, 92), ui.RGB(176, 56, 128), ui.RGBA(176, 56, 128, 0.12)}
+	}
+	return readColors(tk)
+}
+
 // listenColors is one volume's palette.
 func listenColors(tk design.Palette, book int) listenInk {
 	dark := tk.Dark
@@ -854,13 +890,14 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 					body := ui.Column(c).Grow(1).Basis(0).MinHeight(0)
 					body.Opacity(swapK)
 					body.Children(func() {
-						// Online lessons with questions scroll as one page:
-						// the subtitles take the full height of the player
-						// like every other lesson, and the questions sit
-						// beneath them, reached by scrolling the page's own
-						// right-hand scrollbar.
+						// An online lesson with questions has two scrolls,
+						// exactly like the reading article: the subtitles scroll
+						// inside their own box, and the page around that box
+						// scrolls down to the 听力理解 questions. A wheel over the
+						// box moves the subtitles; a wheel outside it moves the page.
 						_, winH := c.Size()
 						fillH := max(float32(240), winH-titleBarHeight(c)-204)
+						subH := max(float32(240), fillH*0.55)
 						onlineQuiz := a.listenBook == listenBookOnline && len(a.listenQuiz) > 0
 						if a.listenLoading {
 							// While a lesson is being swapped, the lesson on screen
@@ -883,7 +920,7 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 								ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
 									TrackScroll(&a.listenPlayScroll).Children(func() {
 									ui.Column(c).FillWidth().Gap(16).Children(func() {
-										a.listenFullArticleFlow(c, tk, ink, fillH)
+										a.listenFullArticleFlow(c, tk, ink, subH)
 										a.listenQuizInline(c, tk, ink)
 									})
 								})
@@ -894,7 +931,7 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 							ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
 								TrackScroll(&a.listenPlayScroll).Children(func() {
 								ui.Column(c).FillWidth().Gap(16).Children(func() {
-									a.listenLyricsFlow(c, tk, ink, fillH)
+									a.listenLyricsFlow(c, tk, ink, subH)
 									a.listenQuizInline(c, tk, ink)
 								})
 							})
@@ -1701,25 +1738,40 @@ func (a *App) listenLyrics(c *ui.Context, tk design.Palette, ink listenInk) {
 	}
 }
 
-// listenLyricsFlow draws the same sentence list directly in the page's
-// scroll, at least as tall as the room the player gives subtitles. Online
-// lessons use it so their questions sit below the transcript and the page's
-// single scrollbar reaches them.
-func (a *App) listenLyricsFlow(c *ui.Context, tk design.Palette, ink listenInk, minH float32) {
+// listenLyricsFlow is the subtitle box on a lesson with questions. It has
+// its own scrollbar: the wheel over the box moves the transcript, while the
+// wheel anywhere outside it moves the page down to 听力理解. The box keeps a
+// bounded height so the questions below are always one gesture away.
+func (a *App) listenLyricsFlow(c *ui.Context, tk design.Palette, ink listenInk, h float32) {
 	if len(a.listenLines) == 0 {
-		a.listenWaitLines(c, tk, ink, minH)
+		a.listenWaitLines(c, tk, ink, h)
 		return
 	}
+	current := a.listenDisplayLine()
 	mode, fade := a.listenTextFade(c)
-	box := ui.Column(c).FillWidth().MinHeight(minH).
-		Radius(design.RadiusCard).Background(tk.Well)
+	scroll := ui.Scroll(c).FillWidth().Height(h).
+		Radius(design.RadiusCard).ClipInset(0, 0, 0, 0, design.RadiusCard).
+		Background(tk.Well).TrackScroll(&a.listenLyricScroll)
 	if tk.Sketch {
-		box = skFrame(box, tk, design.RadiusCard)
+		scroll = skFrame(scroll, tk, design.RadiusCard)
 	}
-	box.Children(func() {
+	var rows []ui.Rect
+	scroll.Children(func() {
 		inner := ui.Column(c).FillWidth().Padding(10, 8).Radius(design.RadiusCard).Gap(2)
-		a.listenLyricRows(c, tk, ink, inner, mode, fade)
+		rows = a.listenLyricRows(c, tk, ink, inner, mode, fade)
 	})
+	a.listenLyricBox, a.listenLyricRects = scroll.Bounds(), rows
+	if current >= 0 && current != a.listenScrollLine &&
+		current < len(rows) && rows[current].H > 0 && a.listenLyricBox.H > 0 {
+		target := a.listenLyricScroll.Y +
+			(rows[current].Y - a.listenLyricBox.Y) -
+			(a.listenLyricBox.H-rows[current].H)/2
+		a.listenLyricScroll.ScrollTo(0, max(0, target), design.Settle)
+		a.listenScrollLine = current
+	}
+	if a.listenLyricScroll.Scrolling() {
+		c.Invalidate()
+	}
 	if a.listenPlayer != nil && (a.listenPlayer.Playing() || !a.listenHoldUntil.IsZero()) {
 		c.After(60 * time.Millisecond)
 	}
@@ -1744,19 +1796,21 @@ func (a *App) listenFullArticle(c *ui.Context, tk design.Palette, ink listenInk)
 	})
 }
 
-// listenFullArticleFlow draws the full-article block inside the page's
-// scroll above an online lesson's questions.
-func (a *App) listenFullArticleFlow(c *ui.Context, tk design.Palette, ink listenInk, minH float32) {
+// listenFullArticleFlow is the full transcript in its own scroll above an
+// online lesson's questions. The page scroll outside it still reaches the
+// questions, the way the reading article does.
+func (a *App) listenFullArticleFlow(c *ui.Context, tk design.Palette, ink listenInk, h float32) {
 	if len(a.listenLines) == 0 {
-		a.listenWaitLines(c, tk, ink, minH)
+		a.listenWaitLines(c, tk, ink, h)
 		return
 	}
-	box := ui.Column(c).FillWidth().MinHeight(minH).
-		Radius(design.RadiusCard).Background(tk.Well)
+	scroll := ui.Scroll(c).FillWidth().Height(h).
+		Radius(design.RadiusCard).ClipInset(0, 0, 0, 0, design.RadiusCard).
+		Background(tk.Well).TrackScroll(&a.listenFullScroll)
 	if tk.Sketch {
-		box = skFrame(box, tk, design.RadiusCard)
+		scroll = skFrame(scroll, tk, design.RadiusCard)
 	}
-	box.Children(func() {
+	scroll.Children(func() {
 		a.listenFullArticleInner(c, tk, ink)
 	})
 }
@@ -1780,10 +1834,10 @@ func (a *App) listenFullArticleInner(c *ui.Context, tk design.Palette, ink liste
 			text(c, "全部文章 · "+itoa(len(a.listenLines))+" 句", design.SizeCaption, 600,
 				ink.text(tk))
 		})
-		a.englishLineLead(c, tk, b.String(), 17, 400, tk.Text, "listen-full", 1.74)
+		a.englishLineClickLead(c, tk, b.String(), 17, 400, tk.Text, "listen-full", 1.74)
 		ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
-			ui.Icon(c, lucide.Search()).FontSize(11).TextColor(tk.Faint)
-			text(c, "点击或把指针停在单词上可以查词", design.SizeMicro, 400, tk.Faint)
+			ui.Icon(c, lucide.MousePointerClick()).FontSize(11).TextColor(tk.Faint)
+			text(c, "点击单词查词", design.SizeMicro, 400, tk.Faint)
 		})
 	})
 }

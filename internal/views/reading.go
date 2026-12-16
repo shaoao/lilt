@@ -592,14 +592,22 @@ func (a *App) readShelfPage(c *ui.Context, tk design.Palette) {
 					for i, lv := range readLevels {
 						i, lv := i, lv
 						on := a.readLevel == lv
+						readlvlInk := levelInk(tk, lv)
 						b := tap(c).Key("readlvl:" + itoa(i)).Height(30).PaddingX(12).Radius(9).
 							Center().Cursor(ui.CursorPointer)
 						if on {
-							b.Background(tk.Accent)
+							b.Background(readlvlInk.tint)
 						} else {
 							b.Background(tk.Well)
 							if b.Hovered() {
 								b.Background(hoverWash(tk))
+							}
+						}
+						if tk.Sketch {
+							if on {
+								skOutline(b, 8, withAlpha(readlvlInk.bright, 0.62), 1.4, skSeed("readlvl"+itoa(i)))
+							} else {
+								skOutline(b, 8, withAlpha(tk.Ink, 0.45), 1.2, skSeed("readlvl"+itoa(i)))
 							}
 						}
 						b.Label(readLevelShorts[i])
@@ -607,9 +615,9 @@ func (a *App) readShelfPage(c *ui.Context, tk design.Palette) {
 						b.Children(func() {
 							fg := tk.Muted
 							if on {
-								fg = tk.AccentText
+								fg = readlvlInk.text(tk)
 							}
-							text(c, readLevelShorts[i], design.SizeCaption, 600, fg)
+							text(c, readLevelShorts[i], design.SizeCaption, pickN(500, 700, on), fg)
 						})
 						if b.Clicked() {
 							a.readLevel = lv
@@ -703,21 +711,103 @@ func (a *App) readShelfList(c *ui.Context, tk design.Palette, ink listenInk) {
 	if a.readShelfKey != key {
 		a.readShelfKey = key
 		a.readLimit = 0
+		a.readLevelAll = nil
+		a.readScroll.Y = 0
 	}
+
+	if a.readLevel == "" {
+		// 全部 reads like the online listening shelf: one group per level,
+		// scrolling down to the next. Each group keeps its own reveal state,
+		// so opening B1 does not unfold every other level at once.
+		groups := map[string][]int{}
+		for _, idx := range filtered {
+			lv := strings.ToLower(a.readCatalog[idx].Level)
+			if lv == "" {
+				lv = "a1"
+			}
+			groups[lv] = append(groups[lv], idx)
+		}
+		for _, lv := range readLevels[1:] {
+			idxs := groups[lv]
+			if len(idxs) == 0 {
+				continue
+			}
+			a.readLevelSection(c, tk, lv, idxs)
+		}
+		return
+	}
+
+	// A single level stays as one compact list with a 加载剩余 button.
 	limit := a.readLimit
 	if limit <= 0 {
 		limit = 8
 	}
 	show := min(len(filtered), limit)
-	ui.Row(c).FillWidth().AlignItems(ui.Center).PaddingX(2).Children(func() {
-		text(c, "文章", design.SizeHeadline, 600, tk.Text)
-		ui.Spacer(c).Grow(1)
-		text(c, "显示 "+itoa(show)+" / "+itoa(len(filtered))+" 篇", design.SizeCaption, 400, tk.Faint)
+	a.readRows(c, tk, filtered[:show], uint64(a.readPageKey+1)*97+uint64(len(a.readLevel))*13+uint64(len(a.readQuery)))
+	if show < len(filtered) {
+		more := ui.Row(c).FillWidth().Center().PaddingTop(6)
+		more.Children(func() {
+			btn, clicked := tagButton(c, tk, "read-more",
+				"加载剩余 "+itoa(len(filtered)-show)+" 条", lucide.ChevronDown())
+			_ = btn
+			if clicked {
+				a.readLimit = len(filtered)
+				a.moreAt = time.Now()
+				c.Invalidate()
+			}
+		})
+	}
+}
+
+// readLevelSection is one grade in the 全部 shelf: a tinted level badge,
+// the grade's name, how many passages it holds and, beneath, the passages
+// themselves. It is the same shape as the online listening groups so the
+// two shelves read as one family.
+func (a *App) readLevelSection(c *ui.Context, tk design.Palette, level string, idxs []int) {
+	ink := levelInk(tk, level)
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+			ui.Box(c).Height(30).PaddingX(10).Radius(9).Center().Shrink(0).
+				Background(ink.tint).Children(func() {
+				text(c, strings.ToUpper(level), 12, 700, ink.text(tk))
+			})
+			text(c, listenLevelNamesFull[level], design.SizeHeadline, 650, tk.Text)
+			text(c, itoa(len(idxs))+" 篇", design.SizeCaption, 500, tk.Faint)
+			ui.Spacer(c).Grow(1)
+			if desc := listenLevelDescs[level]; desc != "" {
+				text(c, desc, design.SizeMicro, 400, tk.Faint).MaxLines(1).Ellipsis("…")
+			}
+		})
+		show := len(idxs)
+		if !a.readLevelAll[level] && show > 8 {
+			show = 8
+		}
+		a.readRows(c, tk, idxs[:show], uint64(a.readPageKey+1)*97+uint64(len(level))*13)
+		if show < len(idxs) {
+			more := ui.Row(c).FillWidth().Center().PaddingTop(2)
+			more.Children(func() {
+				btn, clicked := tagButton(c, tk, "readlvlmore:"+level,
+					"加载剩余 "+itoa(len(idxs)-show)+" 条", lucide.ChevronDown())
+				_ = btn
+				if clicked {
+					if a.readLevelAll == nil {
+						a.readLevelAll = map[string]bool{}
+					}
+					a.readLevelAll[level] = true
+					a.moreAt = time.Now()
+					c.Invalidate()
+				}
+			})
+		}
 	})
+}
+
+// readRows lays out a run of passage rows. Both the single-level list and
+// each 全部 group use it, so a passage looks the same wherever it appears.
+func (a *App) readRows(c *ui.Context, tk design.Palette, idxs []int, run uint64) {
 	list := card(c, tk).FillWidth().Padding(6).Gap(1)
 	list.Children(func() {
-		run := uint64(a.readPageKey+1)*97 + uint64(len(a.readLevel))*13 + uint64(len(a.readQuery))
-		for n, idx := range filtered[:show] {
+		for n, idx := range idxs {
 			idx := idx
 			l := a.readCatalog[idx]
 			row := ui.ButtonBase(c).Key("read:" + l.Slug).FillWidth().Height(88).
@@ -731,9 +821,10 @@ func (a *App) readShelfList(c *ui.Context, tk design.Palette, ink listenInk) {
 			pressPose(row)
 			row.Label(l.Title)
 			row.Children(func() {
+				lvInk := levelInk(tk, l.Level)
 				ui.Box(c).Width(42).Height(30).Radius(9).Center().Shrink(0).
-					Background(ink.tint).Children(func() {
-					text(c, strings.ToUpper(l.Level), 11, 700, ink.text(tk))
+					Background(lvInk.tint).Children(func() {
+					text(c, strings.ToUpper(l.Level), 11, 700, lvInk.text(tk))
 				})
 				ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
 					text(c, l.Title, design.SizeBody, 620, tk.Text).
@@ -759,19 +850,6 @@ func (a *App) readShelfList(c *ui.Context, tk design.Palette, ink listenInk) {
 			}
 		}
 	})
-	if show < len(filtered) {
-		more := ui.Row(c).FillWidth().Center().PaddingTop(6)
-		more.Children(func() {
-			btn, clicked := tagButton(c, tk, "read-more",
-				"加载剩余 "+itoa(len(filtered)-show)+" 条", lucide.ChevronDown())
-			_ = btn
-			if clicked {
-				a.readLimit = len(filtered)
-				a.moreAt = time.Now()
-				c.Invalidate()
-			}
-		})
-	}
 }
 
 // ---- article page ----------------------------------------------------------
@@ -886,9 +964,10 @@ func (a *App) readArticleHead(c *ui.Context, tk design.Palette, ink listenInk,
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			if level != "" {
-				ui.Box(c).Height(24).PaddingX(9).Radius(7).Center().Background(ink.tint).
+				lvInk := levelInk(tk, level)
+				ui.Box(c).Height(24).PaddingX(9).Radius(7).Center().Background(lvInk.tint).
 					Children(func() {
-						text(c, strings.ToUpper(level), 10, 700, ink.text(tk))
+						text(c, strings.ToUpper(level), 10, 700, lvInk.text(tk))
 					})
 			}
 			if words > 0 {

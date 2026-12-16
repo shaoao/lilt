@@ -388,8 +388,12 @@ type App struct {
 	// to, and the moment it may close. It lives at window level so it is
 	// not clipped by the sentence's card and can be entered by the
 	// pointer, which a tooltip cannot be.
-	lookupOn  bool
-	lookupHit domain.Hit
+	lookupOn bool
+	// lookupClick marks a card opened by a tap on a word in a long article.
+	// Those cards stay put until the reader taps elsewhere: hovering while
+	// reading a whole passage must never flash a card under the pointer.
+	lookupClick bool
+	lookupHit   domain.Hit
 	// lookupKey is the one occurrence the card belongs to. A sentence with
 	// the same word twice must mark only the word under the pointer.
 	lookupKey    string
@@ -993,7 +997,10 @@ type App struct {
 	readSpeakScroll   ui.ScrollState
 	readShelfAt       time.Time
 	readShelfKey      string
-	readTopic         string
+	// readLevelAll tracks which level groups in 全部 have had their hidden
+	// rows revealed, so each group can offer its own 加载剩余 button.
+	readLevelAll map[string]bool
+	readTopic    string
 
 	// 主题筛选面板 (1 在线精听, 2 阅读): the site's subject chips, and the
 	// clock for its entrance. moreAt staggers rows revealed by 加载剩余 N 条.
@@ -2357,6 +2364,11 @@ func (a *App) DebugShow(name string) {
 		a.screen = ScreenReading
 		a.readView = 0
 		a.debugLoadReadingCatalog()
+	case "reading-all":
+		a.screen = ScreenReading
+		a.readView = 0
+		a.debugLoadReadingCatalog()
+		a.readLevel = ""
 	case "reading-article":
 		a.screen = ScreenReading
 		a.readView = 0

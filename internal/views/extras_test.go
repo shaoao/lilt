@@ -2,6 +2,7 @@ package views
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -466,7 +467,7 @@ func TestListeningQuizNeedsEveryAnswerAndMarksDone(t *testing.T) {
 	}
 	a.listenQuizSel = []int{1, -1}
 	a.listenQuizChecked = false
-	tt.SetSize(1180, 1500)
+	tt.SetSize(1180, 900)
 	tt.Frame()
 	if !tt.HasText("还有 1 题没选") {
 		t.Fatalf("inline quiz did not say one question is left")
@@ -478,18 +479,19 @@ func TestListeningQuizNeedsEveryAnswerAndMarksDone(t *testing.T) {
 	}
 	a.listenQuizSel = []int{1, 0}
 	tt.Frame()
-	// The transcript fills the player's height and the quiz sits below it in
-	// the same page scroll (like the lesson subtitles), so wheel down to it.
-	for i := 0; i < 10; i++ {
-		if r, ok := tt.Find("查看答案"); ok && r.Y > 0 && r.Y+r.H < 1490 {
+	// The subtitle box has its own scroll; the wheel outside it moves the
+	// page, just as the reading article does. At this size the box ends
+	// around y=614, so y=700 is on the page and below it.
+	for i := 0; i < 12; i++ {
+		if r, ok := tt.Find("查看答案"); ok && r.Y > 0 && r.Y+r.H < 900 {
 			break
 		}
-		tt.Scroll(590, 700, 0, 400)
+		tt.Scroll(590, 760, 0, 400)
 		tt.Frame()
 		tt.Advance(100 * time.Millisecond)
 	}
 	if a.listenPlayScroll.Y <= 0 {
-		t.Fatalf("quiz is not reachable by scrolling the player page")
+		t.Fatalf("quiz is not reachable by scrolling outside the subtitle box")
 	}
 	if err := tt.Click("查看答案"); err != nil {
 		t.Fatalf("click 查看答案: %v", err)
@@ -531,11 +533,17 @@ func TestListenFullArticleShowsPlainTextWithLookup(t *testing.T) {
 	if !ok {
 		t.Fatalf("full article words are not separate lookup targets")
 	}
-	tt.Move(rect.X+rect.W/2, rect.Y+rect.H/2)
-	tt.Advance(700 * time.Millisecond)
+	// A whole article opens a card on a click, not on hover, so moving the
+	// pointer across the prose never flashes cards or schedules speech.
+	tt.Move(4, 4)
 	tt.Frame()
-	if !a.lookupOn || !tt.HasText(w.IPA) {
-		t.Fatalf("full article word lookup did not open (lookupOn=%v)", a.lookupOn)
+	if a.lookupOn {
+		t.Fatalf("hovering the article opened a lookup card")
+	}
+	tt.ClickAt(rect.X+rect.W/2, rect.Y+rect.H/2)
+	tt.Frame()
+	if !a.lookupOn || !a.lookupClick || !tt.HasText(w.IPA) {
+		t.Fatalf("clicking a full article word did not open its card (lookupOn=%v)", a.lookupOn)
 	}
 }
 
@@ -845,5 +853,91 @@ func TestImportPageSearchAndSort(t *testing.T) {
 	tt.Frame()
 	if a.listenImpSort != 4 {
 		t.Fatalf("sort not applied: %d", a.listenImpSort)
+	}
+}
+
+func TestQuizPageHasTwoIndependentScrolls(t *testing.T) {
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	a.screen = ScreenListening
+	a.listenView = 2
+	a.listenBook = listenBookOnline
+	a.listenLesson = 0
+	a.listenLoading = false
+	a.listenOnline = []speecher.ListeningLesson{{Slug: "clip-long", Level: "a1", Title: "A Long Clip", Questions: 1, Secs: 60}}
+	a.listenOnlineLoaded = true
+	lines := make([]listening.Line, 0, 40)
+	for i := 0; i < 40; i++ {
+		lines = append(lines, listening.Line{At: time.Duration(i) * time.Second, Text: "Line " + itoa(i) + " of the transcript."})
+	}
+	a.listenLines = lines
+	a.listenQuiz = []speecher.Question{{Prompt: "A question?", Choices: []string{"one", "two"}, Correct: 0}}
+	tt.SetSize(1180, 900)
+	tt.Frame()
+	if a.listenLyricBox.H <= 0 {
+		t.Fatal("subtitle box was not laid out")
+	}
+	// A wheel inside the subtitle box moves its own scroll, not the page.
+	for i := 0; i < 3; i++ {
+		tt.Scroll(590, a.listenLyricBox.Y+a.listenLyricBox.H/2, 0, 200)
+		tt.Frame()
+		tt.Advance(60 * time.Millisecond)
+	}
+	if a.listenLyricScroll.Y <= 0 {
+		t.Fatalf("wheel inside the subtitle box did not scroll the transcript (Y=%v)", a.listenLyricScroll.Y)
+	}
+	if a.listenPlayScroll.Y != 0 {
+		t.Fatalf("wheel inside the subtitle box also moved the page (Y=%v)", a.listenPlayScroll.Y)
+	}
+	// A wheel below the box moves only the page.
+	for i := 0; i < 6; i++ {
+		tt.Scroll(590, 800, 0, 300)
+		tt.Frame()
+		tt.Advance(60 * time.Millisecond)
+	}
+	if a.listenPlayScroll.Y <= 0 {
+		t.Fatal("wheel below the subtitle box did not reach the quiz")
+	}
+}
+
+func TestReadingAllGroupsByLevel(t *testing.T) {
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	cat := []speecher.ReadingLesson{}
+	for _, lv := range []string{"a1", "b1", "c1"} {
+		for i := 0; i < 3; i++ {
+			cat = append(cat, speecher.ReadingLesson{
+				Slug: lv + itoa(i), Level: lv, Title: strings.ToUpper(lv) + " Story " + itoa(i),
+				Excerpt: "a short passage", Words: 90, Questions: 1,
+			})
+		}
+	}
+	a.readCatalog = cat
+	a.readCatalogLoaded = true
+	a.readLevel = ""
+	a.screen = ScreenReading
+	a.readView = 0
+	tt.SetSize(1180, 1500)
+	tt.Frame()
+	for _, want := range []string{"初级", "中级", "高级", "A1 Story 0", "B1 Story 0", "C1 Story 0"} {
+		if !tt.HasText(want) {
+			t.Fatalf("全部 shelf missing %q", want)
+		}
+	}
+	// Each group has its own reveal when there are more than eight articles.
+	a.readCatalog = nil
+	for i := 0; i < 10; i++ {
+		a.readCatalog = append(a.readCatalog, speecher.ReadingLesson{
+			Slug: "a1more" + itoa(i), Level: "a1", Title: "Extra " + itoa(i), Words: 90,
+		})
+	}
+	a.readLevelAll = nil
+	tt.Frame()
+	if err := tt.Click("加载剩余 2 条"); err != nil {
+		t.Fatalf("click level reveal: %v", err)
+	}
+	tt.Frame()
+	if !a.readLevelAll["a1"] {
+		t.Fatalf("a1 group was not revealed")
 	}
 }

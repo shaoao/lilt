@@ -3,10 +3,12 @@ package views
 import (
 	"runtime"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
 	"lilt/internal/domain"
+	"lilt/internal/listening"
 )
 
 // frameBudget is one frame at 60Hz: the time a window has to build and draw
@@ -159,5 +161,44 @@ func TestThemedFrameBudget(t *testing.T) {
 			}
 			a.endRun()
 		}
+	}
+}
+
+// TestLongFullArticleFrameBudget guards the 全部文章 freeze. The whole
+// transcript is laid out on every frame with one target per word; the old
+// phrase lookup cleaned every remaining token for each of them, which made
+// a long article take seconds a frame. Cached lookups and a click target
+// instead of hover keep it within a few frames of the 60Hz budget.
+func TestLongFullArticleFrameBudget(t *testing.T) {
+	if testing.Short() {
+		t.Skip("frame timings are not a short test")
+	}
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	a.screen = ScreenListening
+	a.debugListenPlay()
+	a.listenBook = 1
+	a.listenView = 2
+	a.listenText = listenTextAll
+	a.listenTextShown = listenTextAll
+	a.listenLines = nil
+	words := strings.Repeat("I walked by the river and the sun was warm yesterday. ", 80)
+	fields := strings.Fields(words)
+	for i := 0; i < len(fields); i += 12 {
+		a.listenLines = append(a.listenLines, listening.Line{
+			At: time.Duration(i) * time.Second, Text: strings.Join(fields[i:min(i+12, len(fields))], " "),
+		})
+	}
+	tt.SetSize(1180, 900)
+	tt.Frame()
+	start := time.Now()
+	const frames = 10
+	for i := 0; i < frames; i++ {
+		tt.Frame()
+	}
+	avg := time.Since(start) / frames
+	t.Logf("long full article: %v a frame (%d words)", avg, len(fields))
+	if avg > 100*time.Millisecond {
+		t.Fatalf("long full article takes %v a frame", avg)
 	}
 }
