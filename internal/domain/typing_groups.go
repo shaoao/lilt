@@ -4,13 +4,19 @@ import (
 	"math/rand"
 	"sort"
 	"strconv"
+	"sync"
 	"time"
 )
 
-// 整本书打字按组分段。每组多长由学习者选，默认仍是 20 个词；词按词书
-// 自己的顺序切，一组打完就记下来。每组的词会打乱一次并固定下来，之后
-// 这一组都照那个顺序打。它和课程进度完全是两回事：只有「本课」打字会
-// 写 Lessons，整本书打字只写这里。
+// 整本书打字按组分段。每组多长由学习者选，默认仍是 20 个词。
+//
+// 分组不再按词书的字母序硬切——那样每一组都是 a 开头的词，看着像没洗牌。
+// 基础顺序改用 StudyOrder：先按 WordDifficulty 分成易/中/难三档，再按
+// 4:2:1 的节奏发牌。于是每组都同时有简单词和难词，越往后整体越难。
+// 每组取出后还会再洗一次并固定下来，重进、续打和「本组词」都读同一顺序。
+//
+// 它和课程进度完全是两回事：只有「本课」打字会写 Lessons，整本书
+// 打字只写这里。
 
 // TypingGroupDefaultSize 是旧记录沿用的每组长度，也是新用户的起点。
 const TypingGroupDefaultSize = 20
@@ -23,6 +29,33 @@ type TypingBookGroup struct {
 	Done   []int            `json:"done,omitempty"`
 	Next   int              `json:"next,omitempty"`
 	Orders map[int][]string `json:"orders,omitempty"`
+}
+
+// typingBaseCache 缓存每本书按难度分类后的基础顺序。分组在绘制里会反复
+// 取用，而 StudyOrder 每次要排整本书，缓存一次就够；词表长度变化时失效，
+// 覆盖用户重新导入同名词书的情况。
+var (
+	typingBaseMu    sync.Mutex
+	typingBaseCache = map[string][]string{}
+)
+
+// typingBaseOrder 是一本书按难度分类、难度内打散后的基础顺序。
+// 盐用「typing:」前缀，让打字分组和课程路径各有自己的洗牌结果，
+// 但共享同一套 WordDifficulty 判定，难易分层保持一致。
+func typingBaseOrder(book string) []string {
+	ids := BookWordIDs(book)
+	if len(ids) == 0 {
+		return nil
+	}
+	key := book + "|" + strconv.Itoa(len(ids))
+	typingBaseMu.Lock()
+	defer typingBaseMu.Unlock()
+	if cached, ok := typingBaseCache[key]; ok {
+		return append([]string(nil), cached...)
+	}
+	ordered := StudyOrder(ids, "typing:"+book)
+	typingBaseCache[key] = append([]string(nil), ordered...)
+	return append([]string(nil), ordered...)
 }
 
 // normalizeTypingGroupSize 把异常长度收回默认值，避免零长度或负长度。
@@ -62,13 +95,13 @@ func TypingGroupCount(book string, size int) int {
 }
 
 // TypingGroupWords 是一本书某一组的词 ID，越界的组返回空。
-// 最后一组可能不足一组，照原样返回剩下的词。
+// 基础顺序按难度分类（易/中/难混搭），最后一组可能不足一组。
 func TypingGroupWords(book string, group, size int) []string {
 	total := TypingGroupCount(book, size)
 	if group < 0 || group >= total {
 		return nil
 	}
-	ids := BookWordIDs(book)
+	ids := typingBaseOrder(book)
 	size = normalizeTypingGroupSize(size)
 	start := group * size
 	end := start + size
@@ -164,21 +197,39 @@ func (p *Progress) TypingGroupDoneCount(book string, size int) int {
 	return len(p.TypingGroupOf(book, size).Done)
 }
 
+// sameWordSet 比较两份词 ID 是否是同一批词，顺序无关。分组算法或每组长度
+// 变化后，旧缓存虽然还在，词已经不是这一组了，必须重洗。
+func sameWordSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	sa, sb := append([]string(nil), a...), append([]string(nil), b...)
+	sort.Strings(sa)
+	sort.Strings(sb)
+	for i := range sa {
+		if sa[i] != sb[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // TypingGroupOrder 返回这一组打乱后固定的词 ID 顺序。第一次取到时洗一次
-// 并存起来，之后重进、续打和「本组词」面板都读同一份顺序。
+// 并存起来，之后重进、续打和「本组词」面板都读同一份顺序。缓存里的词和
+// 当前分组不一致时（比如从旧的字母序升级过来）自动重洗。
 func (p *Progress) TypingGroupOrder(book string, group, size int, rng *rand.Rand) []string {
 	ids := TypingGroupWords(book, group, size)
 	if len(ids) == 0 {
 		return nil
 	}
-	if rng == nil {
-		rng = rand.New(rand.NewSource(time.Now().UnixNano()))
-	}
 	p.ensureTypingGroups()
 	key := typingGroupKey(book, size)
 	g := p.Typing.Groups[key]
-	if order, ok := g.Orders[group]; ok && len(order) > 0 {
+	if order, ok := g.Orders[group]; ok && sameWordSet(order, ids) {
 		return append([]string(nil), order...)
+	}
+	if rng == nil {
+		rng = rand.New(rand.NewSource(time.Now().UnixNano()))
 	}
 	order := append([]string(nil), ids...)
 	rng.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })

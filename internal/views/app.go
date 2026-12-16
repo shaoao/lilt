@@ -130,11 +130,12 @@ type App struct {
 
 	// The typing app: its page (0 shelf, 1 round, 2 result), the choices the
 	// next round uses, and the live state of the round on screen.
-	typingView      int
-	typingMode      int
-	typingSource    int
-	typingCount     int
-	typingCountText string
+	typingView        int
+	typingMode        int
+	typingSource      int
+	typingCount       int
+	typingCountText   string
+	countFieldFocused bool
 	// typingRoundLesson is the lesson a 本课 round was drawn from. It is
 	// fixed when the round begins: only this source finishes a lesson.
 	typingRoundLesson string

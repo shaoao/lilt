@@ -756,6 +756,12 @@ func (a *App) searchField(c *ui.Context, tk design.Palette, query *string,
 
 // countField is a compact numeric input for the group length. It shares the
 // spelling box's spring caret and has no stepper: one small box is enough.
+//
+// The caret is drawn at padX + textWidth, clamped to the field: the padding
+// was missing before, so the caret sat in the middle of "11" and escaped the
+// box when the text was cleared. The bound string is never rewritten while
+// the field is focused — doing so reset the editor's own cursor and made the
+// caret jump in front of what was typed. It is normalised only on blur/Enter.
 func (a *App) countField(c *ui.Context, tk design.Palette, width float32) ui.Element {
 	const padX, fontSize, caretH float32 = 9, 13, 17
 
@@ -767,12 +773,29 @@ func (a *App) countField(c *ui.Context, tk design.Palette, width float32) ui.Ele
 		input = ui.TextInputBase(c, &a.typingCountText).Grow(1).MinWidth(24).
 			FontSize(fontSize).CaretWidth(0).PaddingX(0).PaddingY(0).
 			Label("每组词数")
-		if input.Focused() {
+		focused := input.Focused()
+		if focused != a.countFieldFocused {
+			if !focused {
+				a.setTypingCount(a.typingCount)
+			}
+			a.countFieldFocused = focused
+		}
+		if focused && input.Shortcut(0, ui.KeyEnter) {
+			a.commitCountText()
+		}
+		if focused {
 			w, _ := c.MeasureText(0, ui.Span{Text: a.typingCountText,
 				Size: fontSize, Weight: 400})
+			x := padX + w
+			if right := width - padX - 2; x > right {
+				x = right
+			}
+			if x < padX {
+				x = padX
+			}
 			caret := ui.Box(c).Key("caret").Absolute().Top((30 - caretH) / 2).
 				Width(2).Height(caretH).Radius(1).Background(tk.Text).IgnoreInput(true)
-			cx := caret.AnimateTo("caretX", min(w, width-padX-2), ui.Animation{
+			cx := caret.AnimateTo("caretX", x, ui.Animation{
 				Spring: ui.SpringOptions{Duration: 130 * time.Millisecond, Bounce: 0.12},
 			})
 			caret.Left(cx)

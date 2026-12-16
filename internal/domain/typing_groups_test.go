@@ -128,6 +128,92 @@ func TestTypingGroupOrderIsShuffledAndFixed(t *testing.T) {
 	}
 }
 
+// TestTypingGroupsFollowDifficultyNotAlphabet pins the grouping algorithm:
+// a group is a slice of the difficulty-classified study order, and it holds
+// words from different starting letters instead of a run of "a" words.
+func TestTypingGroupsFollowDifficultyNotAlphabet(t *testing.T) {
+	book, size := BookIntro, TypingGroupDefaultSize
+	ids := BookWordIDs(book)
+	if len(ids) < size*2 {
+		t.Skip("book too small to compare two groups")
+	}
+	base := StudyOrder(ids, "typing:"+book)
+	for g := 0; g < 2; g++ {
+		words := TypingGroupWords(book, g, size)
+		for i, id := range words {
+			if want := base[g*size+i]; id != want {
+				t.Fatalf("group %d word %d = %q, want difficulty-order %q", g, i, id, want)
+			}
+		}
+		initials := map[byte]bool{}
+		for _, id := range words {
+			if id != "" {
+				initials[id[0]] = true
+			}
+		}
+		if len(initials) < 3 {
+			t.Fatalf("group %d still clusters on %d starting letter(s)", g, len(initials))
+		}
+	}
+}
+
+// TestTypingGroupOrderRebuildsStaleCache covers the upgrade from the old
+// alphabetical grouping: a saved order whose words are not this group's is
+// discarded and shuffled again rather than shown as if it were correct.
+func TestTypingGroupOrderRebuildsStaleCache(t *testing.T) {
+	p := NewProgress(time.Now())
+	book, group, size := BookIntro, 1, TypingGroupDefaultSize
+	ids := TypingGroupWords(book, group, size)
+	stale := TypingGroupWords(book, 0, size)
+	if len(ids) < 2 || len(stale) < 2 {
+		t.Skip("book too small")
+	}
+	p.ensureTypingGroups()
+	key := typingGroupKey(book, size)
+	g := p.Typing.Groups[key]
+	if g.Orders == nil {
+		g.Orders = map[int][]string{}
+	}
+	g.Orders[group] = stale
+	p.Typing.Groups[key] = g
+
+	got := p.TypingGroupOrder(book, group, size, rand.New(rand.NewSource(7)))
+	if !sameWordSet(got, ids) {
+		t.Fatal("stale order was not replaced with this group's words")
+	}
+	want := map[string]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	for _, id := range got {
+		if !want[id] {
+			t.Fatalf("rebuilt order kept foreign word %q", id)
+		}
+	}
+}
+
+// TestTypingGroupOrderIsActuallyShuffled checks the order really differs
+// from the difficulty-classified base, rather than being the base in disguise.
+func TestTypingGroupOrderIsActuallyShuffled(t *testing.T) {
+	p := NewProgress(time.Now())
+	book, group, size := BookIntro, 0, TypingGroupDefaultSize
+	base := TypingGroupWords(book, group, size)
+	if len(base) < 6 {
+		t.Skip("book too small")
+	}
+	got := p.TypingGroupOrder(book, group, size, rand.New(rand.NewSource(42)))
+	same := true
+	for i := range base {
+		if base[i] != got[i] {
+			same = false
+			break
+		}
+	}
+	if same {
+		t.Fatal("group order equals base order; shuffle did not happen")
+	}
+}
+
 // TestTypingGroupsNeverTouchLessons is the contract the learner asked for:
 // whole-book typing progress is a separate shelf from the lesson path.
 func TestTypingGroupsNeverTouchLessons(t *testing.T) {

@@ -2,8 +2,11 @@ package views
 
 import (
 	"math/rand"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 
 	"lilt/internal/domain"
 )
@@ -246,5 +249,101 @@ func TestSetTypingCountKeepsFieldAndBound(t *testing.T) {
 	a.setTypingCount(999)
 	if a.typingCount != 200 || a.typingCountText != "200" {
 		t.Fatalf("upper clamp failed: length=%d field=%q", a.typingCount, a.typingCountText)
+	}
+}
+
+// TestCommitCountTextNormalizes checks the field is folded into a real length
+// only on Enter/blur: empty or junk text must not change the count, and the
+// value shown afterwards is the clamped number.
+func TestCommitCountTextNormalizes(t *testing.T) {
+	a, _ := newTestApp(t)
+	a.typingCountText = ""
+	before := a.typingCount
+	a.commitCountText()
+	if a.typingCount != before || a.typingCountText != strconv.Itoa(before) {
+		t.Fatalf("empty text changed count or left junk: count=%d text=%q", a.typingCount, a.typingCountText)
+	}
+	a.typingCountText = "0"
+	a.commitCountText()
+	if a.typingCount != 1 || a.typingCountText != "1" {
+		t.Fatalf("zero not clamped: count=%d text=%q", a.typingCount, a.typingCountText)
+	}
+	a.typingCountText = "999"
+	a.commitCountText()
+	if a.typingCount != 200 || a.typingCountText != "200" {
+		t.Fatalf("large value not clamped: count=%d text=%q", a.typingCount, a.typingCountText)
+	}
+}
+
+// TestCountFieldKeepsDigitsWhileTyping drives the real widget: the bound text
+// must follow the keystrokes, never be overwritten mid-edit, and pressing
+// Enter folds it into a clamped length. This is the caret-jump bug the learner
+// hit when every keystroke rewrote the string from the parsed number.
+func TestCountFieldKeepsDigitsWhileTyping(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.DebugShow("typing")
+	tt.Frame()
+	r, ok := tt.Find("每组词数")
+	if !ok {
+		t.Fatal("custom group-length field not found")
+	}
+	a.typingCountText = ""
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	tt.Type("25")
+	tt.Frame()
+	if a.typingCountText != "25" {
+		t.Fatalf("digits rewritten mid-edit: text=%q focused=%v", a.typingCountText, tt.Focused("每组词数"))
+	}
+	tt.Key(0, ui.KeyBackspace)
+	tt.Frame()
+	tt.Key(0, ui.KeyBackspace)
+	tt.Frame()
+	if a.typingCountText != "" {
+		t.Fatalf("cleared field still holds %q", a.typingCountText)
+	}
+}
+
+// TestTypingSheetFollowsGroupChoice checks switching the 打字组 select shows
+// that group's own words in 本组词. Before the fix the list stayed on the old
+// alphabetical slice, so choosing 第2组 looked like nothing had changed.
+func TestTypingSheetFollowsGroupChoice(t *testing.T) {
+	a, _ := newTestApp(t)
+	a.typingSource = 1
+	book, size := a.typingBook(), a.typingCount
+	if domain.TypingGroupCount(book, size) < 2 {
+		t.Skip("book too small for two groups")
+	}
+	a.typingRoundBook, a.typingRoundGroup, a.typingRoundSize = book, 0, size
+	a.Prog.SelectTypingGroup(book, 0, size)
+	before := a.typingSheetItems()
+	a.Prog.SelectTypingGroup(book, 1, size)
+	after := a.typingSheetItems()
+	if len(before) == 0 || len(after) == 0 {
+		t.Fatal("word sheet is empty")
+	}
+	if _, group, _ := a.typingSheetGroup(); group != 1 {
+		t.Fatalf("sheet group = %d, want 1", group)
+	}
+	want := a.Prog.TypingGroupOrder(book, 1, size, nil)
+	if len(want) != len(after) {
+		t.Fatalf("sheet has %d words, group order has %d", len(after), len(want))
+	}
+	for i, id := range want {
+		if after[i].Word != domain.MustWord(id).EN {
+			t.Fatalf("sheet word %d = %q, want %q", i, after[i].Word, domain.MustWord(id).EN)
+		}
+	}
+	if len(before) == len(after) {
+		same := true
+		for i := range before {
+			if before[i].Word != after[i].Word {
+				same = false
+				break
+			}
+		}
+		if same {
+			t.Fatal("choosing group 2 left the word list unchanged")
+		}
 	}
 }

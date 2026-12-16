@@ -608,17 +608,33 @@ func (a *App) typingLengthPill(c *ui.Context, tk design.Palette, i, n int) {
 }
 
 // typingCustomCount is the escape hatch behind the three presets: one small
-// field where any group length from 1 to 200 can be typed.
+// field where any group length from 1 to 200 can be typed. While the field is
+// focused the digits are parsed for a live preview, but the bound text is
+// never rewritten here — writing it back mid-edit is what made the caret jump.
 func (a *App) typingCustomCount(c *ui.Context, tk design.Palette) {
 	a.countField(c, tk, 58)
-	if n, err := strconv.Atoi(strings.TrimSpace(a.typingCountText)); err == nil {
-		a.setTypingCount(n)
+	if a.countFieldFocused {
+		if n, err := strconv.Atoi(strings.TrimSpace(a.typingCountText)); err == nil {
+			a.applyTypingCount(n)
+		}
 	}
 }
 
-// setTypingCount is the single place the round length changes. Clamping here
-// keeps a typed value from turning a group into an empty or endless queue.
-func (a *App) setTypingCount(n int) {
+// commitCountText folds whatever is typed into a real group length and shows
+// the clamped number back in the field. It runs on Enter and blur, never on
+// every keystroke.
+func (a *App) commitCountText() {
+	n, err := strconv.Atoi(strings.TrimSpace(a.typingCountText))
+	if err != nil {
+		n = a.typingCount
+	}
+	a.setTypingCount(n)
+}
+
+// applyTypingCount commits a group length without touching the field text.
+// Clamping here keeps a typed value from turning a group into an empty or
+// endless queue.
+func (a *App) applyTypingCount(n int) {
 	if n < 1 {
 		n = 1
 	}
@@ -629,9 +645,14 @@ func (a *App) setTypingCount(n int) {
 		return
 	}
 	a.typingCount = n
-	a.typingCountText = itoa(n)
 	a.Prog.Settings.TypingCount = n
 	a.save()
+}
+
+// setTypingCount is the presets'/blur/Enter path: commit and show the value.
+func (a *App) setTypingCount(n int) {
+	a.applyTypingCount(n)
+	a.typingCountText = itoa(a.typingCount)
 }
 
 // typingStatsRow is the record at a glance: the best speed as the one big
