@@ -6,7 +6,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
@@ -129,11 +128,7 @@ func (a *App) findPanel(c *ui.Context, tk design.Palette) {
 	a.pollFindWeb(c)
 	a.maybeFindWeb(c)
 
-	ui.Overlay(c, func() {
-		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
-		back.Material(glass.Blur{Radius: 18})
-		back.OnClick(func() { a.closeFind() })
-	})
+	sheetScrim(c, tk, false, true, func() { a.closeFind() })
 	ui.Overlay(c, func() {
 		winW, winH := c.Size()
 		w := min(640, winW-32)
@@ -724,6 +719,11 @@ func (a *App) copyButton(c *ui.Context, tk design.Palette, value string, compact
 		now := time.Now()
 		if a.findCopied == nil {
 			a.findCopied = map[string]time.Time{}
+		}
+		for k, at := range a.findCopied {
+			if now.Sub(at) > 4*time.Second {
+				delete(a.findCopied, k)
+			}
 		}
 		a.findCopied[value] = now
 		a.findCopiedAt = now

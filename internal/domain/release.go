@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.69"
+const Version = "0.1.70"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,18 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.70",
+		Date:    "2026-12-16",
+		Changes: []Change{
+			{"新功能", "在线精听与阅读目录加入「筛选」主题面板（与原站一致的 18 个主题 + 所有主题），搜索框左移，与级别和筛选排成一行；在线精听标题右侧多余的篇数标记已去掉。"},
+			{"修复", "整句查词翻译恢复：翻译改走 speecher 的翻译接口，不再卡在 Google 端点的同意页跳转；离线内容汇总去掉「分 N 册保存」并缩小文字，修正错位。"},
+			{"优化", "离线内容里的册数与导入文章标签可点击，页面平滑滑行定位到对应分区并轻微高亮。"},
+			{"优化", "所有弹窗统一为背景模糊、渐显与弹簧进场动画；应用切换器小窗保留动画但不做背景模糊。"},
+			{"优化", "听力加载进度条只向前走、完成时滑到 100% 并显示成功，字幕等待加入旋转与骨架动画；「加载剩余 N 条」展开带上逐行渐显动画。"},
+			{"优化", "缩小在线内容内存缓存上限、及时清理过期的复制状态，降低常驻内存占用并保持交互流畅。"},
+		},
+	},
 	{
 		Version: "0.1.69",
 		Date:    "2026-12-16",

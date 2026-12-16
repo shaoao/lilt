@@ -324,6 +324,7 @@ func (a *App) listenImportPage(c *ui.Context, tk design.Palette) {
 						it, i := it, i
 						row := ui.Row(c).Key("imp-row:" + it.ID).FillWidth().Height(66).
 							AlignItems(ui.Center).Gap(4).PaddingX(2)
+						a.moreReveal(c, row, i, 8)
 						row.Children(func() {
 							playBtn := ui.ButtonBase(c).Key("imp:" + it.ID).Grow(1).Basis(0).Height(56).
 								PaddingX(10).Radius(10).Row().AlignItems(ui.Center).Gap(12).
@@ -390,6 +391,7 @@ func (a *App) listenImportPage(c *ui.Context, tk design.Palette) {
 						_ = btn
 						if clicked {
 							a.listenImportAll = true
+							a.moreAt = time.Now()
 							c.Invalidate()
 						}
 					})
@@ -441,10 +443,7 @@ func (a *App) listenImportSheet(c *ui.Context, tk design.Palette) {
 	k := windowIn(a.listenImportAt, time.Time{}, false)
 	ink := listenColors(tk, listenBookImports)
 
-	ui.Overlay(c, func() {
-		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
-		back.OnClick(func() { a.closeImportSheet() })
-	})
+	sheetScrim(c, tk, false, true, func() { a.closeImportSheet() })
 	ui.Overlay(c, func() {
 		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(w).Height(h).
 			Radius(design.RadiusPanel).Modal()
@@ -628,51 +627,46 @@ func (a *App) listenOnlinePage(c *ui.Context, tk design.Palette) {
 					text(c, "speecher 英文听力 · A1 到 C1 · 每篇附理解题与原文",
 						design.SizeCallout, 400, tk.Muted)
 				})
-				if a.listenOnlineLoaded {
-					pill(c, tk, itoa(len(a.listenOnline))+" 篇", nil, ink.text(tk), ink.tint)
-				}
 			})
 
-			// Level filter chips
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				for i, lv := range listenLevels {
-					i, lv := i, lv
-					on := a.listenOnlineLevel == lv
-					b := tap(c).Key("onlvl:" + itoa(i)).Height(30).PaddingX(12).Radius(9).
-						Center().Cursor(ui.CursorPointer)
-					if on {
-						b.Background(tk.Accent)
-					} else {
-						b.Background(tk.Well)
-						if b.Hovered() {
-							b.Background(hoverWash(tk))
-						}
-					}
-					b.Label(listenLevelNames[i])
-					pressPose(b)
-					b.Children(func() {
-						fg := tk.Muted
-						if on {
-							fg = tk.AccentText
-						}
-						text(c, listenLevelNames[i], design.SizeCaption, 600, fg)
-					})
-					if b.Clicked() {
-						a.listenOnlineLevel = lv
-						a.listenOnlineListScrollReset()
-						c.Invalidate()
-					}
-				}
+			// Search on the left, level chips and 筛选 on the right: one
+			// row, the same arrangement as the reading shelf.
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+				ui.Box(c).Width(250).Shrink(0).Children(func() {
+					a.searchField(c, tk, &a.listenQuery, "搜索听力标题…", "搜索在线听力", 38, 10, false, true)
+				})
 				ui.Spacer(c).Grow(1)
-				if a.listenOnlineLoaded {
-					n := 0
-					for _, l := range a.listenOnline {
-						if a.listenOnlineLevel == "" || l.Level == a.listenOnlineLevel {
-							n++
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					for i, lv := range listenLevels {
+						i, lv := i, lv
+						on := a.listenOnlineLevel == lv
+						b := tap(c).Key("onlvl:" + itoa(i)).Height(30).PaddingX(12).Radius(9).
+							Center().Cursor(ui.CursorPointer)
+						if on {
+							b.Background(tk.Accent)
+						} else {
+							b.Background(tk.Well)
+							if b.Hovered() {
+								b.Background(hoverWash(tk))
+							}
+						}
+						b.Label(listenLevelNames[i])
+						pressPose(b)
+						b.Children(func() {
+							fg := tk.Muted
+							if on {
+								fg = tk.AccentText
+							}
+							text(c, listenLevelNames[i], design.SizeCaption, 600, fg)
+						})
+						if b.Clicked() {
+							a.listenOnlineLevel = lv
+							a.listenOnlineListScrollReset()
+							c.Invalidate()
 						}
 					}
-					text(c, itoa(n)+" 篇", design.SizeCaption, 400, tk.Faint)
-				}
+				})
+				a.topicFilterButton(c, tk, ink, 1, a.listenTopic)
 			})
 
 			switch {
@@ -696,6 +690,17 @@ func (a *App) listenOnlinePage(c *ui.Context, tk design.Palette) {
 					}
 				})
 			case a.listenOnlineLoaded:
+				q := strings.ToLower(strings.TrimSpace(a.listenQuery))
+				topic := a.listenTopic
+				if topic == "all" {
+					topic = ""
+				}
+				key := strings.ToLower(a.listenQuery) + "\x00" + topic + "\x00" + a.listenOnlineLevel
+				if a.listenOnlineKey != key {
+					a.listenOnlineKey = key
+					a.listenOnlineAll = nil
+					a.listenOnlineScroll.Y = 0
+				}
 				any := false
 				for _, lv := range listenLevels {
 					if lv == "" || (a.listenOnlineLevel != "" && lv != a.listenOnlineLevel) {
@@ -703,9 +708,16 @@ func (a *App) listenOnlinePage(c *ui.Context, tk design.Palette) {
 					}
 					var idxs []int
 					for i, l := range a.listenOnline {
-						if l.Level == lv {
-							idxs = append(idxs, i)
+						if l.Level != lv {
+							continue
 						}
+						if topic != "" && l.Topic != topic {
+							continue
+						}
+						if q != "" && !strings.Contains(strings.ToLower(l.Title), q) {
+							continue
+						}
+						idxs = append(idxs, i)
 					}
 					if len(idxs) == 0 {
 						continue
@@ -714,8 +726,25 @@ func (a *App) listenOnlinePage(c *ui.Context, tk design.Palette) {
 					a.listenOnlineSection(c, tk, ink, lv, idxs)
 				}
 				if !any {
-					a.listenExtraNotice(c, tk, ink, lucide.Headphones(),
-						"这一级暂时没有内容", "换一个级别看看。", false)
+					box := card(c, tk).FillWidth().Padding(28).Center().Gap(8)
+					box.Children(func() {
+						ui.Box(c).Size(46, 46).Radius(13).Center().Background(ink.tint).
+							Children(func() {
+								ui.Icon(c, lucide.Search()).FontSize(21).TextColor(ink.text(tk))
+							})
+						text(c, "没有找到匹配的听力", design.SizeHeadline, 600, tk.Text)
+						text(c, "换一个关键词，或切到其他级别、主题看看。", design.SizeCaption, 400, tk.Faint)
+						btn, clicked := tagButton(c, tk, "online-clear", "清除搜索和筛选", lucide.RotateCcw())
+						_ = btn
+						if clicked {
+							a.listenQuery = ""
+							a.listenTopic = ""
+							a.listenOnlineLevel = ""
+							a.listenOnlineKey = ""
+							a.listenOnlineAll = nil
+							c.Invalidate()
+						}
+					})
 				}
 			}
 
@@ -727,6 +756,9 @@ func (a *App) listenOnlinePage(c *ui.Context, tk design.Palette) {
 			})
 		})
 	})
+	if a.topicOpen == 1 {
+		a.topicSheet(c, tk, ink)
+	}
 }
 
 // listenOnlineListScrollReset clears the reveal state of level groups when
@@ -762,8 +794,8 @@ func (a *App) listenOnlineSection(c *ui.Context, tk design.Palette, ink listenIn
 		}
 		list := card(c, tk).FillWidth().Padding(6).Gap(1)
 		list.Children(func() {
-			for _, idx := range idxs[:show] {
-				idx := idx
+			for n, idx := range idxs[:show] {
+				n, idx := n, idx
 				l := a.listenOnline[idx]
 				row := ui.ButtonBase(c).Key("onl:" + l.Slug).FillWidth().Height(62).
 					PaddingX(12).Radius(9).Row().AlignItems(ui.Center).Gap(12).
@@ -803,6 +835,7 @@ func (a *App) listenOnlineSection(c *ui.Context, tk design.Palette, ink listenIn
 					ui.Icon(c, pickIcon(lucide.Play(), lucide.CirclePlay(), cur)).
 						FontSize(16).TextColor(pick(ink.text(tk), tk.Faint, cur))
 				})
+				a.moreReveal(c, row, n, 8)
 				if row.Clicked() {
 					a.listenOpen(listenBookOnline, idx)
 					c.Invalidate()
@@ -820,6 +853,7 @@ func (a *App) listenOnlineSection(c *ui.Context, tk design.Palette, ink listenIn
 						a.listenOnlineAll = map[string]bool{}
 					}
 					a.listenOnlineAll[level] = true
+					a.moreAt = time.Now()
 					c.Invalidate()
 				}
 			})
@@ -867,6 +901,7 @@ func (a *App) listenPrepareVirtual(book, idx int, pos time.Duration) {
 	a.listenBook = book
 	a.listenLesson = idx
 	a.listenLoading = true
+	a.listenFinishAt = time.Time{}
 	a.listenErr = ""
 	a.listenFollowLine = 0
 	a.listenLocked = -1
@@ -885,6 +920,7 @@ func (a *App) listenPrepareVirtual(book, idx int, pos time.Duration) {
 	a.listenProgTotal.Store(0)
 	a.listenProgAnim = 0
 	a.listenProgAt = time.Now()
+	a.listenFinishAt = time.Time{}
 }
 
 func openListenAudio(path string) (*audio.Player, error) {

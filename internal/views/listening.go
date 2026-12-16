@@ -854,6 +854,14 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 					body := ui.Column(c).Grow(1).Basis(0).MinHeight(0)
 					body.Opacity(swapK)
 					body.Children(func() {
+						// Online lessons with questions scroll as one page:
+						// the subtitles take the full height of the player
+						// like every other lesson, and the questions sit
+						// beneath them, reached by scrolling the page's own
+						// right-hand scrollbar.
+						_, winH := c.Size()
+						fillH := max(float32(240), winH-titleBarHeight(c)-204)
+						onlineQuiz := a.listenBook == listenBookOnline && len(a.listenQuiz) > 0
 						if a.listenLoading {
 							// While a lesson is being swapped, the lesson on screen
 							// stays drawn under the fade; the download card would only
@@ -871,32 +879,22 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 							// 全部文章: the whole transcript as one readable
 							// block with every word a target for lookup, above
 							// the online lesson's questions when it has them.
-							if a.listenBook == listenBookOnline && len(a.listenQuiz) > 0 {
+							if onlineQuiz {
 								ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
 									TrackScroll(&a.listenPlayScroll).Children(func() {
 									ui.Column(c).FillWidth().Gap(16).Children(func() {
-										box := ui.Column(c).FillWidth().Height(340)
-										box.Children(func() {
-											a.listenFullArticle(c, tk, ink)
-										})
+										a.listenFullArticleFlow(c, tk, ink, fillH)
 										a.listenQuizInline(c, tk, ink)
 									})
 								})
 							} else {
 								a.listenFullArticle(c, tk, ink)
 							}
-						} else if a.listenBook == listenBookOnline && len(a.listenQuiz) > 0 {
-							// Online listening keeps its comprehension
-							// questions in the page beneath the subtitles:
-							// scroll down to answer without a sheet covering
-							// the recording or the lines.
+						} else if onlineQuiz {
 							ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
 								TrackScroll(&a.listenPlayScroll).Children(func() {
 								ui.Column(c).FillWidth().Gap(16).Children(func() {
-									lyricsBox := ui.Column(c).FillWidth().Height(320)
-									lyricsBox.Children(func() {
-										a.listenLyrics(c, tk, ink)
-									})
+									a.listenLyricsFlow(c, tk, ink, fillH)
 									a.listenQuizInline(c, tk, ink)
 								})
 							})
@@ -1139,6 +1137,10 @@ func (a *App) listenMenus(c *ui.Context, tk design.Palette) {
 	if a.listenMenu == listenMenuNone {
 		return
 	}
+	if c.KeyDown(ui.KeyEscape) {
+		a.listenMenu = listenMenuNone
+		return
+	}
 	if a.listenMenu == listenMenuLessons {
 		a.listenLessonMenu(c, tk)
 		return
@@ -1157,13 +1159,7 @@ func (a *App) listenMenus(c *ui.Context, tk design.Palette) {
 		y = max(12, a.listenMenuAt.Y-ph-6)
 	}
 
-	ui.Overlay(c, func() {
-		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
-		back.OnClick(func() { a.listenMenu = listenMenuNone })
-		if back.OverlayShortcut(0, ui.KeyEscape) {
-			a.listenMenu = listenMenuNone
-		}
-	})
+	sheetScrim(c, tk, false, true, func() { a.listenMenu = listenMenuNone })
 	ui.Overlay(c, func() {
 		k := windowIn(a.listenMenuAt0, time.Time{}, false)
 		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(pw).
@@ -1229,13 +1225,7 @@ func (a *App) listenLessonMenu(c *ui.Context, tk design.Palette) {
 		y = max(12, winH-ph-12)
 	}
 
-	ui.Overlay(c, func() {
-		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
-		back.OnClick(func() { a.listenMenu = listenMenuNone })
-		if back.OverlayShortcut(0, ui.KeyEscape) {
-			a.listenMenu = listenMenuNone
-		}
-	})
+	sheetScrim(c, tk, false, true, func() { a.listenMenu = listenMenuNone })
 	ui.Overlay(c, func() {
 		k := windowIn(a.listenMenuAt0, time.Time{}, false)
 		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(pw).Height(ph).
@@ -1447,34 +1437,41 @@ func (a *App) listenStepButton(c *ui.Context, tk design.Palette, icon *ui.SVG, t
 func (a *App) listenLoadingCard(c *ui.Context, tk design.Palette, ink listenInk) {
 	done := a.listenProgDone.Load()
 	total := a.listenProgTotal.Load()
-	target := float32(0)
-	if total > 0 {
-		target = float32(done) / float32(total)
-	}
-	target = min(1, max(0, target))
-
-	// The shown value chases the real one with a soft ease. When a lesson
-	// resets the counters, it drops to rest at once rather than sliding back.
-	if target < a.listenProgAnim {
-		a.listenProgAnim = target
-	}
-	if d := target - a.listenProgAnim; d > 0 {
-		step := d * 0.14
-		if step < 0.0015 {
-			step = 0.0015
+	finishing := !a.listenFinishAt.IsZero()
+	unknown := total <= 0 && !finishing
+	// The bar only ever moves forward. While the length is unknown it
+	// creeps towards 92% and rests there; once bytes arrive it eases after
+	// the real fraction; and when the lesson is ready it runs to the end
+	// and shows a check rather than bouncing or sliding back.
+	switch {
+	case finishing:
+		a.listenProgAnim += (1 - a.listenProgAnim) * 0.34
+		if a.listenProgAnim > 0.996 {
+			a.listenProgAnim = 1
 		}
-		a.listenProgAnim = min(target, a.listenProgAnim+step)
+	case total > 0:
+		target := min(0.992, max(0, float32(done)/float32(total)))
+		if target < a.listenProgAnim {
+			a.listenProgAnim = min(0.992, a.listenProgAnim+0.002)
+		} else {
+			d := target - a.listenProgAnim
+			step := d * 0.12
+			if step < 0.0012 {
+				step = 0.0012
+			}
+			a.listenProgAnim = min(target, a.listenProgAnim+step)
+		}
+	default:
+		if a.listenProgAnim < 0.92 {
+			d := 0.92 - a.listenProgAnim
+			step := d * 0.02
+			if step < 0.0008 {
+				step = 0.0008
+			}
+			a.listenProgAnim = min(0.92, a.listenProgAnim+step)
+		}
 	}
 	shown := a.listenProgAnim
-	unknown := total <= 0
-	if unknown {
-		// No length yet: a soft breath sweeps the bar while waiting.
-		if a.listenProgAt.IsZero() {
-			a.listenProgAt = time.Now()
-		}
-		t := float32(time.Since(a.listenProgAt).Seconds())
-		shown = 0.16 + 0.68*(0.5-0.5*float32(math.Cos(float64(t)*3.4)))
-	}
 
 	box := card(c, tk).FillWidth().Padding(22).Gap(12)
 	title := "正在把这一课收到本地…"
@@ -1487,22 +1484,35 @@ func (a *App) listenLoadingCard(c *ui.Context, tk design.Palette, ink listenInk)
 		title = "正在在线加载听力录音…"
 		note = "在线播放，不保存到本地，也不占用磁盘空间。"
 	}
+	if finishing {
+		title = "加载完成"
+		if a.listenBook == listenBookOnline {
+			note = "录音和字幕都准备好了，马上开始。"
+		} else {
+			note = "朗读语音准备好了，马上开始。"
+		}
+	}
 	bh := float32(5)
 	if tk.Sketch {
 		bh = 8
 	}
 	box.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-			if a.listenBook >= listenBookImports && a.listenBook <= listenBookOnline {
+			switch {
+			case finishing && shown >= 1:
+				ui.Icon(c, lucide.CircleCheck()).FontSize(17).TextColor(tk.Success)
+			case finishing:
+				spinner(c, tk, tk.Success, 16)
+			case a.listenBook >= listenBookImports && a.listenBook <= listenBookOnline:
 				spinner(c, tk, ink.text(tk), 17)
-			} else {
+			default:
 				ui.Icon(c, lucide.Download()).FontSize(16).TextColor(tk.Muted)
 			}
 			text(c, title, design.SizeCallout, 500, tk.Text)
 			ui.Spacer(c).Grow(1)
 			if !unknown {
-				pct := int(a.listenProgAnim*100 + 0.5)
-				text(c, itoa(pct)+"%", design.SizeCaption, 600, ink.text(tk))
+				pct := int(shown*100 + 0.5)
+				text(c, itoa(pct)+"%", design.SizeCaption, 600, pick(tk.Success, ink.text(tk), finishing))
 			} else {
 				text(c, "加载中", design.SizeCaption, 600, tk.Faint)
 			}
@@ -1547,98 +1557,127 @@ func (a *App) listenErrorCard(c *ui.Context, tk design.Palette) {
 	})
 }
 
-// listenLyrics is the sentence list. The line under the playhead is one box
-// that slides from sentence to sentence on a spring; every other line is
-// quiet, and every one of them is a place to start from.
+// listenWaitLines says subtitles are still on their way: a turning mark
+// and a few soft placeholder rows that breathe, so the wait reads as work
+// rather than as an empty lesson.
+func (a *App) listenWaitLines(c *ui.Context, tk design.Palette, ink listenInk, minH float32) {
+	box := ui.Column(c).FillWidth().Gap(10).Padding(18).Radius(design.RadiusCard).
+		Background(tk.Well)
+	if minH > 0 {
+		box.MinHeight(minH)
+	}
+	if tk.Sketch {
+		box = skFrame(box, tk, design.RadiusCard)
+	}
+	box.Children(func() {
+		if !a.listenWaitText {
+			text(c, "这一课没有字幕，直接听就好。", design.SizeCallout, 400, tk.Faint)
+			return
+		}
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			spinner(c, tk, ink.text(tk), 15)
+			text(c, "字幕加载中，正在整理这一篇的句子…", design.SizeCaption, 500, tk.Muted)
+		})
+		ui.Column(c).FillWidth().Gap(9).Children(func() {
+			skeletonLine(c, tk, 92, 0)
+			skeletonLine(c, tk, 78, 110*time.Millisecond)
+			skeletonLine(c, tk, 64, 220*time.Millisecond)
+		})
+	})
+}
+
+// listenLyricRows fills one column with the reading mark and every
+// sentence, and returns the row boxes measured for the next frame. Both
+// the self-scrolling transcript and the flow version used above the online
+// questions share these rows, so the two read as the same list.
+func (a *App) listenLyricRows(c *ui.Context, tk design.Palette, ink listenInk,
+	inner ui.Element, mode int, fade float32) []ui.Rect {
+	var rows []ui.Rect
+	current := a.listenDisplayLine()
+	inner.Opacity(fade).Translate(0, 5*(1-fade))
+	baseY := inner.Bounds().Y
+	inner.Children(func() {
+		// The reading mark is one box, painted before the rows and moved
+		// between them by a spring. It is drawn from the rect the previous
+		// frame measured, which is the same rect the rows will have this
+		// frame: the box arrives with the text it marks.
+		if a.listenHiH > 0 {
+			hl := ui.Box(c).Absolute().Left(8).Right(8).Radius(8).
+				Background(ink.tint).PassThrough()
+			if tk.Sketch {
+				skOutline(hl, 8, withAlpha(ink.text(tk), 0.36), 1.4, 6.4)
+			}
+			top := hl.AnimateTo("hy", a.listenHiY, design.Settle)
+			h := hl.AnimateTo("hh", a.listenHiH, design.Settle)
+			hl.Top(top).Height(h)
+			if absf(top-a.listenHiY) > 0.4 || absf(h-a.listenHiH) > 0.4 {
+				c.AnimationFrame()
+			}
+			hl.Children(func() {
+				ui.Box(c).Absolute().Top(0).Bottom(0).Right(12).Width(16).
+					Center().Children(func() {
+					ui.Icon(c, lucide.AudioLines()).FontSize(14).TextColor(ink.text(tk))
+				})
+			})
+		}
+		for i, line := range a.listenLines {
+			line := line
+			i := i
+			on := i == current
+			row := tap(c).Key("lyric:"+itoa(i)).FillWidth().
+				Padding(9, 12).Radius(8).Row().AlignItems(ui.Start).Gap(10).
+				Cursor(ui.CursorPointer)
+			hovered := row.Hovered()
+			if hovered && !on {
+				row.Background(row.AnimateColor("bg", hoverWash(tk), design.Cross))
+			}
+			row.Children(func() {
+				ui.Box(c).Width(46).Shrink(0).PaddingTop(2).Children(func() {
+					text(c, clockOf(line.At), 10, 500, pick(ink.text(tk), tk.Faint, on))
+				})
+				a.listenLineBody(c, tk, ink, line, on, hovered, i, mode)
+				ui.Row(c).Width(16).Shrink(0).AlignSelf(ui.Center)
+			})
+			if row.Clicked() {
+				a.listenActivateLine(i, line.At)
+			}
+			rows = append(rows, row.Bounds())
+		}
+		if current >= 0 && current < len(rows) && rows[current].H > 0 {
+			ny := rows[current].Y - baseY
+			nh := rows[current].H
+			if a.listenHiY != ny || a.listenHiH != nh {
+				a.listenHiY, a.listenHiH = ny, nh
+				c.AnimationFrame()
+			}
+		} else {
+			a.listenHiH = 0
+		}
+	})
+	return rows
+}
+
+// listenLyrics is the sentence list in its own box. The line under the
+// playhead is one box that slides from sentence to sentence on a spring;
+// every other line is quiet, and every one of them is a place to start from.
 func (a *App) listenLyrics(c *ui.Context, tk design.Palette, ink listenInk) {
 	if len(a.listenLines) == 0 {
-		msg := "这一课没有字幕，直接听就好。"
-		if a.listenWaitText {
-			msg = "字幕加载中…"
-		}
-		box := ui.Box(c).Grow(1).Basis(0).Center().Children(func() {
-			text(c, msg, design.SizeCallout, 400, tk.Faint)
-		})
-		box.MinHeight(120)
+		a.listenWaitLines(c, tk, ink, 120)
 		return
 	}
 	current := a.listenDisplayLine()
-	// The block itself carries the rounding and the fill, not the content
-	// inside it: a scrolling list cut square by its viewport lost its top
-	// corners the moment the first row slid under them.
 	scroll := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
 		Radius(design.RadiusCard).ClipInset(0, 0, 0, 0, design.RadiusCard).
 		Background(tk.Well).
 		TrackScroll(&a.listenLyricScroll)
 	if tk.Sketch {
-		// The sentence list is one sheet of paper: hand-drawn edge and a
-		// hard pencil shadow instead of the plain well.
 		scroll = skFrame(scroll, tk, design.RadiusCard)
 	}
-	var rows []ui.Rect
 	mode, fade := a.listenTextFade(c)
+	var rows []ui.Rect
 	scroll.Children(func() {
 		inner := ui.Column(c).FillWidth().Padding(10, 8).Radius(design.RadiusCard).Gap(2)
-		inner.Opacity(fade).Translate(0, 5*(1-fade))
-		baseY := inner.Bounds().Y
-		inner.Children(func() {
-			// The reading mark is one box, painted before the rows and
-			// moved between them by a spring. It is drawn from the rect the
-			// previous frame measured, which is the same rect the rows will
-			// have this frame: the box arrives with the text it marks.
-			if a.listenHiH > 0 {
-				hl := ui.Box(c).Absolute().Left(8).Right(8).Radius(8).
-					Background(ink.tint).PassThrough()
-				if tk.Sketch {
-					skOutline(hl, 8, withAlpha(ink.text(tk), 0.36), 1.4, 6.4)
-				}
-				top := hl.AnimateTo("hy", a.listenHiY, design.Settle)
-				h := hl.AnimateTo("hh", a.listenHiH, design.Settle)
-				hl.Top(top).Height(h)
-				// The reading mark is one piece: the icon that says "this is
-				// the line being heard" rides inside the fill, so it slides
-				// with it instead of jumping to the new row a beat early.
-				hl.Children(func() {
-					ui.Box(c).Absolute().Top(0).Bottom(0).Right(12).Width(16).
-						Center().Children(func() {
-						ui.Icon(c, lucide.AudioLines()).FontSize(14).TextColor(ink.text(tk))
-					})
-				})
-			}
-			for i, line := range a.listenLines {
-				line := line
-				i := i
-				on := i == current
-				row := tap(c).Key("lyric:"+itoa(i)).FillWidth().
-					Padding(9, 12).Radius(8).Row().AlignItems(ui.Start).Gap(10).
-					Cursor(ui.CursorPointer)
-				hovered := row.Hovered()
-				if hovered && !on {
-					row.Background(row.AnimateColor("bg", hoverWash(tk), design.Cross))
-				}
-				row.Children(func() {
-					ui.Box(c).Width(46).Shrink(0).PaddingTop(2).Children(func() {
-						text(c, clockOf(line.At), 10, 500, pick(ink.text(tk), tk.Faint, on))
-					})
-					a.listenLineBody(c, tk, ink, line, on, hovered, i, mode)
-					// The mark reads the line rather than the first word,
-					// so it keeps a column at the middle of the row, not its
-					// top. The icon itself is drawn by the moving fill above.
-					ui.Row(c).Width(16).Shrink(0).AlignSelf(ui.Center)
-				})
-				if row.Clicked() {
-					a.listenActivateLine(i, line.At)
-				}
-				rows = append(rows, row.Bounds())
-			}
-			// The target for the next frame: the row the playhead is on.
-			if current >= 0 && current < len(rows) && rows[current].H > 0 {
-				a.listenHiY = rows[current].Y - baseY
-				a.listenHiH = rows[current].H
-			} else {
-				a.listenHiH = 0
-			}
-		})
+		rows = a.listenLyricRows(c, tk, ink, inner, mode, fade)
 	})
 	a.listenLyricBox = scroll.Bounds()
 	a.listenLyricRects = rows
@@ -1662,21 +1701,67 @@ func (a *App) listenLyrics(c *ui.Context, tk design.Palette, ink listenInk) {
 	}
 }
 
+// listenLyricsFlow draws the same sentence list directly in the page's
+// scroll, at least as tall as the room the player gives subtitles. Online
+// lessons use it so their questions sit below the transcript and the page's
+// single scrollbar reaches them.
+func (a *App) listenLyricsFlow(c *ui.Context, tk design.Palette, ink listenInk, minH float32) {
+	if len(a.listenLines) == 0 {
+		a.listenWaitLines(c, tk, ink, minH)
+		return
+	}
+	mode, fade := a.listenTextFade(c)
+	box := ui.Column(c).FillWidth().MinHeight(minH).
+		Radius(design.RadiusCard).Background(tk.Well)
+	if tk.Sketch {
+		box = skFrame(box, tk, design.RadiusCard)
+	}
+	box.Children(func() {
+		inner := ui.Column(c).FillWidth().Padding(10, 8).Radius(design.RadiusCard).Gap(2)
+		a.listenLyricRows(c, tk, ink, inner, mode, fade)
+	})
+	if a.listenPlayer != nil && (a.listenPlayer.Playing() || !a.listenHoldUntil.IsZero()) {
+		c.After(60 * time.Millisecond)
+	}
+}
+
 // listenFullArticle is 全部文章: the whole transcript set as one block of
 // prose rather than timed lines. Every word can be looked up, while the
 // graded colours of the word levels stay off so the article reads plainly.
 func (a *App) listenFullArticle(c *ui.Context, tk design.Palette, ink listenInk) {
 	if len(a.listenLines) == 0 {
-		msg := "这一课没有字幕，直接听就好。"
-		if a.listenWaitText {
-			msg = "字幕加载中…"
-		}
-		box := ui.Box(c).Grow(1).Basis(0).Center().Children(func() {
-			text(c, msg, design.SizeCallout, 400, tk.Faint)
-		})
-		box.MinHeight(120)
+		a.listenWaitLines(c, tk, ink, 120)
 		return
 	}
+	scroll := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
+		Radius(design.RadiusCard).ClipInset(0, 0, 0, 0, design.RadiusCard).
+		Background(tk.Well).TrackScroll(&a.listenFullScroll)
+	if tk.Sketch {
+		scroll = skFrame(scroll, tk, design.RadiusCard)
+	}
+	scroll.Children(func() {
+		a.listenFullArticleInner(c, tk, ink)
+	})
+}
+
+// listenFullArticleFlow draws the full-article block inside the page's
+// scroll above an online lesson's questions.
+func (a *App) listenFullArticleFlow(c *ui.Context, tk design.Palette, ink listenInk, minH float32) {
+	if len(a.listenLines) == 0 {
+		a.listenWaitLines(c, tk, ink, minH)
+		return
+	}
+	box := ui.Column(c).FillWidth().MinHeight(minH).
+		Radius(design.RadiusCard).Background(tk.Well)
+	if tk.Sketch {
+		box = skFrame(box, tk, design.RadiusCard)
+	}
+	box.Children(func() {
+		a.listenFullArticleInner(c, tk, ink)
+	})
+}
+
+func (a *App) listenFullArticleInner(c *ui.Context, tk design.Palette, ink listenInk) {
 	var b strings.Builder
 	for i, l := range a.listenLines {
 		if i > 0 {
@@ -1688,25 +1773,17 @@ func (a *App) listenFullArticle(c *ui.Context, tk design.Palette, ink listenInk)
 			b.WriteString(l.Chinese)
 		}
 	}
-	scroll := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
-		Radius(design.RadiusCard).ClipInset(0, 0, 0, 0, design.RadiusCard).
-		Background(tk.Well).TrackScroll(&a.listenFullScroll)
-	if tk.Sketch {
-		scroll = skFrame(scroll, tk, design.RadiusCard)
-	}
-	scroll.Children(func() {
-		inner := ui.Column(c).FillWidth().Padding(22, 20).Radius(design.RadiusCard).Gap(12)
-		inner.Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
-				ui.Icon(c, lucide.BookOpenText()).FontSize(14).TextColor(ink.text(tk))
-				text(c, "全部文章 · "+itoa(len(a.listenLines))+" 句", design.SizeCaption, 600,
-					ink.text(tk))
-			})
-			a.englishLineLead(c, tk, b.String(), 17, 400, tk.Text, "listen-full", 1.74)
-			ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
-				ui.Icon(c, lucide.Search()).FontSize(11).TextColor(tk.Faint)
-				text(c, "点击或把指针停在单词上可以查词", design.SizeMicro, 400, tk.Faint)
-			})
+	inner := ui.Column(c).FillWidth().Padding(22, 20).Radius(design.RadiusCard).Gap(12)
+	inner.Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
+			ui.Icon(c, lucide.BookOpenText()).FontSize(14).TextColor(ink.text(tk))
+			text(c, "全部文章 · "+itoa(len(a.listenLines))+" 句", design.SizeCaption, 600,
+				ink.text(tk))
+		})
+		a.englishLineLead(c, tk, b.String(), 17, 400, tk.Text, "listen-full", 1.74)
+		ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+			ui.Icon(c, lucide.Search()).FontSize(11).TextColor(tk.Faint)
+			text(c, "点击或把指针停在单词上可以查词", design.SizeMicro, 400, tk.Faint)
 		})
 	})
 }
@@ -2068,6 +2145,7 @@ func (a *App) listenOpenAt(book, idx int, pos time.Duration) {
 	a.listenBook = book
 	a.listenLesson = idx
 	a.listenLoading = true
+	a.listenFinishAt = time.Time{}
 	a.listenErr = ""
 	a.listenFollowLine = 0
 	a.listenLocked = -1
@@ -2163,8 +2241,10 @@ func (a *App) applyListenLoad(r listenLoaded) {
 		}
 		return
 	}
+	wasLoading := a.listenLoading
 	a.listenLoading = false
 	if r.err != "" {
+		a.listenFinishAt = time.Time{}
 		a.listenErr = r.err
 		a.listenAuto = false
 		a.listenWaitText = false
@@ -2256,6 +2336,15 @@ func (a *App) applyListenLoad(r listenLoaded) {
 		a.listenLocked, a.listenFollowLine = -1, line
 		a.listenScrollLine = -1
 	}
+	// Online and imported lessons pause on the loading card for a breath at
+	// 100% with a check, so finishing reads as success instead of the card
+	// vanishing mid-bar. Local volumes open immediately.
+	if wasLoading && (a.listenBook == listenBookOnline || a.listenBook == listenBookImports) {
+		if a.listenFinishAt.IsZero() {
+			a.listenFinishAt = time.Now()
+		}
+		a.listenLoading = true
+	}
 }
 
 // listenPrefetchNext fetches the lesson after this one in the background, so
@@ -2311,6 +2400,17 @@ func (a *App) listenPoll(c *ui.Context) {
 			a.applyListenLoad(r)
 		default:
 			n = 4
+		}
+	}
+	if !a.listenFinishAt.IsZero() {
+		if time.Since(a.listenFinishAt) >= 300*time.Millisecond {
+			a.listenFinishAt = time.Time{}
+			a.listenLoading = false
+			c.Invalidate()
+		} else if a.listenLoading {
+			c.After(16 * time.Millisecond)
+		} else {
+			a.listenFinishAt = time.Time{}
 		}
 	}
 	if a.listenWaitText {
@@ -2698,12 +2798,6 @@ func (a *App) listenOfflinePage(c *ui.Context, tk design.Palette) {
 
 			sum := card(c, tk).FillWidth().Padding(20, 22)
 			sum.Children(func() {
-				booksWith := 0
-				for _, bs := range sp.Books {
-					if bs.Count > 0 {
-						booksWith++
-					}
-				}
 				ui.Column(c).Gap(12).Children(func() {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(22).Children(func() {
 						ui.Column(c).Gap(2).Children(func() {
@@ -2712,8 +2806,7 @@ func (a *App) listenOfflinePage(c *ui.Context, tk design.Palette) {
 							if importCount > 0 {
 								sub += " · " + itoa(importCount) + " 篇导入文章"
 							}
-							sub += " · 分 " + itoa(booksWith) + " 册保存"
-							text(c, sub, design.SizeCallout, 400, tk.Muted)
+							text(c, sub, design.SizeCaption, 400, tk.Muted)
 						})
 						ui.Spacer(c).Grow(1)
 						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -2723,13 +2816,71 @@ func (a *App) listenOfflinePage(c *ui.Context, tk design.Palette) {
 									continue
 								}
 								ink := listenColors(tk, b.Number)
-								pill(c, tk, "第 "+itoa(b.Number)+" 册 · "+itoa(bs.Count)+" 课", nil,
-									ink.text(tk), ink.tint)
+								focus := a.listenOfflineFocus == b.Number &&
+									!a.listenOfflineFocusAt.IsZero() &&
+									time.Since(a.listenOfflineFocusAt) < 900*time.Millisecond
+								btn := tap(c).Key("offbookgo:" + itoa(b.Number)).Height(30).PaddingX(11).
+									Radius(15).Row().AlignItems(ui.Center).Justify(ui.Center).
+									Cursor(ui.CursorPointer)
+								fg, bg := ink.text(tk), ink.tint
+								if focus {
+									bg = ink.bright
+									fg = ui.RGB(255, 255, 255)
+								} else if btn.Hovered() || btn.Pressed() {
+									bg = lighten(ink.tint, 0.10)
+								}
+								btn.Background(btn.AnimateColor("bg", bg, design.Cross))
+								pressPose(btn)
+								btn.Label("第 " + itoa(b.Number) + " 册")
+								if tk.Sketch {
+									btn.Shadow(1.5, 2, 0, 0, ui.RGBA(43, 43, 43, 0.12))
+									skOutline(btn, 14, withAlpha(fg, 0.5), 1.4, skSeed("book"+itoa(b.Number)))
+								}
+								btn.Children(func() {
+									text(c, "第 "+itoa(b.Number)+" 册 · "+itoa(bs.Count)+" 课",
+										design.SizeCaption, 600, fg)
+								})
+								if btn.Clicked() {
+									a.listenOfflineGoto = b.Number
+									a.listenOfflineGotoImports = false
+									a.listenOfflineFocus = b.Number
+									a.listenOfflineFocusAt = time.Now()
+									c.Invalidate()
+								}
 							}
 							if importCount > 0 {
 								ink := listenColors(tk, listenBookImports)
-								pill(c, tk, "导入文章 · "+itoa(importCount)+" 篇", nil,
-									ink.text(tk), ink.tint)
+								focus := a.listenOfflineFocus == listenBookImports &&
+									!a.listenOfflineFocusAt.IsZero() &&
+									time.Since(a.listenOfflineFocusAt) < 900*time.Millisecond
+								btn := tap(c).Key("offimportsgo").Height(30).PaddingX(11).
+									Radius(15).Row().AlignItems(ui.Center).Justify(ui.Center).
+									Cursor(ui.CursorPointer)
+								fg, bg := ink.text(tk), ink.tint
+								if focus {
+									bg = ink.bright
+									fg = ui.RGB(255, 255, 255)
+								} else if btn.Hovered() || btn.Pressed() {
+									bg = lighten(ink.tint, 0.10)
+								}
+								btn.Background(btn.AnimateColor("bg", bg, design.Cross))
+								pressPose(btn)
+								btn.Label("导入文章")
+								if tk.Sketch {
+									btn.Shadow(1.5, 2, 0, 0, ui.RGBA(43, 43, 43, 0.12))
+									skOutline(btn, 14, withAlpha(fg, 0.5), 1.4, skSeed("imports"))
+								}
+								btn.Children(func() {
+									text(c, "导入文章 · "+itoa(importCount)+" 篇",
+										design.SizeCaption, 600, fg)
+								})
+								if btn.Clicked() {
+									a.listenOfflineGoto = 0
+									a.listenOfflineGotoImports = true
+									a.listenOfflineFocus = listenBookImports
+									a.listenOfflineFocusAt = time.Now()
+									c.Invalidate()
+								}
 							}
 						})
 					})
@@ -2778,6 +2929,38 @@ func (a *App) listenOfflinePage(c *ui.Context, tk design.Palette) {
 			}
 		})
 	})
+	a.listenOfflineTop = scroll.Bounds().Y
+	if a.listenOfflineGoto != 0 || a.listenOfflineGotoImports {
+		var abs float32
+		ok := false
+		if a.listenOfflineGotoImports {
+			if a.listenOfflineImportsAbs > 0 {
+				abs, ok = a.listenOfflineImportsAbs, true
+			}
+			a.listenOfflineGotoImports = false
+		} else if y, found := a.listenOfflineBookAbs[a.listenOfflineGoto]; found && y > 0 {
+			abs, ok = y, true
+			a.listenOfflineGoto = 0
+		} else {
+			a.listenOfflineGoto = 0
+		}
+		if ok {
+			contentY := a.listenOfflineScroll.Y + (abs - a.listenOfflineTop)
+			a.listenOfflineScroll.ScrollTo(0, max(0, contentY-14), design.Settle)
+			c.Invalidate()
+		}
+	}
+	if a.listenOfflineScroll.Scrolling() {
+		c.AnimationFrame()
+	}
+	if a.listenOfflineFocus != 0 && !a.listenOfflineFocusAt.IsZero() {
+		if time.Since(a.listenOfflineFocusAt) < 900*time.Millisecond {
+			c.AnimationFrame()
+		} else {
+			a.listenOfflineFocus = 0
+			a.listenOfflineFocusAt = time.Time{}
+		}
+	}
 }
 
 // listenOfflineImports is the 导入文章 folder in the offline library: every
@@ -2813,6 +2996,7 @@ func (a *App) listenOfflineImports(c *ui.Context, tk design.Palette, imports []l
 				armed := a.listenArmed(delKey)
 				row := ui.Row(c).Key("offimp:" + imp.ID).FillWidth().Height(48).PaddingX(8).
 					Radius(8).AlignItems(ui.Center).Gap(8)
+				a.moreReveal(c, row, i, 8)
 				if row.Hovered() {
 					row.Background(withAlpha(tk.Ink, 0.05))
 				}
@@ -2905,11 +3089,13 @@ func (a *App) listenOfflineImports(c *ui.Context, tk design.Palette, imports []l
 				})
 				if more.Clicked() {
 					a.listenOfflineImportsAll = true
+					a.moreAt = time.Now()
 					c.Invalidate()
 				}
 			}
 		})
 	})
+	a.listenOfflineImportsAbs = box.Bounds().Y
 }
 
 // listenOfflineBook is one volume in the library: how much of it is here,
@@ -2926,6 +3112,14 @@ func (a *App) listenOfflineBook(c *ui.Context, tk design.Palette, b listening.Bo
 	}
 	box := card(c, tk).FillWidth().Padding(16).Gap(12)
 	box.Opacity(k).Translate(0, 10*(1-k)).Scale(1-0.015*(1-k), 1-0.015*(1-k))
+	if a.listenOfflineFocus == b.Number && !a.listenOfflineFocusAt.IsZero() {
+		age := time.Since(a.listenOfflineFocusAt)
+		if age < 900*time.Millisecond {
+			t := float32(age) / float32(900*time.Millisecond)
+			pulse := 1 - t
+			box.Scale(1+0.008*pulse, 1+0.008*pulse)
+		}
+	}
 	box.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(14).Children(func() {
 			mini := ui.Box(c).Width(46).Height(58).Radius(10).Shrink(0).Center().
@@ -3090,6 +3284,10 @@ func (a *App) listenOfflineBook(c *ui.Context, tk design.Palette, b listening.Bo
 			})
 		}
 	})
+	if a.listenOfflineBookAbs == nil {
+		a.listenOfflineBookAbs = map[int]float32{}
+	}
+	a.listenOfflineBookAbs[b.Number] = box.Bounds().Y
 }
 
 // The delete gesture: one press arms a button (red, shaking), a second

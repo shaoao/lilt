@@ -478,6 +478,19 @@ func TestListeningQuizNeedsEveryAnswerAndMarksDone(t *testing.T) {
 	}
 	a.listenQuizSel = []int{1, 0}
 	tt.Frame()
+	// The transcript fills the player's height and the quiz sits below it in
+	// the same page scroll (like the lesson subtitles), so wheel down to it.
+	for i := 0; i < 10; i++ {
+		if r, ok := tt.Find("查看答案"); ok && r.Y > 0 && r.Y+r.H < 1490 {
+			break
+		}
+		tt.Scroll(590, 700, 0, 400)
+		tt.Frame()
+		tt.Advance(100 * time.Millisecond)
+	}
+	if a.listenPlayScroll.Y <= 0 {
+		t.Fatalf("quiz is not reachable by scrolling the player page")
+	}
 	if err := tt.Click("查看答案"); err != nil {
 		t.Fatalf("click 查看答案: %v", err)
 	}
@@ -556,5 +569,205 @@ func TestImportRowOpensPlayerAndOfflineLibraryListsIt(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Fatalf("offline library missing %q", want)
 		}
+	}
+}
+
+func TestOnlineListeningSearchAndTopicFilter(t *testing.T) {
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	a.listenOnline = []speecher.ListeningLesson{
+		{Slug: "rain-1", Level: "a1", Title: "Rainy Morning", Topic: "nature", Questions: 1, Secs: 40},
+		{Slug: "market-1", Level: "a1", Title: "At the Market", Topic: "food", Questions: 1, Secs: 40},
+		{Slug: "plane-1", Level: "a2", Title: "Taking a Plane", Topic: "travel", Questions: 1, Secs: 40},
+	}
+	a.listenOnlineLoaded = true
+	a.screen = ScreenListening
+	a.listenView = 1
+	a.listenBook = listenBookOnline
+	tt.SetSize(1180, 1200)
+	tt.Frame()
+	if tt.HasText("3 篇") {
+		t.Fatalf("online head still shows the total count pill")
+	}
+	if !tt.HasText("Rainy Morning") || !tt.HasText("At the Market") || !tt.HasText("Taking a Plane") {
+		t.Fatalf("online list did not render all lessons")
+	}
+	// The search box narrows by title.
+	a.listenQuery = "plane"
+	tt.Frame()
+	if tt.HasText("Rainy Morning") || !tt.HasText("Taking a Plane") {
+		t.Fatalf("search did not filter the online list")
+	}
+	// The 筛选 button opens the topic sheet; choosing nature keeps only it.
+	a.listenQuery = ""
+	tt.Frame()
+	if err := tt.Click("筛选"); err != nil {
+		t.Fatalf("click 筛选: %v", err)
+	}
+	tt.Frame()
+	if a.topicOpen != 1 || !tt.HasText("按主题筛选") || !tt.HasText("自然与闲暇") {
+		t.Fatalf("topic sheet did not open (open=%d)", a.topicOpen)
+	}
+	for _, want := range []string{"所有主题", "日常生活", "艺术与文化"} {
+		if !tt.HasText(want) {
+			t.Fatalf("topic sheet missing %q", want)
+		}
+	}
+	if err := tt.Click("自然与闲暇"); err != nil {
+		t.Fatalf("click nature topic: %v", err)
+	}
+	tt.Frame()
+	if a.listenTopic != "nature" || a.topicOpen != 0 {
+		t.Fatalf("topic=%q open=%d", a.listenTopic, a.topicOpen)
+	}
+	if !tt.HasText("Rainy Morning") || tt.HasText("At the Market") || tt.HasText("Taking a Plane") {
+		t.Fatalf("topic filter did not narrow the online list")
+	}
+	// A query that matches nothing shows the empty state and clears filters.
+	a.listenQuery = "zzz"
+	tt.Frame()
+	if !tt.HasText("没有找到匹配的听力") {
+		t.Fatalf("empty search state missing")
+	}
+	if err := tt.Click("清除搜索和筛选"); err != nil {
+		t.Fatalf("click clear: %v", err)
+	}
+	tt.Frame()
+	if a.listenQuery != "" || a.listenTopic != "" || a.listenOnlineLevel != "" {
+		t.Fatalf("clear left query=%q topic=%q level=%q", a.listenQuery, a.listenTopic, a.listenOnlineLevel)
+	}
+}
+
+func TestReadingTopicFilter(t *testing.T) {
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	a.readCatalog = []speecher.ReadingLesson{
+		{Slug: "people-1", Level: "a1", Title: "A New Neighbour", Topic: "people", Words: 100, Questions: 1},
+		{Slug: "nature-1", Level: "a1", Title: "The Quiet Lake", Topic: "nature", Words: 100, Questions: 1},
+	}
+	a.readCatalogLoaded = true
+	a.readLevel = "a1"
+	a.screen = ScreenReading
+	a.readView = 0
+	tt.SetSize(1180, 1100)
+	tt.Frame()
+	if err := tt.Click("筛选"); err != nil {
+		t.Fatalf("click reading 筛选: %v", err)
+	}
+	tt.Frame()
+	if a.topicOpen != 2 || !tt.HasText("按主题筛选") {
+		t.Fatalf("reading topic sheet did not open (open=%d)", a.topicOpen)
+	}
+	if err := tt.Click("自然与闲暇"); err != nil {
+		t.Fatalf("click topic: %v", err)
+	}
+	tt.Frame()
+	if a.readTopic != "nature" {
+		t.Fatalf("readTopic=%q", a.readTopic)
+	}
+	if !tt.HasText("The Quiet Lake") || tt.HasText("A New Neighbour") {
+		t.Fatalf("reading topic filter did not narrow the shelf")
+	}
+}
+
+func TestOfflineSummarySizeAndGlideToSection(t *testing.T) {
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	for i := 0; i < 10; i++ {
+		if _, err := listening.AddImport(fmt.Sprintf("Walk %02d", i+1),
+			"I walked by the river. The sun was warm."); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.refreshImports()
+	a.screen = ScreenListening
+	a.listenView = 1
+	a.listenBook = listenBookImports
+	a.DebugListenOffline()
+	tt.SetSize(1180, 720)
+	tt.Frame()
+	if tt.HasText("册保存") {
+		t.Fatalf("offline summary still says 分 N 册保存")
+	}
+	if !tt.HasText("共 0 课 · 10 篇导入文章") {
+		t.Fatalf("offline summary missing small lesson count line")
+	}
+	if err := tt.Click("导入文章 · 10 篇"); err != nil {
+		t.Fatalf("click imports pill: %v", err)
+	}
+	tt.Frame()
+	tt.Advance(120 * time.Millisecond)
+	tt.Frame()
+	tt.Advance(500 * time.Millisecond)
+	tt.Frame()
+	if a.listenOfflineScroll.Y <= 0 {
+		t.Fatalf("clicking the imports pill did not glide the page (Y=%.1f)", a.listenOfflineScroll.Y)
+	}
+}
+
+func TestListenLoadingProgressNeverGoesBack(t *testing.T) {
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	a.listenOnline = []speecher.ListeningLesson{
+		{Slug: "clip-1", Level: "a1", Title: "Clip One", Questions: 2, Secs: 30},
+	}
+	a.listenOnlineLoaded = true
+	a.listenOnlineLoading = false
+	a.screen = ScreenListening
+	a.listenView = 2
+	a.listenBook = listenBookOnline
+	a.listenLesson = 0
+	a.listenLoading = true
+	a.listenLines = nil
+	a.listenWaitText = true
+	a.listenProgDone.Store(2)
+	a.listenProgTotal.Store(10)
+	a.listenProgAnim = 0
+	a.listenFinishAt = time.Time{}
+	tt.SetSize(1180, 1000)
+	tt.Frame()
+	first := a.listenProgAnim
+	if first <= 0 {
+		t.Fatalf("loading card did not advance its progress")
+	}
+	// Reopening a new lesson resets counters lower; the seen bar must still
+	// only creep forward, never slide back.
+	a.listenProgDone.Store(1)
+	a.listenProgTotal.Store(10)
+	tt.Frame()
+	second := a.listenProgAnim
+	if second < first {
+		t.Fatalf("progress went backwards: %.4f -> %.4f", first, second)
+	}
+	// Finishing glides the bar to 100% and shows the success state.
+	a.listenFinishAt = time.Now()
+	for i := 0; i < 40; i++ {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+	if a.listenProgAnim < 0.99 {
+		t.Fatalf("finishing did not bring progress to 100%%: %.3f", a.listenProgAnim)
+	}
+	if !tt.HasText("加载完成") {
+		t.Fatalf("finishing loading card does not show 加载完成")
+	}
+}
+
+func TestListenWaitLinesShowsLoadingAnimation(t *testing.T) {
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	a.screen = ScreenListening
+	a.listenView = 2
+	a.listenBook = 1
+	a.listenLines = nil
+	a.listenWaitText = true
+	a.listenLoading = false
+	a.listenErr = ""
+	a.listenText = listenTextBoth
+	a.listenQuiz = nil
+	tt.SetSize(1180, 900)
+	tt.Frame()
+	if !tt.HasText("字幕加载中，正在整理这一篇的句子…") {
+		t.Fatalf("waiting transcript does not show its animated loading line")
 	}
 }

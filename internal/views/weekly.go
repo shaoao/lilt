@@ -4,7 +4,6 @@ import (
 	"math"
 	"time"
 
-	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
@@ -66,13 +65,7 @@ func (a *App) weeklyPanel(c *ui.Context, tk design.Palette) {
 		return
 	}
 
-	ui.Overlay(c, func() {
-		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
-		back.Material(glass.Blur{Radius: 18})
-		if !a.weeklyClosing {
-			back.OnClick(close)
-		}
-	})
+	sheetScrim(c, tk, a.weeklyClosing, true, close)
 	ui.Overlay(c, func() {
 		winW, winH := c.Size()
 		w := min(800, winW-32)

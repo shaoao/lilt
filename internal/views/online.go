@@ -324,11 +324,9 @@ func (a *App) onlinePage(c *ui.Context, tk design.Palette) {
 		a.onlineBody(c, tk)
 		a.onlineToast(c, tk)
 	})
-	// The tag sheet is anchored in window coordinates, so it is drawn on the
-	// window's overlay rather than inside the page's column.
-	ui.Overlay(c, func() {
-		a.onlineSheets(c, tk, 0, 0, winW, winH)
-	})
+	// The tag sheet is anchored in window coordinates, so it is drawn over
+	// the page rather than inside the page's column.
+	a.onlineSheets(c, tk, 0, 0, winW, winH)
 	if !c.FocusTakesText() && c.Shortcut(0, ui.KeyEscape) {
 		a.onlineBack()
 	}
@@ -1432,14 +1430,14 @@ func (a *App) onlineSheets(c *ui.Context, tk design.Palette, panelX, panelY, pan
 	if !a.onlineFilterOpen {
 		return
 	}
-	ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).OnClick(func() {
-		a.onlineFilterOpen = false
-	})
+	sheetScrim(c, tk, false, true, func() { a.onlineFilterOpen = false })
 	anchor := a.onlineFilterAt
 	w := float32(360)
 	h := min(float32(320), panelH-160)
 	x, y := popoverAt(anchor, panelX, panelY, panelW, panelH, w, h)
-	a.onlineFilterSheet(c, tk, x, y, w, h)
+	ui.Overlay(c, func() {
+		a.onlineFilterSheet(c, tk, x, y, w, h)
+	})
 }
 
 // popoverAt puts a sheet under the control that opened it, and flips it above

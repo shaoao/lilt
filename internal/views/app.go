@@ -846,11 +846,18 @@ type App struct {
 	// listenDlGen makes an old download's finish not clear a newer one.
 	listenDlGen atomic.Int32
 	// listenDlCancel stops the request in flight. Only the frame touches it.
-	listenDlCancel      context.CancelFunc
-	listenShelfScroll   ui.ScrollState
-	listenBookScroll    ui.ScrollState
-	listenLyricScroll   ui.ScrollState
-	listenOfflineScroll ui.ScrollState
+	listenDlCancel           context.CancelFunc
+	listenShelfScroll        ui.ScrollState
+	listenBookScroll         ui.ScrollState
+	listenLyricScroll        ui.ScrollState
+	listenOfflineScroll      ui.ScrollState
+	listenOfflineBookAbs     map[int]float32
+	listenOfflineImportsAbs  float32
+	listenOfflineTop         float32
+	listenOfflineGoto        int
+	listenOfflineGotoImports bool
+	listenOfflineFocus       int
+	listenOfflineFocusAt     time.Time
 	// A volume shows twelve lessons at a time and the rest arrive on demand.
 	// expanded says which volumes asked for the rest; the two reveal fields
 	// stagger those rows in so the card grows instead of jumping.
@@ -918,6 +925,10 @@ type App struct {
 	listenOfflineImportsAll bool
 	listenImportCount       int
 	listenImportBytes       int64
+	listenQuery             string
+	listenTopic             string
+	listenOnlineKey         string
+	listenFinishAt          time.Time
 
 	// 阅读: its own little stack (0 shelf, 1 article) with a catalogue
 	// fetched once and cached, the open article, quiz answers, read-aloud
@@ -977,6 +988,13 @@ type App struct {
 	readSpeakScroll   ui.ScrollState
 	readShelfAt       time.Time
 	readShelfKey      string
+	readTopic         string
+
+	// 主题筛选面板 (1 在线精听, 2 阅读): the site's subject chips, and the
+	// clock for its entrance. moreAt staggers rows revealed by 加载剩余 N 条.
+	topicOpen int
+	topicAt   time.Time
+	moreAt    time.Time
 }
 
 // cachedFindWeb is one online answer kept for the sitting, with the shelf's
@@ -1573,10 +1591,7 @@ func (a *App) appSwitcher(c *ui.Context, tk design.Palette) {
 		y = max(12, winH-ph-12)
 	}
 
-	ui.Overlay(c, func() {
-		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
-		back.OnClick(func() { a.appPop = false })
-	})
+	sheetScrim(c, tk, false, false, func() { a.appPop = false })
 	ui.Overlay(c, func() {
 		k := windowIn(a.appShownAt, time.Time{}, false)
 		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(pw).

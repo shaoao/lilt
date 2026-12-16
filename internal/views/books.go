@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
@@ -829,18 +828,7 @@ func (a *App) allWords(c *ui.Context, tk design.Palette, d domain.Dict) {
 	// the same layer as the frost and keep its own white. Stacking the
 	// sheet on a second layer puts it after the frost, where it reads as a
 	// real surface over a blurred page.
-	ui.Overlay(c, func() {
-		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
-		back.Material(glass.Blur{Radius: 18})
-		alpha := float32(1)
-		if a.allClosing {
-			alpha = 0
-		}
-		back.Opacity(back.AnimateTo("ofade", alpha, design.Cross))
-		if !a.allClosing {
-			back.OnClick(close)
-		}
-	})
+	sheetScrim(c, tk, a.allClosing, true, close)
 	ui.Overlay(c, func() {
 		sheet := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
 			PassThrough()

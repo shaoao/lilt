@@ -290,6 +290,11 @@ func translate(ctx context.Context, text string) (string, error) {
 // [translation, detected language], one row per sentence; nested shapes
 // from older variants of the endpoint are read too.
 func translateChunk(ctx context.Context, text, target string) (string, error) {
+	// The site translator answers cleanly on every network; the browser
+	// endpoint behind it is kept as a second chance for when it is busy.
+	if out, err := translateSpeecher(ctx, text, target); err == nil && out != "" {
+		return out, nil
+	}
 	u := "https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=" +
 		url.QueryEscape(target) + "&q=" + url.QueryEscape(text)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -323,6 +328,47 @@ func translateChunk(ctx context.Context, text, target string) (string, error) {
 		sep = ""
 	}
 	return strings.TrimSpace(strings.Join(parts, sep)), nil
+}
+
+// translateSpeecher translates one chunk with speecher.org's own translate
+// action. It is a small JSON endpoint that has stayed reachable where the
+// browser translate endpoint redirects to a consent page, so lookup of a
+// whole line works again.
+func translateSpeecher(ctx context.Context, text, target string) (string, error) {
+	sl, tl := "en", "zh"
+	if target == "en" {
+		sl, tl = "zh", "en"
+	}
+	u := "https://speecher.org/index.php?action=translate&sl=" + sl + "&tl=" + tl +
+		"&q=" + url.QueryEscape(text)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Lilt/1.0")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("翻译服务暂时不可用")
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return "", err
+	}
+	var out struct {
+		Translation string `json:"translation"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return "", err
+	}
+	out.Translation = strings.TrimSpace(out.Translation)
+	if out.Translation == "" {
+		return "", fmt.Errorf("没有找到这段内容的翻译")
+	}
+	return out.Translation, nil
 }
 
 // collectTranslations walks the translation response for rows shaped

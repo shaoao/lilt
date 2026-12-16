@@ -619,6 +619,7 @@ func (a *App) readShelfPage(c *ui.Context, tk design.Palette) {
 						}
 					}
 				})
+				a.topicFilterButton(c, tk, ink, 2, a.readTopic)
 			})
 
 			switch {
@@ -654,13 +655,23 @@ func (a *App) readShelfPage(c *ui.Context, tk design.Palette) {
 			})
 		})
 	})
+	if a.topicOpen == 2 {
+		a.topicSheet(c, tk, ink)
+	}
 }
 
 func (a *App) readShelfList(c *ui.Context, tk design.Palette, ink listenInk) {
 	q := strings.ToLower(strings.TrimSpace(a.readQuery))
+	topic := a.readTopic
+	if topic == "all" {
+		topic = ""
+	}
 	filtered := make([]int, 0, 128)
 	for i, l := range a.readCatalog {
 		if a.readLevel != "" && l.Level != a.readLevel {
+			continue
+		}
+		if topic != "" && l.Topic != topic {
 			continue
 		}
 		if q != "" && !strings.Contains(strings.ToLower(l.Title+" "+l.Excerpt), q) {
@@ -676,17 +687,19 @@ func (a *App) readShelfList(c *ui.Context, tk design.Palette, ink listenInk) {
 			})
 			text(c, "没有找到匹配的文章", design.SizeHeadline, 600, tk.Text)
 			text(c, "换一个关键词，或切到其他级别看看。", design.SizeCaption, 400, tk.Faint)
-			btn, clicked := tagButton(c, tk, "read-clear", "清除搜索和级别", lucide.RotateCcw())
+			btn, clicked := tagButton(c, tk, "read-clear", "清除搜索和筛选", lucide.RotateCcw())
 			_ = btn
 			if clicked {
 				a.readQuery = ""
 				a.readLevel = ""
+				a.readTopic = ""
+				a.readLimit = 0
 				c.Invalidate()
 			}
 		})
 		return
 	}
-	key := a.readLevel + "\x00" + a.readQuery
+	key := a.readLevel + "\x00" + a.readQuery + "\x00" + topic
 	if a.readShelfKey != key {
 		a.readShelfKey = key
 		a.readLimit = 0
@@ -737,6 +750,8 @@ func (a *App) readShelfList(c *ui.Context, tk design.Palette, ink listenInk) {
 			})
 			if n < 8 {
 				stagger(row, run, n)
+			} else {
+				a.moreReveal(c, row, n, 8)
 			}
 			if row.Clicked() {
 				a.openReadingArticle(idx)
@@ -752,6 +767,7 @@ func (a *App) readShelfList(c *ui.Context, tk design.Palette, ink listenInk) {
 			_ = btn
 			if clicked {
 				a.readLimit = len(filtered)
+				a.moreAt = time.Now()
 				c.Invalidate()
 			}
 		})
@@ -1049,13 +1065,11 @@ func (a *App) readSpeedMenu(c *ui.Context, tk design.Palette, ink listenInk) {
 	if y+ph > winH-12 {
 		y = max(12, a.readSpeedAt.Y-ph-6)
 	}
-	ui.Overlay(c, func() {
-		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
-		back.OnClick(func() { a.readSpeedOpen = false })
-		if back.OverlayShortcut(0, ui.KeyEscape) {
-			a.readSpeedOpen = false
-		}
-	})
+	if c.KeyDown(ui.KeyEscape) {
+		a.readSpeedOpen = false
+		return
+	}
+	sheetScrim(c, tk, false, true, func() { a.readSpeedOpen = false })
 	ui.Overlay(c, func() {
 		k := windowIn(a.readSpeedAt0, time.Time{}, false)
 		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(pw).

@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
@@ -1136,4 +1137,68 @@ func shell(c *ui.Context, tk design.Palette, barContent func(), body func()) {
 			festiveFrame(c)
 		}
 	})
+}
+
+// sheetScrim draws a dialog's backdrop: the page behind blurs and the
+// scrim fades up on the compositor, so every sheet in the app arrives the
+// same way without rebuilding the page for each frame. A closing sheet hands
+// the same fade in reverse; the launcher card asks for no blur.
+func sheetScrim(c *ui.Context, tk design.Palette, closing bool, blur bool, onClick func()) {
+	ui.Overlay(c, func() {
+		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
+		if blur {
+			back.Material(glass.Blur{Radius: 18})
+		} else {
+			back.Background(withAlpha(tk.Ink, 0.06))
+		}
+		op := float32(1)
+		if closing {
+			op = 0
+		} else {
+			entered := ui.Local(back, "scrim-entered", func() bool { return false })
+			if !*entered {
+				*entered = true
+				op = 0
+				c.Invalidate()
+			}
+		}
+		back.Opacity(back.AnimateTo("scrim-fade", op, design.Cross))
+		if onClick != nil && !closing {
+			back.OnClick(onClick)
+		}
+	})
+}
+
+// moreReveal staggers the rows revealed by 加载剩余 N 条: the first new row
+// rises in at once and the rest follow a frame later each, so the list
+// opens out instead of jumping to its full height in one frame.
+func (a *App) moreReveal(c *ui.Context, row ui.Element, i, base int) {
+	if a.moreAt.IsZero() || i < base {
+		return
+	}
+	age := time.Since(a.moreAt)
+	if age > 900*time.Millisecond {
+		a.moreAt = time.Time{}
+		return
+	}
+	c.AnimationFrame()
+	d := time.Duration(i-base) * 28 * time.Millisecond
+	t := float32(age-d) / float32(260*time.Millisecond)
+	if t <= 0 {
+		row.Opacity(0).Translate(0, 8)
+		return
+	}
+	if t >= 1 {
+		return
+	}
+	e := 1 - (1-t)*(1-t)*(1-t)
+	row.Opacity(e).Translate(0, 8*(1-e))
+}
+
+// absf is the float32 magnitude used by small spring-ish tracking checks.
+func absf(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }

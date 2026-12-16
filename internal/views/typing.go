@@ -10,7 +10,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
@@ -416,11 +415,7 @@ func (a *App) typingBookPanel(c *ui.Context, tk design.Palette) {
 	// The page behind is frosted, on a layer of its own so the panel
 	// stacks after it and keeps its paper: a blur paints over everything
 	// painted before it.
-	ui.Overlay(c, func() {
-		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
-		back.Material(glass.Blur{Radius: 18})
-		back.OnClick(func() { a.closeTypingBooks(c) })
-	})
+	sheetScrim(c, tk, false, true, func() { a.closeTypingBooks(c) })
 	ui.Overlay(c, func() {
 		winW, winH := c.Size()
 		w := min(440, winW-32)
@@ -2374,12 +2369,7 @@ func (a *App) typingWordsSheet(c *ui.Context, tk design.Palette) {
 
 	// The only thing the page loses while the panel is up is the click: the
 	// round stays lit and readable behind the list.
-	ui.Overlay(c, func() {
-		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
-		if !a.typingListClosing {
-			back.OnClick(close)
-		}
-	})
+	sheetScrim(c, tk, a.typingListClosing, true, close)
 	ui.Overlay(c, func() {
 		panel := ui.Column(c).Absolute().Right(0).Top(0).Bottom(0).Width(width).
 			Radius(18, 0, 0, 18).Modal()
@@ -2818,15 +2808,9 @@ func (a *App) typingSettings(c *ui.Context, tk design.Palette) {
 	if !a.typingSetOpen {
 		return
 	}
-	ui.Overlay(c, func() {
-		if !a.typingSetOpen {
-			return
-		}
-		// A quiet scrim, not a modal wall: the word stays readable behind
-		// the panel, and a click anywhere else closes it.
-		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
-		back.OnClick(func() { a.closeTypingSettings(c) })
-	})
+	// A quiet scrim, not a modal wall: the word stays readable behind
+	// the panel, and a click anywhere else closes it.
+	sheetScrim(c, tk, false, true, func() { a.closeTypingSettings(c) })
 	ui.Overlay(c, func() {
 		if !a.typingSetOpen {
 			return

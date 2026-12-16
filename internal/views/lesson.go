@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
@@ -1991,18 +1990,7 @@ func (a *App) exitSheet(c *ui.Context, tk design.Palette) {
 	// Two layers: the frost over the page, then the card on a layer of its
 	// own, so the card keeps its own surface instead of being blurred by
 	// the frost painted before it.
-	ui.Overlay(c, func() {
-		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
-		back.Material(glass.Blur{Radius: 16})
-		alpha := float32(1)
-		if a.exitClosing {
-			alpha = 0
-		}
-		back.Opacity(back.AnimateTo("ofade", alpha, design.Cross))
-		if !a.exitClosing {
-			back.OnClick(close)
-		}
-	})
+	sheetScrim(c, tk, a.exitClosing, true, close)
 	ui.Overlay(c, func() {
 		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().PassThrough().
 			Children(func() {

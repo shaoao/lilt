@@ -152,13 +152,10 @@ func (a *App) accentPicker(c *ui.Context, tk design.Palette) {
 		y = max(12, a.accentPopAt.Y-ph-8)
 	}
 
-	ui.Overlay(c, func() {
-		if !a.accentPop {
-			return
-		}
-		back := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
-		back.OnClick(func() { a.accentPop = false })
-	})
+	if !a.accentPop {
+		return
+	}
+	sheetScrim(c, tk, false, true, func() { a.accentPop = false })
 	ui.Overlay(c, func() {
 		if !a.accentPop {
 			return

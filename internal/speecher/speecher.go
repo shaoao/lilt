@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -35,12 +36,12 @@ const (
 
 	catalogTTL   = 10 * time.Minute
 	lessonTTL    = 15 * time.Minute
-	dataTTL      = 10 * time.Minute
-	ttsTTL       = 20 * time.Minute
+	dataTTL      = 6 * time.Minute
+	ttsTTL       = 15 * time.Minute
 	translateTTL = 30 * time.Minute
-	dataLimit    = 32 << 20
-	lessonLimit  = 80
-	transLimit   = 4000
+	dataLimit    = 12 << 20
+	lessonLimit  = 32
+	transLimit   = 800
 )
 
 var client = &http.Client{
@@ -111,6 +112,9 @@ type ListeningLesson struct {
 	Title     string  `json:"title"`
 	Questions int     `json:"q"`
 	Secs      float64 `json:"secs"`
+	// Topic is the site's subject tag for this recording, read from the
+	// page's own card list rather than from the JSON catalogue.
+	Topic string `json:"-"`
 }
 
 // ReadingLesson is one entry on the reading shelf, from `window.RD_LESSONS`.
@@ -121,6 +125,25 @@ type ReadingLesson struct {
 	Words     int    `json:"words"`
 	Questions int    `json:"q"`
 	Excerpt   string `json:"excerpt"`
+	// Topic is the site's subject tag for this article.
+	Topic string `json:"-"`
+}
+
+// cardTopicRE reads the topic tag off each article card on the site's
+// catalogue pages: every card carries its slug and its subject together.
+var cardTopicRE = regexp.MustCompile(`data-slug="([^"]+)"\s+data-topic="([^"]+)"`)
+
+// pageTopics collects the slug → topic map from a catalogue page.
+func pageTopics(page string) map[string]string {
+	ms := cardTopicRE.FindAllStringSubmatch(page, -1)
+	if len(ms) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(ms))
+	for _, m := range ms {
+		out[m[1]] = m[2]
+	}
+	return out
 }
 
 // Question is one comprehension question with its choices and the index of
@@ -216,7 +239,8 @@ func ListeningCatalog(ctx context.Context) ([]ListeningLesson, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, ok := grabJSON(string(body), "LN_LESSONS")
+	page := string(body)
+	raw, ok := grabJSON(page, "LN_LESSONS")
 	if !ok {
 		return nil, errors.New("听力目录格式不对")
 	}
@@ -226,6 +250,10 @@ func ListeningCatalog(ctx context.Context) ([]ListeningLesson, error) {
 	}
 	if len(out) == 0 {
 		return nil, errors.New("听力目录是空的")
+	}
+	topics := pageTopics(page)
+	for i := range out {
+		out[i].Topic = topics[out[i].Slug]
 	}
 	catMu.Lock()
 	listCat, listCatAt = out, time.Now()
@@ -259,11 +287,13 @@ func ReadingLibrary(ctx context.Context) (*ReadingCatalog, error) {
 	if err := json.Unmarshal([]byte(raw), &lessons); err != nil {
 		return nil, fmt.Errorf("阅读目录解析失败: %w", err)
 	}
+	topics := pageTopics(page)
 	kept := make([]ReadingLesson, 0, len(lessons))
 	for _, l := range lessons {
 		if l.Questions <= 0 || strings.TrimSpace(l.Slug) == "" {
 			continue
 		}
+		l.Topic = topics[l.Slug]
 		kept = append(kept, l)
 	}
 	if len(kept) == 0 {
