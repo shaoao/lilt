@@ -2457,8 +2457,9 @@ func (a *App) typingSheetGroup() (string, int, int) {
 
 // typingSheetGroupSelect is a small select inside the sheet, styled by the
 // theme: the native popup elsewhere, the pencil sheet in the sketch theme.
-// Choosing a row only moves that book's continue point; it never touches a
-// lesson and never rewrites the round already on screen.
+// Choosing a row moves that book's continue point; if a whole-book round of
+// the same book is on screen, it also switches the live round at once — the
+// words, their fixed order and the position all follow the chosen group.
 func (a *App) typingSheetGroupSelect(c *ui.Context, tk design.Palette, book string, group, size int) {
 	total := domain.TypingGroupCount(book, size)
 	if total <= 0 {
@@ -2479,12 +2480,38 @@ func (a *App) typingSheetGroupSelect(c *ui.Context, tk design.Palette, book stri
 	}
 	for i, opt := range options {
 		if opt == picked && i != group {
-			a.Prog.SelectTypingGroup(book, i, size)
-			a.save()
+			a.switchTypingGroup(book, i, size)
 			c.Invalidate()
 			return
 		}
 	}
+}
+
+// switchTypingGroup moves a book's continue point to group. If the live round
+// is a whole-book round of this same book and size, the round is rebuilt on
+// the chosen group immediately instead of waiting for the next group.
+func (a *App) switchTypingGroup(book string, group, size int) {
+	if group < 0 || group >= domain.TypingGroupCount(book, size) {
+		return
+	}
+	if a.typingSource == 1 && a.typingView == 1 && a.typingRoundGroup >= 0 &&
+		a.typingRoundBook == book && a.typingRoundSize == size {
+		rng := rand.New(rand.NewSource(time.Now().UnixNano()))
+		items := a.typingGroupItems(rng, book, group, size)
+		if len(items) == 0 {
+			a.note = "这一组没有当前模式可用的内容。"
+			a.noteAt = time.Now()
+			return
+		}
+		a.Prog.SelectTypingGroup(book, group, size)
+		a.typingRoundBook = book
+		a.typingRoundGroup = group
+		a.typingRoundSize = size
+		a.typingBegin(items)
+		return
+	}
+	a.Prog.SelectTypingGroup(book, group, size)
+	a.save()
 }
 
 // typingSheetSubtitle names the words the sheet is showing and where the

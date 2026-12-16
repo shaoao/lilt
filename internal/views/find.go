@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
@@ -416,6 +417,7 @@ func (a *App) findWebView(c *ui.Context, tk design.Palette, q string) {
 				a.findTypedAt = time.Now().Add(-time.Second)
 				c.Invalidate()
 			}
+			a.findGrammarLine(c, tk, q, "")
 		})
 		return
 	}
@@ -873,6 +875,9 @@ func (a *App) findDetail(c *ui.Context, tk design.Palette, w domain.Word) {
 				}
 			})
 		}
+		// Grammar follows every lookup while the reader has it switched on:
+		// a single word gets its forms and usage rule, a phrase its structure.
+		a.findGrammarLine(c, tk, w.EN, w.POS)
 	})
 }
 
@@ -953,42 +958,92 @@ func grammarTone(tk design.Palette, group string) (fg, bg ui.Color) {
 	}
 }
 
-// findGrammar shows the clause skeleton of a looked-up line: the sentence
-// kind and pattern, its phrases labelled by role, then the same line word by
-// word with each word's part in the clause. It runs offline on the sentence
-// itself, so it follows every translated line without a second request, and
-// makes no claim about a single word.
+// findGrammar shows the grammatical reading of a lookup: the sentence kind,
+// its phrase pattern, a short rule to remember, its phrases by role, and the
+// same line word by word. A single word gets its word-level card instead
+// (forms and usage). It runs offline on the line itself, so it follows every
+// lookup while the setting is on.
 func (a *App) findGrammar(c *ui.Context, tk design.Palette, res *dictionary.Result,
 	translated string, sameAsWord bool) {
 	if res == nil || !a.Prog.Settings.GrammarOn() {
 		return
 	}
+	translated = strings.TrimSpace(translated)
+	posHint := ""
+	for _, d := range res.Definitions {
+		if strings.TrimSpace(d.POS) != "" {
+			posHint = d.POS
+			break
+		}
+	}
 	line := ""
 	switch {
 	case res.ChineseQuery:
-		if res.TranslatedTo == "en" && translated != "" && !sameAsWord &&
-			!hasHanRunes(translated) {
+		if translated != "" && !sameAsWord && res.TranslatedTo == "en" && !hasHanRunes(translated) {
 			line = translated
+		} else if w := strings.TrimSpace(res.Word); w != "" && !hasHanRunes(w) {
+			line = w
 		}
 	case res.Sentence:
-		line = strings.TrimSpace(res.Query)
-		if line == "" {
-			line = strings.TrimSpace(res.Word)
+		if q := strings.TrimSpace(res.Query); q != "" && !hasHanRunes(q) {
+			line = q
+		} else if translated != "" && !hasHanRunes(translated) && res.TranslatedTo == "en" {
+			line = translated
 		}
+	default:
+		if w := strings.TrimSpace(res.Word); w != "" && !hasHanRunes(w) {
+			line = w
+		} else if q := strings.TrimSpace(res.Query); q != "" && !hasHanRunes(q) {
+			line = q
+		}
+	}
+	a.findGrammarLine(c, tk, line, posHint)
+}
+
+// findGrammarLine picks the sentence reader for a line and the word reader
+// for a single word. It never leaves a lookup without its card while grammar
+// is on, as long as there is English text to read.
+func (a *App) findGrammarLine(c *ui.Context, tk design.Palette, line, posHint string) {
+	if !a.Prog.Settings.GrammarOn() {
+		return
 	}
 	line = strings.TrimSpace(line)
 	if line == "" || hasHanRunes(line) {
 		return
 	}
-	g, ok := domain.AnalyzeEnglish(line)
-	if !ok || len(g.Parts) == 0 || len(g.Tokens) < 2 {
+	trimmed := strings.TrimFunc(line, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '\'' && r != '’' && r != '-'
+	})
+	if trimmed == "" {
 		return
 	}
+	if len(strings.Fields(trimmed)) <= 1 {
+		w := strings.Trim(trimmed, "'’-")
+		if w != "" {
+			if wg, ok := domain.AnalyzeWord(w, posHint); ok {
+				a.findWordGrammarCard(c, tk, wg)
+			}
+		}
+		return
+	}
+	g, ok := domain.AnalyzeEnglish(line)
+	if !ok || len(g.Parts) == 0 {
+		if wg, ok2 := domain.AnalyzeWord(trimmed, posHint); ok2 {
+			a.findWordGrammarCard(c, tk, wg)
+		}
+		return
+	}
+	a.findGrammarCard(c, tk, g)
+}
 
-	box := ui.Column(c).FillWidth().Padding(10, 12).Radius(10).Background(tk.Well).Gap(9)
-	box = skBox(box, tk, 10, skSeed("grammar:"+line)+5.2)
+// findGrammarCard draws the sentence skeleton: kind and pattern, the rule to
+// remember, the phrases by role, and each word with its part in the clause.
+func (a *App) findGrammarCard(c *ui.Context, tk design.Palette, g domain.GrammarAnalysis) {
+	box := ui.Column(c).FillWidth().Padding(10, 12).Radius(10).Background(tk.Well).Gap(8)
+	box = skBox(box, tk, 10, skSeed("grammar:"+g.Pattern)+5.2)
 	box.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
+			ui.Icon(c, lucide.Sparkles()).FontSize(11).TextColor(tk.Faint)
 			text(c, "语法分析", design.SizeMicro, 600, tk.Faint).LetterSpacing(0.5)
 			kind := ui.Row(c).Height(20).PaddingX(8).Radius(10).AlignItems(ui.Center).
 				Background(withAlpha(tk.Accent, 0.15)).Shrink(0)
@@ -998,11 +1053,19 @@ func (a *App) findGrammar(c *ui.Context, tk design.Palette, res *dictionary.Resu
 			kind.Children(func() {
 				text(c, g.Kind, design.SizeMicro, 650, tk.Accent).SingleLine().NoWrap()
 			})
-			ui.Spacer(c).Grow(1)
-			text(c, g.Pattern, design.SizeMicro, 500, tk.Muted).SingleLine().NoWrap()
 		})
+		if g.Pattern != "" {
+			text(c, g.Pattern, design.SizeCaption, 650, tk.Text).LineHeight(1.4)
+		}
+		if g.Rule != "" {
+			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(5).Children(func() {
+				ui.Icon(c, lucide.Lightbulb()).FontSize(11).TextColor(tk.Warm)
+				text(c, g.Rule, design.SizeMicro, 450, tk.Muted).LineHeight(1.45).Grow(1).Basis(0)
+			})
+		}
 
 		// The line broken into its phrases, each named by the role it plays.
+		text(c, "句子成分", 10, 600, tk.Faint).LetterSpacing(0.4)
 		ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
 			for _, part := range g.Parts {
 				fg, bg := grammarTone(tk, part.Group)
@@ -1021,6 +1084,7 @@ func (a *App) findGrammar(c *ui.Context, tk design.Palette, res *dictionary.Resu
 
 		// The same line word by word: the role sits under its word so the
 		// line can be read straight through and still parsed at a glance.
+		text(c, "逐词词性", 10, 600, tk.Faint).LetterSpacing(0.4)
 		ui.Row(c).FillWidth().Wrap().Gap(5).Children(func() {
 			for _, tok := range g.Tokens {
 				fg, bg := grammarTone(tk, tok.Group)
@@ -1034,8 +1098,58 @@ func (a *App) findGrammar(c *ui.Context, tk design.Palette, res *dictionary.Resu
 					text(c, tok.Text, design.SizeCaption, 600, tk.Text)
 					text(c, tok.Role, 10, 650, fg).SingleLine().NoWrap()
 				})
+				if tok.Note != "" {
+					smallTip(c, tk, cell, tok.Text+" · "+tok.Role+" · "+tok.Note)
+				}
 			}
 		})
+	})
+}
+
+// findWordGrammarCard draws the word-level card: part of speech, inflected
+// forms and the usage rule for that part of speech.
+func (a *App) findWordGrammarCard(c *ui.Context, tk design.Palette, wg domain.WordGrammar) {
+	box := ui.Column(c).FillWidth().Padding(10, 12).Radius(10).Background(tk.Well).Gap(8)
+	box = skBox(box, tk, 10, skSeed("wordgrammar:"+wg.Word)+5.6)
+	box.Children(func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
+			ui.Icon(c, lucide.SpellCheck()).FontSize(11).TextColor(tk.Faint)
+			text(c, "语法分析", design.SizeMicro, 600, tk.Faint).LetterSpacing(0.5)
+			badge := ui.Row(c).Height(20).PaddingX(8).Radius(10).AlignItems(ui.Center).
+				Background(withAlpha(tk.Accent, 0.15)).Shrink(0)
+			if tk.Sketch {
+				skOutline(badge, 9, withAlpha(tk.Accent, 0.5), 1.0, skSeed(wg.Word)+1.3)
+			}
+			badge.Children(func() {
+				text(c, wg.POSName, design.SizeMicro, 650, tk.Accent).SingleLine().NoWrap()
+			})
+			if wg.Base != "" && wg.Base != wg.Word {
+				text(c, "原形 "+wg.Base, design.SizeMicro, 500, tk.Muted)
+			}
+		})
+		if len(wg.Forms) > 0 {
+			text(c, "词形变化", 10, 600, tk.Faint).LetterSpacing(0.4)
+			ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
+				for _, f := range wg.Forms {
+					cell := ui.Row(c).Height(24).PaddingX(8).Radius(8).AlignItems(ui.Center).
+						Gap(5).Background(tk.Surface).Shrink(0)
+					if tk.Sketch {
+						skOutline(cell, 7, withAlpha(tk.Ink, 0.3), 1.0,
+							skSeed(f.Name+f.Text)+1.6)
+					}
+					cell.Children(func() {
+						text(c, f.Name, 10, 500, tk.Faint)
+						text(c, f.Text, design.SizeCaption, 600, tk.Text).SingleLine().NoWrap()
+					})
+				}
+			})
+		}
+		if wg.Tip != "" {
+			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(5).Children(func() {
+				ui.Icon(c, lucide.Lightbulb()).FontSize(11).TextColor(tk.Warm)
+				text(c, wg.Tip, design.SizeMicro, 450, tk.Muted).LineHeight(1.45).Grow(1).Basis(0)
+			})
+		}
 	})
 }
 

@@ -347,3 +347,50 @@ func TestTypingSheetFollowsGroupChoice(t *testing.T) {
 		}
 	}
 }
+
+// TestTypingGroupSwitchRebuildsLiveRound is the regression for switching the
+// group inside 本组词: the current whole-book round must change at once — new
+// words in the chosen group's fixed order, position reset to the first word —
+// instead of waiting for the next group.
+func TestTypingGroupSwitchRebuildsLiveRound(t *testing.T) {
+	a, _ := newTestApp(t)
+	book, size := a.typingBook(), 7
+	if domain.TypingGroupCount(book, size) < 2 {
+		t.Skip("book has only one group")
+	}
+	a.typingSource, a.typingCount = 1, size
+	a.typingStart()
+	if a.typingView != 1 || a.typingRoundGroup != 0 {
+		t.Fatalf("round did not start on group 0: view=%d group=%d", a.typingView, a.typingRoundGroup)
+	}
+	// Walk into the round a little, then switch group from the sheet.
+	if len(a.typingQueue) > 1 {
+		a.typingIdx = 1
+	}
+	a.switchTypingGroup(book, 1, size)
+	if a.typingView != 1 || a.typingRoundGroup != 1 || a.typingRoundBook != book || a.typingRoundSize != size {
+		t.Fatalf("round after switch: view=%d round=%q/%d/%d", a.typingView, a.typingRoundBook, a.typingRoundGroup, a.typingRoundSize)
+	}
+	if a.typingIdx != 0 {
+		t.Fatalf("position after switch = %d, want 0", a.typingIdx)
+	}
+	if got := a.Prog.TypingNextGroup(book, size); got != 1 {
+		t.Fatalf("saved next group = %d, want 1", got)
+	}
+	order := a.Prog.TypingGroupOrder(book, 1, size, nil)
+	if len(a.typingQueue) != len(order) || len(order) == 0 {
+		t.Fatalf("round has %d items, group 1 has %d", len(a.typingQueue), len(order))
+	}
+	for i, id := range order {
+		w := domain.MustWord(id)
+		if a.typingQueue[i].Word != w.EN && a.typingQueue[i].Answer != w.EN {
+			t.Fatalf("item %d = %q, want %q", i, a.typingQueue[i].Word, w.EN)
+		}
+	}
+	if b, g, s := a.typingSheetGroup(); b != book || g != 1 || s != size {
+		t.Fatalf("sheet group = %q/%d/%d, want %q/1/%d", b, g, s, book, size)
+	}
+	if got := a.typingSheetItems(); len(got) != len(order) {
+		t.Fatalf("sheet still shows %d words, want %d", len(got), len(order))
+	}
+}

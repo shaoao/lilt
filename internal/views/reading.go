@@ -1,0 +1,1385 @@
+package views
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/audio"
+	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
+
+	"lilt/internal/design"
+	"lilt/internal/speecher"
+)
+
+// 阅读 is the third app in the window: graded English passages with
+// comprehension questions and read-aloud speech from speecher.org. It has
+// two pages — the shelf with search and level filters, and one article with
+// its quiz, player and read-aloud list — and it uses the same palette,
+// entrances and springs as the rest of Lilt.
+
+// readColors is the reading app's ink: an indigo that sits beside the
+// listening volumes' warm reds and the typing app's green.
+func readColors(tk design.Palette) listenInk {
+	if tk.Dark {
+		return listenInk{ui.RGB(44, 56, 104), ui.RGB(140, 164, 234), ui.RGBA(140, 164, 234, 0.15)}
+	}
+	return listenInk{ui.RGB(56, 76, 142), ui.RGB(74, 100, 180), ui.RGBA(74, 100, 180, 0.11)}
+}
+
+// readAccentColors is the reading app's tile colour in the switcher.
+func readAccentColors(tk design.Palette) (ui.Color, ui.Color) {
+	ink := readColors(tk)
+	return ink.text(tk), ink.tint
+}
+
+var readLevels = []string{"", "a1", "a2", "b1", "b2", "c1"}
+var readLevelShorts = []string{"全部", "A1", "A2", "B1", "B2", "C1"}
+
+// ensureReadingCatalog fetches the reading library once, off the frame.
+func (a *App) ensureReadingCatalog() {
+	if a.readCatalogLoaded || a.readCatalogBusy {
+		return
+	}
+	a.readCatalogBusy = true
+	a.readCatalogErr = ""
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		defer cancel()
+		cat, err := speecher.ReadingLibrary(ctx)
+		a.readCatalogCh <- readCatalogResult{cat: cat, err: err}
+	}()
+}
+
+// readingPage is the app's root: it polls whatever is in flight, then draws
+// the shelf or the article with the app's own page entrance.
+func (a *App) readingPage(c *ui.Context, tk design.Palette) {
+	a.pollRead(c)
+	a.ensureReadingCatalog()
+	page := ui.Column(c).Grow(1).Basis(0).MinHeight(0).Key("read-page:" + itoa(a.readView))
+	design.PageIn(c, page, a.readDir, 600+a.readPageKey)
+	page.Children(func() {
+		if a.readView == 1 {
+			a.readArticlePage(c, tk)
+		} else {
+			a.readShelfPage(c, tk)
+		}
+	})
+}
+
+// pollRead takes results from the workers and runs the read-aloud queue.
+func (a *App) pollRead(c *ui.Context) {
+	for n := 0; n < 4; n++ {
+		select {
+		case r := <-a.readCatalogCh:
+			a.readCatalogBusy = false
+			if r.err != nil {
+				a.readCatalogErr = speecherError(r.err)
+				continue
+			}
+			if r.cat != nil {
+				a.readCatalog = r.cat.Lessons
+				a.readCatalogLoaded = true
+				a.readCatalogErr = ""
+				if a.readLevel == "" {
+					a.readLevel = "a1"
+				}
+			}
+		default:
+			n = 4
+		}
+	}
+	for n := 0; n < 4; n++ {
+		select {
+		case r := <-a.readLessonCh:
+			if r.gen != a.readGen {
+				continue
+			}
+			a.readLessonBusy = false
+			if r.err != nil {
+				a.readLessonErr = speecherError(r.err)
+				continue
+			}
+			a.applyReadLesson(r.lesson)
+		default:
+			n = 4
+		}
+	}
+	select {
+	case r := <-a.readZHCh:
+		if r.gen == a.readZHGen {
+			a.readZHBusy = false
+			if len(r.zh) > 0 {
+				a.readZH = r.zh
+			}
+		}
+	default:
+	}
+	for n := 0; n < 4; n++ {
+		select {
+		case r := <-a.readAudioLoadCh:
+			if r.gen != a.readAudioGen {
+				if r.player != nil {
+					r.player.Close()
+				}
+				continue
+			}
+			a.readAudioBusy = false
+			if r.err != "" {
+				a.readAudioErr = r.err
+				continue
+			}
+			if a.readAudioPlayer != nil {
+				a.readAudioPlayer.Close()
+			}
+			a.readAudioPlayer = r.player
+			a.readAudioDur = r.duration
+			a.readAudioPos = 0
+			a.readAudioErr = ""
+			r.player.SetPreservesPitch(true)
+			r.player.Play()
+		default:
+			n = 4
+		}
+	}
+	for n := 0; n < 4; n++ {
+		select {
+		case r := <-a.readSpeakLoadCh:
+			if r.gen != a.readSpeakGen {
+				if r.player != nil {
+					r.player.Close()
+				}
+				continue
+			}
+			a.readSpeakBusy = false
+			if r.err != "" {
+				a.readSpeakErr = r.err
+				continue
+			}
+			if a.readSpeakPlayer != nil {
+				a.readSpeakPlayer.Close()
+			}
+			a.readSpeakPlayer = r.player
+			a.readSpeakIdx = r.idx
+			a.readSpeakErr = ""
+			r.player.SetPreservesPitch(true)
+			p := r.player
+			p.OnEnd(func() { a.readSpeakEnded.Store(true) })
+			p.Play()
+		default:
+			n = 4
+		}
+	}
+
+	// Read-aloud queue: after one sentence ends a short pause follows, then
+	// the next sentence starts; after the last one the queue stops.
+	if a.readSpeakMode && !a.readSpeakBusy {
+		if a.readSpeakPlayer != nil && a.readSpeakEnded.Swap(false) {
+			a.readSpeakGap = time.Now().Add(160 * time.Millisecond)
+		}
+		if !a.readSpeakGap.IsZero() && !time.Now().Before(a.readSpeakGap) {
+			a.readSpeakGap = time.Time{}
+			next := a.readSpeakIdx + 1
+			if next < len(a.readSentences) && next >= 0 {
+				a.readStartSpeakAt(c, next)
+			} else {
+				a.readSpeakIdx = -1
+				if a.readSpeakPlayer != nil {
+					a.readSpeakPlayer.Close()
+					a.readSpeakPlayer = nil
+				}
+				c.Invalidate()
+			}
+		}
+	}
+
+	// Progress and animation frames.
+	if a.readAudioPlayer != nil {
+		a.readAudioPos = a.readAudioPlayer.Position()
+		if a.readAudioPlayer.Playing() {
+			c.After(90 * time.Millisecond)
+		}
+		if a.readAudioDur <= 0 {
+			a.readAudioDur = a.readAudioPlayer.Duration()
+		}
+	}
+	if a.readCatalogBusy || a.readLessonBusy || a.readZHBusy || a.readAudioBusy || a.readSpeakBusy {
+		c.After(80 * time.Millisecond)
+	}
+	if a.readSpeakMode {
+		if a.readSpeakPlayer != nil && a.readSpeakPlayer.Playing() {
+			c.After(80 * time.Millisecond)
+		}
+		if !a.readSpeakGap.IsZero() || a.readSpeakBusy {
+			c.After(60 * time.Millisecond)
+		}
+	}
+}
+
+func (a *App) applyReadLesson(l speecher.Lesson) {
+	a.readLesson = l
+	a.readLessonLoaded = true
+	a.readLessonErr = ""
+	a.readParas = speecher.SplitParagraphs(l.Body)
+	a.readSentences = speecher.SplitSentences(l.Body)
+	a.readAnswers = make([]int, len(l.Questions))
+	for i := range a.readAnswers {
+		a.readAnswers[i] = -1
+	}
+	a.readChecked = false
+	a.readCheckedAt = time.Time{}
+	a.readZH = nil
+	a.readZHBusy = false
+	a.readZHGen++
+	if a.readShowZH {
+		a.readEnsureZH()
+	}
+}
+
+// openReadingArticle opens one passage: the catalogue entry gives the title
+// at once, the body and questions follow on the channel.
+func (a *App) openReadingArticle(idx int) {
+	if idx < 0 || idx >= len(a.readCatalog) {
+		return
+	}
+	l := a.readCatalog[idx]
+	a.readSlug = l.Slug
+	a.readView = 1
+	a.readDir = 1
+	a.readPageKey++
+	a.readLessonLoaded = false
+	a.readLessonBusy = true
+	a.readLessonErr = ""
+	a.readLesson = speecher.Lesson{Slug: l.Slug, Level: l.Level, Title: l.Title}
+	a.readParas = nil
+	a.readSentences = nil
+	a.readAnswers = nil
+	a.readChecked = false
+	a.readCheckedAt = time.Time{}
+	a.readShowZH = false
+	a.readZH = nil
+	a.readZHBusy = false
+	a.readZHGen++
+	a.readStopAudio()
+	a.readStopSpeak()
+	a.readSpeakMode = false
+	a.readSpeakIdx = -1
+	a.readSpeakErr = ""
+	a.readDetailScroll.Y = 0
+	a.readGen++
+	gen := a.readGen
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		lesson, err := speecher.FetchLesson(ctx, l.Slug)
+		a.readLessonCh <- readLessonResult{gen: gen, lesson: lesson, err: err}
+	}()
+}
+
+// readBack walks the reading stack back one page.
+func (a *App) readBack() {
+	a.readStopAudio()
+	a.readStopSpeak()
+	a.readSpeakMode = false
+	a.readSpeakIdx = -1
+	a.readGen++
+	a.readLessonBusy = false
+	a.readView = 0
+	a.readDir = -1
+	a.readPageKey++
+}
+
+// leaveReading stops the reading players when the learner leaves the app
+// for another Lilt page or another app.
+func (a *App) leaveReading(next Screen) {
+	if a.screen != ScreenReading || next == ScreenReading {
+		return
+	}
+	a.readStopAudio()
+	a.readStopSpeak()
+	a.readSpeakMode = false
+	a.readSpeakIdx = -1
+	a.readGen++
+	a.readLessonBusy = false
+}
+
+// readToggleAudio is the article's natural recording. Pressing play fetches
+// it once (cached by slug and accent) and starts; pressing again pauses.
+func (a *App) readToggleAudio(c *ui.Context) {
+	if a.readAudioBusy {
+		return
+	}
+	if p := a.readAudioPlayer; p != nil {
+		if p.Playing() {
+			p.Pause()
+		} else {
+			if a.readAudioDur > 0 && p.Position() >= a.readAudioDur-40*time.Millisecond {
+				p.Seek(0)
+			}
+			a.readStopSpeakQuiet()
+			p.Play()
+		}
+		a.readAudioPos = p.Position()
+		c.Invalidate()
+		return
+	}
+	a.readStartAudio(c)
+}
+
+func (a *App) readStartAudio(c *ui.Context) {
+	a.readStopSpeakQuiet()
+	a.readAudioBusy = true
+	a.readAudioErr = ""
+	a.readAudioGen++
+	gen := a.readAudioGen
+	slug := a.readSlug
+	accent := a.readAudioAccent
+	if accent == "" {
+		accent = "gb"
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 170*time.Second)
+		defer cancel()
+		path, err := speecher.EnsureReadingAudio(ctx, slug, accent, nil)
+		if err != nil {
+			a.readAudioLoadCh <- readAudioLoaded{gen: gen, err: "录音没有下载下来：" + speecherError(err)}
+			return
+		}
+		p, err := openListenAudio(path)
+		if err != nil {
+			a.readAudioLoadCh <- readAudioLoaded{gen: gen, err: "录音读不出来：" + err.Error()}
+			return
+		}
+		a.readAudioLoadCh <- readAudioLoaded{gen: gen, player: p, duration: p.Duration()}
+	}()
+	c.Invalidate()
+}
+
+func (a *App) readStopAudio() {
+	a.readAudioGen++
+	a.readAudioBusy = false
+	a.readAudioErr = ""
+	if a.readAudioPlayer != nil {
+		a.readAudioPlayer.Close()
+		a.readAudioPlayer = nil
+	}
+	a.readAudioPos = 0
+	a.readAudioDur = 0
+}
+
+// readSeek moves the article recording to a fraction of its length.
+func (a *App) readSeek(frac float32) {
+	p := a.readAudioPlayer
+	if p == nil || a.readAudioDur <= 0 {
+		return
+	}
+	frac = min(1, max(0, frac))
+	pos := time.Duration(float64(a.readAudioDur) * float64(frac))
+	p.Seek(pos)
+	a.readAudioPos = pos
+}
+
+// readEnsureZH translates the article's paragraphs once.
+func (a *App) readEnsureZH() {
+	if a.readZHBusy || len(a.readParas) == 0 || len(a.readZH) >= len(a.readParas) {
+		return
+	}
+	a.readZHBusy = true
+	a.readZHGen++
+	gen := a.readZHGen
+	paras := append([]string(nil), a.readParas...)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		defer cancel()
+		zh := speecher.TranslateLines(ctx, paras)
+		a.readZHCh <- readZHResult{gen: gen, zh: zh}
+	}()
+}
+
+// ---- read-aloud speech ------------------------------------------------------
+
+// readToggleSpeak toggles the read-aloud list. Opening it stops the article
+// recording so two voices never speak over each other, and starts from the
+// first sentence.
+func (a *App) readToggleSpeak(c *ui.Context) {
+	if a.readSpeakMode {
+		a.readStopSpeak()
+		a.readSpeakMode = false
+		a.readSpeakIdx = -1
+		c.Invalidate()
+		return
+	}
+	a.readSpeakMode = true
+	a.readSpeakErr = ""
+	a.readStopAudio()
+	a.readSpeakScroll.Y = 0
+	a.readStartSpeakAt(c, 0)
+}
+
+// readStartSpeakAt turns one sentence into speech with speecher's TTS
+// endpoint, caching each sentence, and plays it.
+func (a *App) readStartSpeakAt(c *ui.Context, idx int) {
+	if idx < 0 || idx >= len(a.readSentences) {
+		return
+	}
+	a.readStopSpeakQuiet()
+	a.readSpeakGen++
+	gen := a.readSpeakGen
+	a.readSpeakBusy = true
+	a.readSpeakErr = ""
+	a.readSpeakIdx = idx
+	a.readSpeakGap = time.Time{}
+	a.readSpeakEnded.Store(false)
+	text := a.readSentences[idx]
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		defer cancel()
+		path, err := speecher.EnsureTTS(ctx, text, "en-us")
+		if err != nil {
+			a.readSpeakLoadCh <- readSpeakLoaded{gen: gen, idx: idx, err: speecherError(err)}
+			return
+		}
+		p, err := openListenAudio(path)
+		if err != nil {
+			a.readSpeakLoadCh <- readSpeakLoaded{gen: gen, idx: idx, err: err.Error()}
+			return
+		}
+		a.readSpeakLoadCh <- readSpeakLoaded{gen: gen, idx: idx, player: p}
+	}()
+	c.Invalidate()
+}
+
+// readStopSpeak closes the speech player and invalidates any sentence in
+// flight.
+func (a *App) readStopSpeak() {
+	a.readStopSpeakQuiet()
+	a.readSpeakIdx = -1
+	a.readSpeakErr = ""
+	a.readSpeakGap = time.Time{}
+}
+
+func (a *App) readStopSpeakQuiet() {
+	a.readSpeakGen++
+	a.readSpeakBusy = false
+	a.readSpeakGap = time.Time{}
+	a.readSpeakEnded.Store(false)
+	if a.readSpeakPlayer != nil {
+		a.readSpeakPlayer.Close()
+		a.readSpeakPlayer = nil
+	}
+}
+
+// ---- shelf -----------------------------------------------------------------
+
+func (a *App) readShelfPage(c *ui.Context, tk design.Palette) {
+	ink := readColors(tk)
+	ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.readScroll).Children(func() {
+		ui.Column(c).FillWidth().MaxWidth(820).PaddingX(28).PaddingTop(24).PaddingBottom(64).
+			Gap(20).AlignSelf(ui.Center).Children(func() {
+
+			// Header
+			ui.Row(c).FillWidth().AlignItems(ui.End).Gap(12).Children(func() {
+				ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
+					sketchPageTitle(c, tk, "阅读", sketchBook, 46, 38, -4)
+					text(c, "英语分级阅读 · A1 到 C1 · 先读文章，再回答理解题",
+						design.SizeCallout, 400, tk.Muted)
+				})
+				if a.readCatalogLoaded {
+					n := len(a.readCatalog)
+					ui.Column(c).AlignItems(ui.End).Gap(2).Children(func() {
+						text(c, itoa(n)+" 篇", design.SizeHeadline, 700, ink.text(tk))
+						text(c, "来自 speecher.org", design.SizeMicro, 400, tk.Faint)
+					})
+				}
+			})
+
+			// Search and level filter
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+				ui.Box(c).Width(250).Shrink(0).Children(func() {
+					a.searchField(c, tk, &a.readQuery, "搜索文章标题…", "搜索阅读文章", 38, 10, false, true)
+				})
+				ui.Spacer(c).Grow(1)
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					for i, lv := range readLevels {
+						i, lv := i, lv
+						on := a.readLevel == lv
+						b := tap(c).Key("readlvl:" + itoa(i)).Height(30).PaddingX(12).Radius(9).
+							Center().Cursor(ui.CursorPointer)
+						if on {
+							b.Background(tk.Accent)
+						} else {
+							b.Background(tk.Well)
+							if b.Hovered() {
+								b.Background(hoverWash(tk))
+							}
+						}
+						b.Label(readLevelShorts[i])
+						pressPose(b)
+						b.Children(func() {
+							fg := tk.Muted
+							if on {
+								fg = tk.AccentText
+							}
+							text(c, readLevelShorts[i], design.SizeCaption, 600, fg)
+						})
+						if b.Clicked() {
+							a.readLevel = lv
+							a.readLimit = 60
+							a.readScroll.Y = 0
+							c.Invalidate()
+						}
+					}
+				})
+			})
+
+			switch {
+			case a.readCatalogBusy && len(a.readCatalog) == 0:
+				box := card(c, tk).FillWidth().Padding(28).Center().Gap(10)
+				box.Children(func() {
+					ui.Box(c).Size(46, 46).Radius(13).Center().Background(ink.tint).Children(func() {
+						ui.Icon(c, lucide.Download()).FontSize(21).TextColor(ink.text(tk))
+					})
+					text(c, "正在获取阅读目录…", design.SizeHeadline, 600, tk.Text)
+					text(c, "第一次打开会读取 speecher 的分级文章列表，之后留在本地。",
+						design.SizeCaption, 400, tk.Faint)
+				})
+				c.After(90 * time.Millisecond)
+			case a.readCatalogErr != "" && len(a.readCatalog) == 0:
+				box := card(c, tk).FillWidth().Padding(24).Gap(10)
+				box.Children(func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, lucide.AlertCircle()).FontSize(16).TextColor(tk.Error)
+						text(c, "阅读目录没有拿到", design.SizeCallout, 600, tk.Text)
+					})
+					text(c, a.readCatalogErr, design.SizeCaption, 400, tk.Muted)
+					btn, clicked := tagButton(c, tk, "read-retry", "再试一次", lucide.RotateCw())
+					btn.AlignSelf(ui.Start)
+					if clicked {
+						a.readCatalogBusy = false
+						a.readCatalogErr = ""
+						a.ensureReadingCatalog()
+					}
+				})
+			case a.readCatalogLoaded:
+				a.readShelfList(c, tk, ink)
+			}
+
+			ui.Column(c).Gap(3).PaddingTop(2).Children(func() {
+				text(c, "文章、理解题与朗读语音来自 speecher.org；打开过的文章会缓存在本地。",
+					design.SizeMicro, 400, tk.Faint)
+				text(c, "每篇文章都可以听录音、逐句朗读、查看中文翻译并做理解题。",
+					design.SizeMicro, 400, tk.Faint)
+			})
+		})
+	})
+}
+
+func (a *App) readShelfList(c *ui.Context, tk design.Palette, ink listenInk) {
+	q := strings.ToLower(strings.TrimSpace(a.readQuery))
+	filtered := make([]int, 0, 128)
+	for i, l := range a.readCatalog {
+		if a.readLevel != "" && l.Level != a.readLevel {
+			continue
+		}
+		if q != "" && !strings.Contains(strings.ToLower(l.Title+" "+l.Excerpt), q) {
+			continue
+		}
+		filtered = append(filtered, i)
+	}
+	if len(filtered) == 0 {
+		box := card(c, tk).FillWidth().Padding(28).Center().Gap(8)
+		box.Children(func() {
+			ui.Box(c).Size(46, 46).Radius(13).Center().Background(ink.tint).Children(func() {
+				ui.Icon(c, lucide.Search()).FontSize(21).TextColor(ink.text(tk))
+			})
+			text(c, "没有找到匹配的文章", design.SizeHeadline, 600, tk.Text)
+			text(c, "换一个关键词，或切到其他级别看看。", design.SizeCaption, 400, tk.Faint)
+			btn, clicked := tagButton(c, tk, "read-clear", "清除搜索和级别", lucide.RotateCcw())
+			_ = btn
+			if clicked {
+				a.readQuery = ""
+				a.readLevel = ""
+				c.Invalidate()
+			}
+		})
+		return
+	}
+	limit := a.readLimit
+	if limit <= 0 {
+		limit = 60
+	}
+	show := min(len(filtered), limit)
+	ui.Row(c).FillWidth().AlignItems(ui.Center).PaddingX(2).Children(func() {
+		text(c, "文章", design.SizeHeadline, 600, tk.Text)
+		ui.Spacer(c).Grow(1)
+		text(c, "显示 "+itoa(show)+" / "+itoa(len(filtered))+" 篇", design.SizeCaption, 400, tk.Faint)
+	})
+	list := card(c, tk).FillWidth().Padding(6).Gap(1)
+	list.Children(func() {
+		run := uint64(a.readPageKey+1)*97 + uint64(len(a.readLevel))*13 + uint64(len(a.readQuery))
+		for n, idx := range filtered[:show] {
+			idx := idx
+			l := a.readCatalog[idx]
+			row := ui.ButtonBase(c).Key("read:" + l.Slug).FillWidth().Height(88).
+				PaddingX(12).Radius(10).Row().AlignItems(ui.Center).Gap(12).
+				Cursor(ui.CursorPointer)
+			bg := ui.Transparent
+			if row.Hovered() {
+				bg = tk.Well
+			}
+			row.Background(row.AnimateColor("bg", bg, design.Cross))
+			pressPose(row)
+			row.Label(l.Title)
+			row.Children(func() {
+				ui.Box(c).Width(42).Height(30).Radius(9).Center().Shrink(0).
+					Background(ink.tint).Children(func() {
+					text(c, strings.ToUpper(l.Level), 11, 700, ink.text(tk))
+				})
+				ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
+					text(c, l.Title, design.SizeBody, 620, tk.Text).
+						MaxLines(1).Ellipsis("…")
+					if l.Excerpt != "" {
+						text(c, l.Excerpt, design.SizeCaption, 400, tk.Muted).
+							MaxLines(1).Ellipsis("…")
+					}
+					meta := itoa(l.Words) + " 词 · " + itoa(l.Questions) + " 题 · 约 " +
+						itoa(max(1, (l.Words+129)/130)) + " 分钟"
+					text(c, meta, design.SizeMicro, 400, tk.Faint)
+				})
+				ui.Icon(c, lucide.ChevronRight()).FontSize(16).TextColor(tk.Faint)
+			})
+			if n < 14 {
+				stagger(row, run, n)
+			}
+			if row.Clicked() {
+				a.openReadingArticle(idx)
+				c.Invalidate()
+			}
+		}
+	})
+	if show < len(filtered) {
+		more := ui.Row(c).FillWidth().Center().PaddingTop(6)
+		more.Children(func() {
+			btn, clicked := tagButton(c, tk, "read-more",
+				"显示更多 · 还有 "+itoa(len(filtered)-show)+" 篇", lucide.ChevronDown())
+			_ = btn
+			if clicked {
+				a.readLimit = show + 60
+				c.Invalidate()
+			}
+		})
+	}
+}
+
+// ---- article page ----------------------------------------------------------
+
+func (a *App) readArticleMeta() (level, title string, words, questions int) {
+	for _, l := range a.readCatalog {
+		if l.Slug == a.readSlug {
+			return l.Level, l.Title, l.Words, l.Questions
+		}
+	}
+	if a.readLesson.Slug != "" {
+		return a.readLesson.Level, a.readLesson.Title, a.readLesson.WordCount, len(a.readLesson.Questions)
+	}
+	return "", "", 0, 0
+}
+
+func (a *App) readArticlePage(c *ui.Context, tk design.Palette) {
+	ink := readColors(tk)
+	level, title, words, _ := a.readArticleMeta()
+	if title == "" {
+		if a.readLessonLoaded {
+			title = a.readLesson.Title
+			level = a.readLesson.Level
+			words = a.readLesson.WordCount
+		}
+	}
+	if a.readLessonBusy && !a.readLessonLoaded {
+		ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.readDetailScroll).Children(func() {
+			ui.Column(c).FillWidth().MaxWidth(780).PaddingX(28).PaddingTop(16).PaddingBottom(64).
+				Gap(16).AlignSelf(ui.Center).Children(func() {
+				a.readArticleHead(c, tk, ink, level, title, words, 0)
+				box := card(c, tk).FillWidth().Padding(28).Center().Gap(10)
+				box.Children(func() {
+					ui.Box(c).Size(46, 46).Radius(13).Center().Background(ink.tint).Children(func() {
+						ui.Icon(c, lucide.Download()).FontSize(21).TextColor(ink.text(tk))
+					})
+					text(c, "正在打开文章…", design.SizeHeadline, 600, tk.Text)
+					text(c, "正文、理解题与朗读会在拿到文章后出现。", design.SizeCaption, 400, tk.Faint)
+				})
+				c.After(80 * time.Millisecond)
+			})
+		})
+		return
+	}
+	if a.readLessonErr != "" && !a.readLessonLoaded {
+		ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.readDetailScroll).Children(func() {
+			ui.Column(c).FillWidth().MaxWidth(780).PaddingX(28).PaddingTop(16).PaddingBottom(64).
+				Gap(16).AlignSelf(ui.Center).Children(func() {
+				a.readArticleHead(c, tk, ink, level, title, words, 0)
+				box := card(c, tk).FillWidth().Padding(24).Gap(10)
+				box.Children(func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, lucide.AlertCircle()).FontSize(16).TextColor(tk.Error)
+						text(c, "这篇文章没有打开", design.SizeCallout, 600, tk.Text)
+					})
+					text(c, a.readLessonErr, design.SizeCaption, 400, tk.Muted)
+					btn, clicked := tagButton(c, tk, "read-again", "再试一次", lucide.RotateCw())
+					btn.AlignSelf(ui.Start)
+					if clicked && a.readSlug != "" {
+						for i, l := range a.readCatalog {
+							if l.Slug == a.readSlug {
+								a.openReadingArticle(i)
+								break
+							}
+						}
+					}
+					back, clickedBack := tagButton(c, tk, "read-back", "返回文章列表", lucide.ChevronLeft())
+					back.AlignSelf(ui.Start)
+					if clickedBack {
+						a.readBack()
+					}
+				})
+			})
+		})
+		return
+	}
+
+	ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.readDetailScroll).Children(func() {
+		ui.Column(c).FillWidth().MaxWidth(780).PaddingX(28).PaddingTop(10).PaddingBottom(72).
+			Gap(16).AlignSelf(ui.Center).Children(func() {
+
+			a.readArticleHead(c, tk, ink, level, title, words, len(a.readLesson.Questions))
+			a.readControls(c, tk, ink)
+			if a.readAudioBusy || a.readAudioPlayer != nil || a.readAudioErr != "" {
+				a.readAudioBar(c, tk, ink)
+			}
+			if a.readAudioErr != "" {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, lucide.AlertCircle()).FontSize(13).TextColor(tk.Error)
+					text(c, a.readAudioErr, design.SizeCaption, 500, tk.Error)
+				})
+			}
+			if a.readSpeakErr != "" {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, lucide.AlertCircle()).FontSize(13).TextColor(tk.Error)
+					text(c, a.readSpeakErr, design.SizeCaption, 500, tk.Error)
+				})
+			}
+
+			if a.readSpeakMode {
+				a.readSpeakPanel(c, tk, ink)
+			} else {
+				a.readPassage(c, tk, ink)
+			}
+			if len(a.readLesson.Questions) > 0 {
+				a.readQuiz(c, tk, ink)
+			}
+			a.readNextCard(c, tk, ink)
+		})
+	})
+}
+
+func (a *App) readArticleHead(c *ui.Context, tk design.Palette, ink listenInk,
+	level, title string, words, questions int) {
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			if level != "" {
+				ui.Box(c).Height(24).PaddingX(9).Radius(7).Center().Background(ink.tint).
+					Children(func() {
+						text(c, strings.ToUpper(level), 10, 700, ink.text(tk))
+					})
+			}
+			if words > 0 {
+				pill(c, tk, itoa(words)+" 词", nil, tk.Muted, tk.Well)
+			}
+			if words > 0 {
+				pill(c, tk, "约 "+itoa(max(1, (words+129)/130))+" 分钟", lucide.Clock(), tk.Muted, tk.Well)
+			}
+			if questions > 0 {
+				pill(c, tk, itoa(questions)+" 题", lucide.ListChecks(), tk.Muted, tk.Well)
+			}
+		})
+		if title != "" {
+			text(c, title, design.SizeTitle, 700, tk.Text).LineHeight(1.22)
+		}
+	})
+}
+
+func (a *App) readControls(c *ui.Context, tk design.Palette, ink listenInk) {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+		// Article recording play/pause
+		playing := a.readAudioPlayer != nil && a.readAudioPlayer.Playing()
+		label := "听录音"
+		ic := lucide.Play()
+		if a.readAudioBusy {
+			label = "下载中…"
+			ic = lucide.Download()
+		} else if playing {
+			label = "暂停"
+			ic = lucide.Pause()
+		} else if a.readAudioPlayer != nil && a.readAudioPlayer.Position() > 0 {
+			label = "继续"
+		}
+		play := tap(c).Key("read-audio").Height(36).PaddingX(14).Radius(10).
+			Row().AlignItems(ui.Center).Gap(6).Cursor(ui.CursorPointer).
+			Background(ink.text(tk))
+		if a.readAudioBusy {
+			play.Opacity(0.70)
+		}
+		if tk.Sketch {
+			play.Shadow(1.5, 2, 0, 0, ui.RGBA(43, 43, 43, 0.22))
+			skOutline(play, 9, withAlpha(tk.Ink, 0.82), 1.5, skSeed("read-audio")+1.3)
+		}
+		pressPose(play)
+		play.Label(label)
+		play.Children(func() {
+			fg := ui.RGB(255, 255, 255)
+			if tk.Dark {
+				fg = ui.RGB(20, 22, 32)
+			}
+			ui.Icon(c, ic).FontSize(13).TextColor(fg)
+			text(c, label, design.SizeCaption, 650, fg)
+		})
+		if play.Clicked() {
+			a.readToggleAudio(c)
+		}
+
+		// Accent segmented
+		ui.Row(c).Padding(2).Radius(10).Background(tk.Well).Gap(1).Children(func() {
+			for _, acc := range []string{"gb", "us"} {
+				acc := acc
+				on := a.readAudioAccent == acc
+				lab := "英音"
+				if acc == "us" {
+					lab = "美音"
+				}
+				b := tap(c).Key("read-acc:" + acc).Height(28).PaddingX(10).Radius(8).
+					Center().Cursor(ui.CursorPointer)
+				if on {
+					b.Background(tk.Surface)
+				}
+				b.Label(lab)
+				pressPose(b)
+				b.Children(func() {
+					fg := pick(tk.Text, tk.Muted, on)
+					text(c, lab, design.SizeMicro, 600, fg)
+				})
+				if b.Clicked() && !on {
+					if a.readAudioPlayer != nil || a.readAudioBusy {
+						a.readStopAudio()
+					}
+					a.readAudioAccent = acc
+					c.Invalidate()
+				}
+			}
+		})
+
+		// Read-aloud toggle
+		a.readModeToggle(c, tk, ink, "read-speak", "朗读", lucide.AudioLines(),
+			a.readSpeakMode, func() { a.readToggleSpeak(c) })
+
+		// Chinese toggle
+		a.readModeToggle(c, tk, ink, "read-zh", "中文", lucide.Languages(),
+			a.readShowZH, func() {
+				a.readShowZH = !a.readShowZH
+				if a.readShowZH {
+					a.readEnsureZH()
+				}
+				c.Invalidate()
+			})
+
+		ui.Spacer(c).Grow(1)
+
+		// Font size
+		ui.Row(c).Padding(2).Radius(10).Background(tk.Well).Gap(1).Children(func() {
+			sm := tap(c).Key("read-font-sm").Width(32).Height(28).Radius(8).Center().
+				Cursor(ui.CursorPointer)
+			sm.Label("缩小字号")
+			smallTip(c, tk, sm, "缩小字号")
+			pressPose(sm)
+			sm.Children(func() {
+				text(c, "A−", 12, 600, pick(tk.Muted, tk.Faint, a.readFont <= -1))
+			})
+			if sm.Clicked() && a.readFont > -1 {
+				a.readFont--
+				c.Invalidate()
+			}
+			lg := tap(c).Key("read-font-lg").Width(32).Height(28).Radius(8).Center().
+				Cursor(ui.CursorPointer)
+			lg.Label("放大字号")
+			smallTip(c, tk, lg, "放大字号")
+			pressPose(lg)
+			lg.Children(func() {
+				text(c, "A+", 12, 600, pick(tk.Muted, tk.Faint, a.readFont >= 1))
+			})
+			if lg.Clicked() && a.readFont < 1 {
+				a.readFont++
+				c.Invalidate()
+			}
+		})
+	})
+}
+
+func (a *App) readModeToggle(c *ui.Context, tk design.Palette, ink listenInk,
+	key, label string, icon *ui.SVG, active bool, act func()) {
+	b := tap(c).Key(key).Height(36).PaddingX(12).Radius(10).Row().AlignItems(ui.Center).
+		Gap(6).Cursor(ui.CursorPointer)
+	bg := tk.Well
+	fg := tk.Muted
+	if active {
+		bg = ink.tint
+		fg = ink.text(tk)
+	} else if b.Hovered() {
+		bg = hoverWash(tk)
+	}
+	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	b.Label(label)
+	pressPose(b)
+	b.Children(func() {
+		ui.Icon(c, icon).FontSize(13).TextColor(fg)
+		text(c, label, design.SizeCaption, 600, fg)
+	})
+	if b.Clicked() {
+		act()
+	}
+}
+
+// readAudioBar is the slim progress line under the controls.
+func (a *App) readAudioBar(c *ui.Context, tk design.Palette, ink listenInk) {
+	dur := a.readAudioDur
+	pos := a.readAudioPos
+	if p := a.readAudioPlayer; p != nil {
+		pos = p.Position()
+		if d := p.Duration(); d > 0 {
+			dur = d
+		}
+	}
+	frac := float32(0)
+	if dur > 0 {
+		frac = float32(pos) / float32(dur)
+	}
+	frac = min(1, max(0, frac))
+	ui.Column(c).FillWidth().Gap(4).Children(func() {
+		track := ui.Box(c).FillWidth().Height(18).Center().Cursor(ui.CursorPointer)
+		bh := float32(4)
+		if tk.Sketch {
+			bh = 6
+		}
+		track.Children(func() {
+			rail := ui.Box(c).FillWidth().Height(bh).Radius(bh / 2).Background(tk.Well)
+			if tk.Sketch {
+				rail = skBarTrack(rail, tk, 3, skSeed("read-rail"))
+			}
+			rail.Children(func() {
+				fill := ui.Box(c).Height(bh).Radius(bh / 2).WidthPercent(frac * 100).
+					Background(ink.bright)
+				if tk.Sketch {
+					fill = skBarFill(fill, tk, 3, 4.6)
+				}
+				fill.Children(func() {
+					knob := ui.Box(c).Absolute().Right(-5).Top(-4).Size(14, 14).Radius(7).
+						Background(ink.bright).Border(2, tk.Surface).PassThrough()
+					if tk.Sketch {
+						knob.Border(0, ui.Transparent)
+						skOutline(knob, 7, withAlpha(tk.Ink, 0.72), 1.4, 5.8)
+					}
+				})
+			})
+		})
+		if x, _, ok := track.PointerPosition(); ok && track.Pressed() && dur > 0 {
+			if w := track.Bounds().W; w > 0 {
+				a.readSeek(min(1, max(0, x/w)))
+			}
+		}
+		ui.Row(c).FillWidth().Children(func() {
+			if a.readAudioBusy {
+				text(c, "正在下载录音…", 11, 500, tk.Faint)
+			} else {
+				text(c, clockOf(pos), 11, 500, tk.Faint)
+			}
+			ui.Spacer(c).Grow(1)
+			text(c, clockOf(dur), 11, 500, tk.Faint)
+		})
+	})
+}
+
+// readFontSize is the body size for the chosen text scale.
+func (a *App) readFontSize() float32 {
+	switch a.readFont {
+	case -1:
+		return 14
+	case 1:
+		return 19
+	}
+	return 16
+}
+
+// readPassage is the article itself, split into paragraphs. In the reading
+// mode each paragraph can have its Chinese translation below it; turning
+// 中文 on fetches and caches the translations once.
+func (a *App) readPassage(c *ui.Context, tk design.Palette, ink listenInk) {
+	fs := a.readFontSize()
+	box := card(c, tk).FillWidth().Padding(24).Gap(14)
+	box.Children(func() {
+		if a.readShowZH && a.readZHBusy && len(a.readZH) == 0 {
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, lucide.Languages()).FontSize(13).TextColor(ink.text(tk))
+				text(c, "正在翻译全文…", design.SizeMicro, 500, tk.Faint)
+			})
+		}
+		for i, para := range a.readParas {
+			i, para := i, para
+			ui.Column(c).FillWidth().Gap(5).Children(func() {
+				text(c, para, fs, 400, tk.Text).LineHeight(1.64)
+				if a.readShowZH && i < len(a.readZH) && a.readZH[i] != "" {
+					line := ui.Box(c).FillWidth().Padding(0, 2).Children(func() {
+						text(c, a.readZH[i], fs-3, 400, tk.Muted).LineHeight(1.55)
+					})
+					line.Translate(0, 0)
+					stagger(line, uint64(i+1), 0)
+				}
+			})
+		}
+	})
+	_ = ink
+}
+
+// readSpeakPanel is the read-aloud list: every sentence is a row, the one
+// being spoken is marked with the spring highlight, and tapping a sentence
+// starts the speech from there.
+func (a *App) readSpeakPanel(c *ui.Context, tk design.Palette, ink listenInk) {
+	card(c, tk).FillWidth().Padding(6).Children(func() {
+		// Header
+		ui.Row(c).FillWidth().Padding(10, 10).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Box(c).Size(32, 32).Radius(9).Center().Background(ink.tint).Children(func() {
+				ui.Icon(c, lucide.AudioLines()).FontSize(15).TextColor(ink.text(tk))
+			})
+			ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
+				status := "准备朗读"
+				if a.readSpeakBusy {
+					status = "正在合成语音…"
+				} else if p := a.readSpeakPlayer; p != nil {
+					if p.Playing() {
+						status = "正在朗读 · " + itoa(a.readSpeakIdx+1) + " / " + itoa(len(a.readSentences))
+					} else {
+						status = "已暂停 · " + itoa(a.readSpeakIdx+1) + " / " + itoa(len(a.readSentences))
+					}
+				} else if a.readSpeakIdx >= 0 {
+					status = "第 " + itoa(a.readSpeakIdx+1) + " 句"
+				}
+				text(c, "逐句朗读", design.SizeCallout, 650, tk.Text)
+				text(c, status, design.SizeMicro, 400, tk.Faint)
+			})
+			// Pause / play current
+			pp, clickedPP := iconButton(c, tk, lucide.Play(), 15, 32, ink.text(tk))
+			if p := a.readSpeakPlayer; p != nil && p.Playing() {
+				pp, clickedPP = iconButton(c, tk, lucide.Pause(), 15, 32, ink.text(tk))
+			}
+			smallTip(c, tk, pp, "播放 / 暂停朗读")
+			if clickedPP {
+				if p := a.readSpeakPlayer; p != nil {
+					if p.Playing() {
+						p.Pause()
+					} else {
+						p.Play()
+					}
+					c.Invalidate()
+				} else {
+					start := a.readSpeakIdx
+					if start < 0 {
+						start = 0
+					}
+					a.readStartSpeakAt(c, start)
+				}
+			}
+			// Restart current sentence
+			replay, clickedReplay := iconButton(c, tk, lucide.RotateCcw(), 14, 32, tk.Muted)
+			smallTip(c, tk, replay, "重听这一句")
+			if clickedReplay {
+				idx := max(0, a.readSpeakIdx)
+				a.readStartSpeakAt(c, idx)
+			}
+		})
+		hairline(c, tk)
+		ui.Scroll(c).FillWidth().MaxHeight(430).TrackScroll(&a.readSpeakScroll).Children(func() {
+			ui.Column(c).FillWidth().Padding(8).Gap(2).Children(func() {
+				for i, s := range a.readSentences {
+					i, s := i, s
+					on := i == a.readSpeakIdx
+					row := tap(c).Key("readsent:"+itoa(i)).FillWidth().
+						Padding(10, 12).Radius(10).Row().AlignItems(ui.Start).Gap(10).
+						Cursor(ui.CursorPointer)
+					hovered := row.Hovered()
+					bg := ui.Transparent
+					if on {
+						bg = ink.tint
+					} else if hovered {
+						bg = tk.Well
+					}
+					row.Background(row.AnimateColor("bg", bg, design.Cross))
+					if on && tk.Sketch {
+						skOutline(row, 9, withAlpha(ink.text(tk), 0.42), 1.3, skSeed("readsent")+float32(i)*0.7)
+					}
+					pressPose(row)
+					row.Label(s)
+					row.Children(func() {
+						ui.Box(c).Width(22).Height(20).Center().Shrink(0).Children(func() {
+							if on {
+								ui.Icon(c, lucide.AudioLines()).FontSize(12).TextColor(ink.text(tk))
+							} else {
+								text(c, itoa(i+1), 10, 600, tk.Faint)
+							}
+						})
+						text(c, s, a.readFontSize(), pickN(400, 600, on), pick(tk.Text, tk.Text, on)).
+							Grow(1).Basis(0).LineHeight(1.52)
+					})
+					if row.Clicked() {
+						a.readStartSpeakAt(c, i)
+					}
+				}
+			})
+		})
+	})
+}
+
+// readQuiz is the comprehension questions below the passage. Like the
+// listening quiz, it checks once and marks right and wrong in place; here
+// the cards live in the page rather than in a sheet.
+func (a *App) readQuiz(c *ui.Context, tk design.Palette, ink listenInk) {
+	qs := a.readLesson.Questions
+	right, answered := 0, 0
+	for i, q := range qs {
+		if i < len(a.readAnswers) && a.readAnswers[i] >= 0 {
+			answered++
+			if a.readAnswers[i] == q.Correct {
+				right++
+			}
+		}
+	}
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+		text(c, "理解题", design.SizeHeadline, 650, tk.Text)
+		text(c, itoa(len(qs))+" 题", design.SizeCaption, 500, tk.Faint)
+		ui.Spacer(c).Grow(1)
+		if a.readChecked {
+			pill(c, tk, "答对 "+itoa(right)+" / "+itoa(len(qs)),
+				lucide.CircleCheck(), tk.Success, tk.SuccessTint)
+		} else {
+			text(c, "已答 "+itoa(answered)+" / "+itoa(len(qs)), design.SizeCaption, 500, tk.Faint)
+		}
+	})
+	cardBox := card(c, tk).FillWidth().Padding(18).Gap(18)
+	cardBox.Children(func() {
+		for qi, q := range qs {
+			qi, q := qi, q
+			sel := -1
+			if qi < len(a.readAnswers) {
+				sel = a.readAnswers[qi]
+			}
+			ui.Column(c).FillWidth().Gap(8).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(10).Children(func() {
+					ui.Box(c).Width(26).Height(24).Radius(8).Center().Shrink(0).
+						Background(ink.tint).Children(func() {
+						text(c, fmt.Sprintf("%02d", qi+1), 10, 700, ink.text(tk))
+					})
+					text(c, q.Prompt, design.SizeBody, 600, tk.Text).Grow(1).Basis(0)
+				})
+				ui.Column(c).FillWidth().Gap(6).PaddingLeft(36).Children(func() {
+					for ci, choice := range q.Choices {
+						ci, choice := ci, choice
+						row := ui.ButtonBase(c).Key(fmt.Sprintf("readq:%d:%d", qi, ci)).
+							FillWidth().Height(42).PaddingX(12).Radius(10).
+							Row().AlignItems(ui.Center).Gap(10).Cursor(ui.CursorPointer)
+						row.Label(choice)
+						chosen := sel == ci
+						bg := tk.Well
+						border := ui.Transparent
+						fg := tk.Text
+						mark := ""
+						switch {
+						case a.readChecked && ci == q.Correct:
+							bg, border, fg = tk.SuccessTint, tk.Success, tk.Text
+							mark = "correct"
+						case a.readChecked && chosen && ci != q.Correct:
+							bg, border, fg = tk.ErrorTint, tk.Error, tk.Text
+							mark = "wrong"
+						case chosen:
+							bg, border = withAlpha(ink.bright, 0.16), ink.bright
+						case row.Hovered() && !a.readChecked:
+							bg = hoverWash(tk)
+						}
+						row.Background(row.AnimateColor("bg", bg, design.Cross))
+						row.BorderColor(row.AnimateColor("border", border, design.Cross))
+						row.Border(1, ui.Transparent)
+						pressPose(row)
+						row.Children(func() {
+							ui.Box(c).Size(24, 24).Radius(12).Center().Shrink(0).
+								Background(pick(tk.Surface, border, border != ui.Transparent)).
+								Children(func() {
+									switch mark {
+									case "correct":
+										ui.Icon(c, lucide.Check()).FontSize(12).TextColor(tk.Success)
+									case "wrong":
+										ui.Icon(c, lucide.X()).FontSize(12).TextColor(tk.Error)
+									default:
+										text(c, string(rune('A'+ci)), 10, 700,
+											pick(tk.Muted, ink.text(tk), chosen))
+									}
+								})
+							text(c, choice, design.SizeCaption, 500, fg).Grow(1).Basis(0)
+						})
+						if row.Clicked() && !a.readChecked {
+							if qi >= len(a.readAnswers) {
+								a.readAnswers = make([]int, len(qs))
+								for j := range a.readAnswers {
+									a.readAnswers[j] = -1
+								}
+							}
+							a.readAnswers[qi] = ci
+							c.Invalidate()
+						}
+					}
+				})
+			})
+		}
+
+		// Footer
+		hairline(c, tk)
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+			if a.readChecked {
+				msg := "答对 " + itoa(right) + " / " + itoa(len(qs))
+				if right == len(qs) {
+					msg = "全部答对 · 很好"
+				}
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, lucide.Sparkles()).FontSize(14).TextColor(tk.Success)
+					text(c, msg, design.SizeCallout, 650, tk.Text)
+				})
+				ui.Spacer(c).Grow(1)
+				btn, clicked := tagButton(c, tk, "read-again-quiz", "重新作答", lucide.RotateCcw())
+				_ = btn
+				if clicked {
+					for i := range a.readAnswers {
+						a.readAnswers[i] = -1
+					}
+					a.readChecked = false
+					a.readCheckedAt = time.Time{}
+					c.Invalidate()
+				}
+			} else {
+				text(c, "选好每一题后查看答案", design.SizeCaption, 500, tk.Faint)
+				ui.Spacer(c).Grow(1)
+				btn, clicked := primary(c, tk, "查看答案", answered > 0)
+				_ = btn
+				if clicked && answered > 0 {
+					a.readChecked = true
+					a.readCheckedAt = time.Now()
+					c.Invalidate()
+				}
+			}
+		})
+	})
+}
+
+// readNextCard offers the next passage in the catalogue and a quiet way
+// back to the shelf.
+func (a *App) readNextCard(c *ui.Context, tk design.Palette, ink listenInk) {
+	next := -1
+	for i, l := range a.readCatalog {
+		if l.Slug == a.readSlug {
+			if i+1 < len(a.readCatalog) {
+				next = i + 1
+			}
+			break
+		}
+	}
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+		back, clickedBack := tagButton(c, tk, "read-tolist", "返回文章列表", lucide.ChevronLeft())
+		_ = back
+		if clickedBack {
+			a.readBack()
+		}
+		ui.Spacer(c).Grow(1)
+		if next >= 0 {
+			l := a.readCatalog[next]
+			btn := ui.ButtonBase(c).Key("read-next:"+l.Slug).Height(52).PaddingX(14).
+				Radius(12).Row().AlignItems(ui.Center).Gap(10).Cursor(ui.CursorPointer).
+				Background(tk.Surface).Border(1, tk.Border)
+			if btn.Hovered() {
+				btn.Background(btn.AnimateColor("bg", hoverWash(tk), design.Cross))
+			}
+			pressPose(btn)
+			btn.Label("下一篇文章")
+			btn.Children(func() {
+				ui.Column(c).AlignItems(ui.End).Gap(1).Children(func() {
+					text(c, "下一篇 · "+strings.ToUpper(l.Level), design.SizeMicro, 600, tk.Faint)
+					text(c, l.Title, design.SizeCaption, 600, tk.Text).MaxLines(1).Ellipsis("…")
+				})
+				ui.Icon(c, lucide.ChevronRight()).FontSize(16).TextColor(ink.text(tk))
+			})
+			if btn.Clicked() {
+				a.openReadingArticle(next)
+				c.Invalidate()
+			}
+		}
+	})
+}
+
+// debugLoadReadingCatalog fills the reading catalogue synchronously for the
+// screenshot harness, so a still frame of the shelf has rows.
+func (a *App) debugLoadReadingCatalog() {
+	if len(a.readCatalog) > 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	if cat, err := speecher.ReadingLibrary(ctx); err == nil && cat != nil {
+		a.readCatalog = cat.Lessons
+		a.readCatalogLoaded = true
+		if a.readLevel == "" {
+			a.readLevel = "a1"
+		}
+	}
+}
+
+// debugOpenReadingSpeak shows the read-aloud sentence list for a still.
+func (a *App) debugOpenReadingSpeak() {
+	a.debugOpenReading()
+	a.readSpeakMode = true
+	a.readSpeakIdx = 0
+}
+
+// debugOpenReading loads the catalogue and the first A1 article
+// synchronously, for the screenshot harness so a still frame has content.
+func (a *App) debugOpenReading() {
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	a.debugLoadReadingCatalog()
+	if len(a.readCatalog) == 0 {
+		return
+	}
+	idx := 0
+	for i, l := range a.readCatalog {
+		if l.Level == "a1" {
+			idx = i
+			break
+		}
+	}
+	l := a.readCatalog[idx]
+	a.readSlug = l.Slug
+	a.readView = 1
+	a.readDir = 0
+	a.readPageKey++
+	a.readLesson = speecher.Lesson{Slug: l.Slug, Level: l.Level, Title: l.Title}
+	if lesson, err := speecher.FetchLesson(ctx, l.Slug); err == nil {
+		a.applyReadLesson(lesson)
+	} else {
+		a.readLessonErr = err.Error()
+	}
+}
+
+// ensure audio import is used (the player type is shared with listening).
+var _ *audio.Player

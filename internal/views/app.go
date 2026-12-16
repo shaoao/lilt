@@ -17,6 +17,7 @@ import (
 	"lilt/internal/online"
 	"lilt/internal/sfx"
 	"lilt/internal/speech"
+	"lilt/internal/speecher"
 )
 
 // Screen is the page the window shows when no lesson is running.
@@ -50,6 +51,9 @@ const (
 	// ScreenOnline is the whole online library: a page of its own rather than
 	// a sheet over the shelf, because browsing it is a place a learner stays.
 	ScreenOnline
+	// ScreenReading is the reading app: graded English passages with
+	// comprehension questions and read-aloud speech.
+	ScreenReading
 )
 
 // Result is what a finished session came to.
@@ -117,6 +121,8 @@ type App struct {
 	listenCtx bool
 	// typeCtx is the same idea for 打字.
 	typeCtx bool
+	// readCtx is the same idea for 阅读.
+	readCtx bool
 
 	// IMEAuto lets a focused text field switch the system keyboard to an
 	// English layout and put the previous source back on the way out. It is
@@ -871,6 +877,91 @@ type App struct {
 	// listenPrefetch remembers which lesson is already being fetched ahead,
 	// so replaying a lesson does not start the same download twice.
 	listenPrefetch atomic.Int64
+
+	// 听力 extras: the imported articles and the online listening library
+	// live in the same player as the four NCE volumes, under virtual book
+	// numbers 5 and 6. listenAccent picks the online recording's accent.
+	listenAccent         string
+	listenImports        []listening.Imported
+	listenImportsReady   bool
+	listenImportOpen     bool
+	listenImportAt       time.Time
+	listenImportTitle    string
+	listenImportBody     string
+	listenImportErr      string
+	listenImportFocus    bool
+	listenImportScrolled bool
+	listenImportArm      string
+	listenImportArmAt    time.Time
+	listenOnlineLimit    int
+	listenOnline         []speecher.ListeningLesson
+	listenOnlineLoaded   bool
+	listenOnlineLoading  bool
+	listenOnlineErr      string
+	listenOnlineLevel    string
+	listenOnlineScroll   ui.ScrollState
+	listenOnlineCh       chan listenOnlineResult
+	listenQuiz           []speecher.Question
+	listenQuizOpen       bool
+	listenQuizAt         time.Time
+	listenQuizSel        []int
+	listenQuizChecked    bool
+	listenQuizCheckedAt  time.Time
+	listenQuizScroll     ui.ScrollState
+
+	// 阅读: its own little stack (0 shelf, 1 article) with a catalogue
+	// fetched once and cached, the open article, quiz answers, read-aloud
+	// speech and the article's natural recording.
+	readView          int
+	readDir           int
+	readPageKey       int
+	readCatalog       []speecher.ReadingLesson
+	readCatalogLoaded bool
+	readCatalogBusy   bool
+	readCatalogErr    string
+	readCatalogCh     chan readCatalogResult
+	readLevel         string
+	readQuery         string
+	readScroll        ui.ScrollState
+	readLimit         int
+	readSlug          string
+	readLesson        speecher.Lesson
+	readParas         []string
+	readSentences     []string
+	readSpeakGap      time.Time
+	readLessonLoaded  bool
+	readLessonBusy    bool
+	readLessonErr     string
+	readLessonCh      chan readLessonResult
+	readGen           int
+	readDetailScroll  ui.ScrollState
+	readAnswers       []int
+	readChecked       bool
+	readCheckedAt     time.Time
+	readFont          int
+	readShowZH        bool
+	readZHBusy        bool
+	readZH            []string
+	readZHGen         int
+	readZHCh          chan readZHResult
+	readAudioAccent   string
+	readAudioBusy     bool
+	readAudioErr      string
+	readAudioPlayer   *audio.Player
+	readAudioPos      time.Duration
+	readAudioDur      time.Duration
+	readAudioGen      int
+	readAudioLoadCh   chan readAudioLoaded
+	readSpeakMode     bool
+	readSpeakIdx      int
+	readSpeakBusy     bool
+	readSpeakErr      string
+	readSpeakGen      int
+	readSpeakPlayer   *audio.Player
+	readSpeakLoadCh   chan readSpeakLoaded
+	readSpeakEnded    atomic.Bool
+	readSpeakScroll   ui.ScrollState
+	readShelfAt       time.Time
 }
 
 // cachedFindWeb is one online answer kept for the sitting, with the shelf's
@@ -906,7 +997,50 @@ type listenLoaded struct {
 	// subtitles at all: it is how the page knows to stop waiting.
 	textDone bool
 	duration time.Duration
+	// quiz carries an online listening lesson's questions with its text.
+	quiz []speecher.Question
+	err  string
+}
+
+// listenOnlineResult is the online listening catalogue coming back.
+type listenOnlineResult struct {
+	list []speecher.ListeningLesson
+	err  error
+}
+
+// readCatalogResult is the reading catalogue coming back.
+type readCatalogResult struct {
+	cat *speecher.ReadingCatalog
+	err error
+}
+
+// readLessonResult is one article coming back.
+type readLessonResult struct {
+	gen    int
+	lesson speecher.Lesson
+	err    error
+}
+
+// readZHResult is the Chinese paragraphs of the open article.
+type readZHResult struct {
+	gen int
+	zh  []string
+}
+
+// readAudioLoaded is the article's natural recording arriving.
+type readAudioLoaded struct {
+	gen      int
+	player   *audio.Player
+	duration time.Duration
 	err      string
+}
+
+// readSpeakLoaded is one sentence of read-aloud speech arriving.
+type readSpeakLoaded struct {
+	gen    int
+	idx    int
+	player *audio.Player
+	err    string
 }
 
 // matchHold is how long a finished matching board stays on screen before it
@@ -916,20 +1050,30 @@ const matchHold = 680 * time.Millisecond
 // New builds the app around a learner's history.
 func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.Speaker) *App {
 	a := &App{
-		Prog:         prog,
-		Voice:        sp,
-		Voices:       voices,
-		SavePath:     path,
-		appearance:   prog.Settings.Appearance,
-		onlineIdxCh:  make(chan onlineIndexResult, 1),
-		onlineBookCh: make(chan onlineBookResult, 1),
-		listenLoadCh: make(chan listenLoaded, 4),
-		listenSpeed:  1,
-		listenMode:   prog.Settings.ListenMode,
-		listenText:   prog.Settings.ListenText,
-		typingMode:   prog.Settings.TypingMode,
-		typingSource: prog.Settings.TypingSource,
-		typingCount:  prog.Settings.TypingCount,
+		Prog:            prog,
+		Voice:           sp,
+		Voices:          voices,
+		SavePath:        path,
+		appearance:      prog.Settings.Appearance,
+		onlineIdxCh:     make(chan onlineIndexResult, 1),
+		onlineBookCh:    make(chan onlineBookResult, 1),
+		listenLoadCh:    make(chan listenLoaded, 4),
+		listenOnlineCh:  make(chan listenOnlineResult, 1),
+		readCatalogCh:   make(chan readCatalogResult, 1),
+		readLessonCh:    make(chan readLessonResult, 1),
+		readZHCh:        make(chan readZHResult, 1),
+		readAudioLoadCh: make(chan readAudioLoaded, 1),
+		readSpeakLoadCh: make(chan readSpeakLoaded, 1),
+		listenSpeed:     1,
+		listenAccent:    "gb",
+		readAudioAccent: "gb",
+		readLevel:       "a1",
+		readFont:        0,
+		listenMode:      prog.Settings.ListenMode,
+		listenText:      prog.Settings.ListenText,
+		typingMode:      prog.Settings.TypingMode,
+		typingSource:    prog.Settings.TypingSource,
+		typingCount:     prog.Settings.TypingCount,
 	}
 	if a.typingMode < 0 || a.typingMode >= len(typingModeNames) {
 		a.typingMode = 0
@@ -1182,6 +1326,8 @@ func (a *App) chrome(c *ui.Context, tk design.Palette) {
 				a.typingPage(c, tk)
 			case ScreenOnline:
 				a.onlinePage(c, tk)
+			case ScreenReading:
+				a.readingPage(c, tk)
 			}
 		})
 	})
@@ -1255,7 +1401,7 @@ func (a *App) topBar(c *ui.Context, tk design.Palette) {
 	ui.Spacer(c).Grow(1)
 
 	if a.screen != ScreenTyping && a.screen != ScreenListening &&
-		!a.listenCtx && !a.typeCtx {
+		a.screen != ScreenReading && !a.listenCtx && !a.typeCtx && !a.readCtx {
 		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
 			a.navItem(c, tk, "学习", ScreenHome, 0)
 			a.navItem(c, tk, "词库", ScreenBooks, 0)
@@ -1303,6 +1449,9 @@ func (a *App) cornerCan() bool {
 	}
 	if a.screen == ScreenOnline {
 		return len(a.hist) > 0 || a.onlinePreview != "" || a.onlineManage
+	}
+	if a.screen == ScreenReading {
+		return a.readView > 0
 	}
 	return len(a.hist) > 0
 }
@@ -1360,6 +1509,10 @@ func (a *App) cornerButton(c *ui.Context, tk design.Palette) {
 			a.onlineBack()
 			return
 		}
+		if a.screen == ScreenReading && a.readView > 0 {
+			a.readBack()
+			return
+		}
 		a.back()
 		return
 	}
@@ -1400,7 +1553,7 @@ func (a *App) appSwitcher(c *ui.Context, tk design.Palette) {
 			ui.Column(c).FillWidth().Padding(8).Gap(2).Children(func() {
 				text(c, "切换应用", design.SizeMicro, 600, tk.Faint).PaddingX(8).PaddingBottom(4)
 				learnActive := a.screen != ScreenListening && a.screen != ScreenTyping &&
-					!a.listenCtx && !a.typeCtx
+					a.screen != ScreenReading && !a.listenCtx && !a.typeCtx && !a.readCtx
 				a.appRow(c, tk, "learn", "学习", "Lilt 的单词与复习",
 					iconLearn, tk.AccentText, tk.Accent, learnActive, func() {
 						a.appPop = false
@@ -1441,6 +1594,19 @@ func (a *App) appSwitcher(c *ui.Context, tk design.Palette) {
 						}
 						a.leaveListening(ScreenTyping)
 						a.goTo(ScreenTyping)
+					})
+				readFg, readBg := readAccentColors(tk)
+				a.appRow(c, tk, "read", "阅读", "英语分级阅读 · A1–C1",
+					lucide.BookOpen(), readFg, readBg, a.screen == ScreenReading, func() {
+						a.appPop = false
+						if a.screen == ScreenReading {
+							if a.readView != 0 {
+								a.readBack()
+							}
+							return
+						}
+						a.leaveListening(ScreenReading)
+						a.goTo(ScreenReading)
 					})
 			})
 		})
@@ -1574,19 +1740,27 @@ func (a *App) gearButton(c *ui.Context, tk design.Palette) {
 func (a *App) openShared(s Screen) {
 	fromListening := a.screen == ScreenListening
 	fromTyping := a.screen == ScreenTyping
+	fromReading := a.screen == ScreenReading
 	fromShared := a.screen == ScreenProfile || a.screen == ScreenSettings
 	switch {
 	case fromListening:
 		a.listenCtx = true
 		a.typeCtx = false
+		a.readCtx = false
 	case fromTyping:
 		a.listenCtx = false
 		a.typeCtx = true
+		a.readCtx = false
+	case fromReading:
+		a.listenCtx = false
+		a.typeCtx = false
+		a.readCtx = true
 	case fromShared:
 		// Keep whichever app the shared page already belongs to.
 	default:
 		a.listenCtx = false
 		a.typeCtx = false
+		a.readCtx = false
 	}
 	a.goTo(s)
 }
@@ -1687,11 +1861,13 @@ func (a *App) tabTo(s Screen) {
 		return
 	}
 	a.leaveListening(s)
+	a.leaveReading(s)
 	a.screen = s
 	a.hist = nil
 	a.navDir = 0
 	a.listenCtx = false
 	a.typeCtx = false
+	a.readCtx = false
 	a.releasePage()
 }
 
@@ -1702,6 +1878,7 @@ func (a *App) goTo(s Screen) {
 		return
 	}
 	a.leaveListening(s)
+	a.leaveReading(s)
 	a.lookupOn = false
 	a.resetDeck()
 	a.hist = append(a.hist, a.screen)
@@ -1713,6 +1890,11 @@ func (a *App) goTo(s Screen) {
 	if s != ScreenProfile && s != ScreenSettings {
 		a.listenCtx = false
 		a.typeCtx = false
+		a.readCtx = false
+	}
+	if s == ScreenReading {
+		a.readView = 0
+		a.readDir = 1
 	}
 	a.releasePage()
 	if s == ScreenTyping && a.typingView == 1 {
@@ -1726,6 +1908,7 @@ func (a *App) goTo(s Screen) {
 		a.listenDir = 1
 		a.listenCtx = false
 		a.typeCtx = false
+		a.readCtx = false
 	}
 }
 
@@ -1735,6 +1918,7 @@ func (a *App) back() {
 		return
 	}
 	a.leaveListening(a.hist[len(a.hist)-1])
+	a.leaveReading(a.hist[len(a.hist)-1])
 	a.lookupOn = false
 	a.resetDeck()
 	a.screen = a.hist[len(a.hist)-1]
@@ -1743,6 +1927,7 @@ func (a *App) back() {
 	if a.screen != ScreenProfile && a.screen != ScreenSettings {
 		a.listenCtx = false
 		a.typeCtx = false
+		a.readCtx = false
 	}
 	a.releasePage()
 	if a.screen == ScreenTyping && a.typingView == 1 {
@@ -1757,13 +1942,15 @@ func (a *App) back() {
 func (a *App) leaveToLearning() {
 	a.typeCtx = false
 	a.listenCtx = false
+	a.readCtx = false
 	for len(a.hist) > 0 {
 		s := a.hist[len(a.hist)-1]
 		a.hist = a.hist[:len(a.hist)-1]
-		if s == ScreenTyping || s == ScreenListening {
+		if s == ScreenTyping || s == ScreenListening || s == ScreenReading {
 			continue
 		}
 		a.leaveListening(s)
+		a.leaveReading(s)
 		a.screen = s
 		a.navDir = -1
 		a.resetDeck()
@@ -1778,11 +1965,13 @@ func (a *App) leaveToLearning() {
 // from, so it clears the trail rather than adding to it.
 func (a *App) goHome() {
 	a.leaveListening(ScreenHome)
+	a.leaveReading(ScreenHome)
 	a.screen = ScreenHome
 	a.hist = nil
 	a.navDir = 0
 	a.listenCtx = false
 	a.typeCtx = false
+	a.readCtx = false
 	a.resetDeck()
 	a.releasePage()
 }
@@ -1796,6 +1985,9 @@ func screenName(s Screen) string {
 	}
 	if s == ScreenTyping {
 		return "typing"
+	}
+	if s == ScreenReading {
+		return "reading"
 	}
 	return "study"
 }
@@ -1811,6 +2003,10 @@ func (a *App) restoreLastScreen() {
 	if a.Prog.Settings.LastScreen == "typing" {
 		a.screen = ScreenTyping
 		a.typingView = 0
+	}
+	if a.Prog.Settings.LastScreen == "reading" {
+		a.screen = ScreenReading
+		a.readView = 0
 	}
 }
 
@@ -2049,9 +2245,50 @@ func (a *App) DebugShow(name string) {
 		a.screen = ScreenListening
 		a.listenView = 1
 		a.listenBook = 1
+	case "listen-online":
+		a.screen = ScreenListening
+		a.listenView = 1
+		a.listenBook = listenBookOnline
+		a.debugLoadOnline()
+	case "listen-online-quiz":
+		a.screen = ScreenListening
+		a.listenView = 2
+		a.listenBook = listenBookOnline
+		a.listenLesson = 0
+		a.listenLoading = true
+		a.debugLoadQuiz()
+		a.listenBook = listenBookOnline
+		a.listenView = 2
+	case "listen-imports":
+		a.screen = ScreenListening
+		a.listenView = 1
+		a.listenBook = listenBookImports
+		a.refreshImports()
+	case "listen-import-sheet":
+		a.screen = ScreenListening
+		a.listenView = 1
+		a.listenBook = listenBookImports
+		a.refreshImports()
+		a.listenImportOpen = true
+		a.listenImportAt = time.Now()
+		a.listenImportFocus = true
+		a.listenImportTitle = "A Walk by the River"
+		a.listenImportBody = "Last Sunday I walked by the river near my home. The sun was warm and the water was quiet. I saw two boats and a family having a picnic."
 	case "listen-play":
 		a.screen = ScreenListening
 		a.debugListenPlay()
+	case "reading":
+		a.screen = ScreenReading
+		a.readView = 0
+		a.debugLoadReadingCatalog()
+	case "reading-article":
+		a.screen = ScreenReading
+		a.readView = 0
+		a.debugOpenReading()
+	case "reading-speak":
+		a.screen = ScreenReading
+		a.readView = 0
+		a.debugOpenReadingSpeak()
 	case "typing":
 		a.screen = ScreenTyping
 		a.typingView = 0

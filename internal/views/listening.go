@@ -111,6 +111,16 @@ func listenColors(tk design.Palette, book int) listenInk {
 			return listenInk{ui.RGB(30, 74, 52), ui.RGB(126, 190, 154), ui.RGBA(126, 190, 154, 0.14)}
 		}
 		return listenInk{ui.RGB(48, 106, 76), ui.RGB(64, 132, 96), ui.RGBA(64, 132, 96, 0.10)}
+	case 5:
+		if dark {
+			return listenInk{ui.RGB(28, 70, 68), ui.RGB(112, 188, 178), ui.RGBA(112, 188, 178, 0.14)}
+		}
+		return listenInk{ui.RGB(38, 96, 92), ui.RGB(52, 132, 124), ui.RGBA(52, 132, 124, 0.10)}
+	case 6:
+		if dark {
+			return listenInk{ui.RGB(62, 48, 104), ui.RGB(160, 140, 228), ui.RGBA(160, 140, 228, 0.14)}
+		}
+		return listenInk{ui.RGB(82, 64, 140), ui.RGB(104, 84, 176), ui.RGBA(104, 84, 176, 0.10)}
 	default:
 		if dark {
 			return listenInk{ui.RGB(96, 40, 36), ui.RGB(224, 128, 116), ui.RGBA(224, 128, 116, 0.14)}
@@ -121,6 +131,9 @@ func listenColors(tk design.Palette, book int) listenInk {
 
 // listeningPage draws whichever of the app's three pages is showing.
 func (a *App) listeningPage(c *ui.Context, tk design.Palette) {
+	a.ensureImports()
+	a.ensureOnline()
+	a.pollListenExtras(c)
 	a.resumeListen()
 	a.listenWordsDefault()
 	a.listenPoll(c)
@@ -143,6 +156,12 @@ func (a *App) listeningPage(c *ui.Context, tk design.Palette) {
 		}
 	})
 	a.listenMenus(c, tk)
+	if a.listenImportOpen {
+		a.listenImportSheet(c, tk)
+	}
+	if a.listenQuizOpen {
+		a.listenQuizSheet(c, tk)
+	}
 }
 
 // listenShelf is the front page: a short introduction, the volume last
@@ -173,6 +192,8 @@ func (a *App) listenShelf(c *ui.Context, tk design.Palette) {
 				})
 			})
 
+			a.listenExtrasShelf(c, tk)
+
 			ui.Column(c).Gap(3).PaddingTop(6).Children(func() {
 				text(c, "音频与中英字幕来自公开的新概念英语合集，打开一课后会下载并缓存在本地，同一课再听不需要联网。",
 					design.SizeMicro, 400, tk.Faint)
@@ -187,18 +208,18 @@ func (a *App) listenShelf(c *ui.Context, tk design.Palette) {
 // Before anything has been opened it explains what the shelf is instead.
 func (a *App) listenContinue(c *ui.Context, tk design.Palette) {
 	cur := a.Prog.Settings.ListenBook
-	if b, ok := listening.BookByNumber(cur); ok && a.Prog.Settings.ListenLesson < len(b.Lessons) {
-		l := b.Lessons[a.Prog.Settings.ListenLesson]
-		ink := listenColors(tk, b.Number)
+	lesson := a.Prog.Settings.ListenLesson
+	if info, ok := a.listenInfo(cur, lesson); ok {
+		ink := listenColors(tk, cur)
 		box := card(c, tk).FillWidth().Padding(18).Row().AlignItems(ui.Center).Gap(14)
 		box.Children(func() {
 			ui.Box(c).Size(42, 42).Radius(11).Center().Background(ink.tint).Shrink(0).
 				Children(func() {
-					ui.Icon(c, iconListen).FontSize(22).TextColor(ink.text(tk))
+					ui.Icon(c, listenInfoIcon(cur)).FontSize(22).TextColor(ink.text(tk))
 				})
 			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
-				text(c, "继续收听 · 第 "+itoa(b.Number)+" 册", design.SizeMicro, 600, tk.Faint)
-				text(c, l.DisplayNumber()+"  "+l.Title, design.SizeBody, 600, tk.Text).
+				text(c, "继续收听 · "+info.sub, design.SizeMicro, 600, tk.Faint)
+				text(c, info.display+"  "+info.title, design.SizeBody, 600, tk.Text).
 					MaxLines(1).Ellipsis("…")
 			})
 			play := ui.ButtonBase(c).Key("listen-continue").Height(34).PaddingX(14).
@@ -216,7 +237,7 @@ func (a *App) listenContinue(c *ui.Context, tk design.Palette) {
 				})
 			})
 			if play.Clicked() {
-				a.listenOpen(b.Number, a.Prog.Settings.ListenLesson)
+				a.listenOpen(cur, lesson)
 			}
 		})
 		return
@@ -409,6 +430,14 @@ func (a *App) listenOpenBook(n int) {
 
 // listenBookPage is one volume: its cover, what it holds, and every lesson.
 func (a *App) listenBookPage(c *ui.Context, tk design.Palette) {
+	if a.listenBook == listenBookImports {
+		a.listenImportPage(c, tk)
+		return
+	}
+	if a.listenBook == listenBookOnline {
+		a.listenOnlinePage(c, tk)
+		return
+	}
 	b, ok := listening.BookByNumber(a.listenBook)
 	if !ok {
 		b, _ = listening.BookByNumber(1)
@@ -709,23 +738,16 @@ func (a *App) listenSwapTick(c *ui.Context) {
 // only there to tell a learner which lesson it is.
 func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 	a.listenSwapTick(c)
-	b, ok := listening.BookByNumber(a.listenBook)
+	hinfo, ok := a.listenInfo(a.listenBook, a.listenLesson)
 	if !ok {
 		a.listenView = 0
 		return
 	}
-	if a.listenLesson < 0 || a.listenLesson >= len(b.Lessons) {
-		a.listenView = 1
-		return
-	}
-	l := b.Lessons[a.listenLesson]
-	ink := listenColors(tk, b.Number)
+	ink := listenColors(tk, a.listenBook)
 	// While the fade is out, the header is still the lesson being left.
-	hb, hl := b, l
 	if !a.listenSwapHold.IsZero() {
-		if ob, ok := listening.BookByNumber(a.listenSwapFromBook); ok &&
-			a.listenSwapFromLesson >= 0 && a.listenSwapFromLesson < len(ob.Lessons) {
-			hb, hl = ob, ob.Lessons[a.listenSwapFromLesson]
+		if oh, ok := a.listenInfo(a.listenSwapFromBook, a.listenSwapFromLesson); ok {
+			hinfo = oh
 		}
 	}
 
@@ -793,18 +815,27 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 					head.Children(func() {
 						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 							ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
-								text(c, "第 "+itoa(hb.Number)+" 册 · "+hb.Title, design.SizeMicro, 600, tk.Faint)
-								text(c, hl.DisplayNumber()+"  "+hl.Title, design.SizeHeadline, 700, tk.Text).
+								text(c, hinfo.sub, design.SizeMicro, 600, tk.Faint)
+								text(c, hinfo.display+"  "+hinfo.title, design.SizeHeadline, 700, tk.Text).
 									MaxLines(1).Ellipsis("…")
 							})
-							if listening.Has(hl.MP3) {
-								chip(c, tk, "已离线", lucide.BadgeCheck(), tk.Success, tk.SuccessTint)
+							if a.listenBook <= 4 {
+								if b, ok := listening.BookByNumber(hinfo.book); ok &&
+									hinfo.idx >= 0 && hinfo.idx < len(b.Lessons) && listening.Has(b.Lessons[hinfo.idx].MP3) {
+									chip(c, tk, "已离线", lucide.BadgeCheck(), tk.Success, tk.SuccessTint)
+								}
+							}
+							if a.listenBook == listenBookOnline {
+								a.listenAccentChip(c, tk, ink)
+								if len(a.listenQuiz) > 0 {
+									a.listenQuizButton(c, tk, ink)
+								}
 							}
 							pickIdx := a.listenLesson
 							if !a.listenSwapHold.IsZero() {
 								pickIdx = a.listenSwapFromLesson
 							}
-							a.listenLessonPickButton(c, tk, hb, pickIdx)
+							a.listenLessonPickButton(c, tk, a.listenBook, pickIdx)
 							if a.Prog.Settings.ListenLevels {
 								wordsBtn, clicked := iconButton(c, tk, lucide.Bookmark(), 14, 30,
 									pick(tk.Muted, tk.Text, a.listenWordsOpen))
@@ -856,7 +887,7 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 // listenLessonPickButton is the way to another lesson without leaving the
 // player. It says where this lesson sits in the volume, and opens the whole
 // list, so the next lesson is one click rather than a trip back to the shelf.
-func (a *App) listenLessonPickButton(c *ui.Context, tk design.Palette, b listening.Book, idx int) {
+func (a *App) listenLessonPickButton(c *ui.Context, tk design.Palette, book, idx int) {
 	open := a.listenMenu == listenMenuLessons
 	btn := tap(c).Key("lmenu:lessons").Height(30).PaddingX(10).Radius(9).
 		Row().AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer)
@@ -872,7 +903,7 @@ func (a *App) listenLessonPickButton(c *ui.Context, tk design.Palette, b listeni
 	pressPose(btn)
 	btn.Children(func() {
 		ui.Icon(c, lucide.ListMusic()).FontSize(12).TextColor(tk.Muted)
-		text(c, itoa(idx+1)+" / "+itoa(len(b.Lessons)), design.SizeMicro, 600, tk.Text)
+		text(c, itoa(idx+1)+" / "+itoa(a.listenCount(book)), design.SizeMicro, 600, tk.Text)
 		ui.Icon(c, lucide.ChevronDown()).FontSize(10).TextColor(tk.Faint)
 	})
 	if !btn.Clicked() {
@@ -975,7 +1006,7 @@ func (a *App) listenTransport(c *ui.Context, tk design.Palette, ink listenInk) {
 			})
 			a.listenStepButton(c, tk, lucide.SkipForward(), "下一课", func() {
 				next := a.listenLesson + 1
-				if b, ok := listening.BookByNumber(a.listenBook); ok && next < len(b.Lessons) {
+				if next < a.listenCount(a.listenBook) {
 					a.listenOpen(a.listenBook, next)
 				}
 			})
@@ -1154,8 +1185,8 @@ func (a *App) listenMenus(c *ui.Context, tk design.Palette) {
 // checked. It is the same list the volume page shows, without leaving the
 // lesson that is playing.
 func (a *App) listenLessonMenu(c *ui.Context, tk design.Palette) {
-	b, ok := listening.BookByNumber(a.listenBook)
-	if !ok {
+	count := a.listenCount(a.listenBook)
+	if count <= 0 {
 		a.listenMenu = listenMenuNone
 		return
 	}
@@ -1182,17 +1213,27 @@ func (a *App) listenLessonMenu(c *ui.Context, tk design.Palette) {
 		panel.OnClick(func() {})
 		windowSurface(c, tk, panel, k, false)
 		panel.Children(func() {
+			title, note := a.listenListName(a.listenBook)
 			ui.Row(c).FillWidth().Padding(12, 14).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Icon(c, lucide.ListMusic()).FontSize(14).TextColor(tk.Muted)
-				text(c, "第 "+itoa(b.Number)+" 册 · 全部课次", design.SizeCaption, 600, tk.Text)
+				text(c, title, design.SizeCaption, 600, tk.Text)
 				ui.Spacer(c).Grow(1)
-				text(c, itoa(len(b.Lessons))+" 课", design.SizeMicro, 400, tk.Faint)
+				text(c, itoa(count)+" 篇", design.SizeMicro, 400, tk.Faint)
+				_ = note
 			})
 			hairline(c, tk)
 			ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.listenPickScroll).Children(func() {
 				ui.Column(c).FillWidth().Padding(6).Gap(1).Children(func() {
-					for i, l := range b.Lessons {
-						l := l
+					from, to := 0, count
+					if count > 60 {
+						from = max(0, a.listenLesson-25)
+						to = min(count, a.listenLesson+26)
+					}
+					for i := from; i < to; i++ {
+						it, ok := a.listenInfo(a.listenBook, i)
+						if !ok {
+							continue
+						}
 						i := i
 						on := i == a.listenLesson
 						row := ui.ButtonBase(c).Key("lpick:" + itoa(i)).FillWidth().
@@ -1205,20 +1246,23 @@ func (a *App) listenLessonMenu(c *ui.Context, tk design.Palette) {
 							bg = withAlpha(tk.Ink, 0.04)
 						}
 						row.Background(row.AnimateColor("bg", bg, design.Cross))
-						row.Label(l.Title)
+						row.Label(it.title)
 						row.Children(func() {
 							ui.Box(c).Width(52).Shrink(0).Children(func() {
-								text(c, l.DisplayNumber(), 10, 600, pick(tk.Text, tk.Faint, on))
+								text(c, it.display, 10, 600, pick(tk.Text, tk.Faint, on))
 							})
-							text(c, l.Title, design.SizeCallout, pickN(400, 600, on), tk.Text).
+							text(c, it.title, design.SizeCallout, pickN(400, 600, on), tk.Text).
 								Grow(1).MaxLines(1).Ellipsis("…")
-							if listening.Has(l.MP3) {
-								ui.Icon(c, lucide.BadgeCheck()).FontSize(12).TextColor(tk.Success)
+							if a.listenBook <= 4 {
+								if b, ok := listening.BookByNumber(a.listenBook); ok && i < len(b.Lessons) &&
+									listening.Has(b.Lessons[i].MP3) {
+									ui.Icon(c, lucide.BadgeCheck()).FontSize(12).TextColor(tk.Success)
+								}
 							}
 						})
 						if row.Clicked() {
 							a.listenMenu = listenMenuNone
-							a.listenOpen(b.Number, i)
+							a.listenOpen(a.listenBook, i)
 						}
 					}
 				})
@@ -1372,10 +1416,17 @@ func (a *App) listenLoadingCard(c *ui.Context, tk design.Palette, ink listenInk)
 	}
 	pct = min(1, max(0, pct))
 	box := card(c, tk).FillWidth().Padding(22).Gap(10)
+	title := "正在把这一课收到本地…"
+	switch a.listenBook {
+	case listenBookImports:
+		title = "正在合成朗读语音…"
+	case listenBookOnline:
+		title = "正在下载听力录音…"
+	}
 	box.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 			ui.Icon(c, lucide.Download()).FontSize(16).TextColor(tk.Muted)
-			text(c, "正在把这一课收到本地…", design.SizeCallout, 500, tk.Text)
+			text(c, title, design.SizeCallout, 500, tk.Text)
 			ui.Spacer(c).Grow(1)
 			if total > 0 {
 				text(c, itoa(int(pct*100))+"%", design.SizeCaption, 600, tk.Faint)
@@ -1725,8 +1776,7 @@ func (a *App) resumeListen() {
 	a.listenResume = false
 	a.listenResumePos = 0
 	book, lesson := a.Prog.Settings.ListenBook, a.Prog.Settings.ListenLesson
-	b, ok := listening.BookByNumber(book)
-	if !ok || lesson < 0 || lesson >= len(b.Lessons) {
+	if _, ok := a.listenInfo(book, lesson); !ok {
 		return
 	}
 	a.listenOpenAt(book, lesson, pos)
@@ -1823,6 +1873,14 @@ func (a *App) listenOpen(book, idx int) {
 // listenOpenAt is listenOpen with a place to start from, which is what coming
 // back to a lesson asks: the same lesson, where the learner left it.
 func (a *App) listenOpenAt(book, idx int, pos time.Duration) {
+	if book == listenBookImports {
+		a.listenOpenImported(idx, pos)
+		return
+	}
+	if book == listenBookOnline {
+		a.listenOpenOnline(idx, pos)
+		return
+	}
 	b, ok := listening.BookByNumber(book)
 	if !ok || idx < 0 || idx >= len(b.Lessons) {
 		return
@@ -2014,6 +2072,23 @@ func (a *App) applyListenLoad(r listenLoaded) {
 	// once and the lines fill in when they are here.
 	if r.textDone {
 		a.listenWaitText = false
+		if a.listenBook == listenBookImports {
+			// The background translation saved itself; read it back so the
+			// list and the next open show the Chinese lines.
+			a.refreshImports()
+		}
+		// An online listening lesson brings its comprehension questions
+		// with the transcript.
+		if a.listenBook == listenBookOnline && r.quiz != nil {
+			a.listenQuiz = r.quiz
+			a.listenQuizSel = make([]int, len(r.quiz))
+			for i := range a.listenQuizSel {
+				a.listenQuizSel[i] = -1
+			}
+			a.listenQuizChecked = false
+			a.listenQuizCheckedAt = time.Time{}
+			a.listenQuizScroll.Y = 0
+		}
 		pos := time.Duration(0)
 		if a.listenPlayer != nil {
 			pos = a.listenPlayer.Position()
@@ -2054,6 +2129,9 @@ func (a *App) applyListenLoad(r listenLoaded) {
 // pressing next finds its audio and subtitles already on disk. It is best
 // effort: a failure just means the next press waits, as it always would.
 func (a *App) listenPrefetchNext() {
+	if a.listenBook < 1 || a.listenBook > 4 {
+		return
+	}
 	b, ok := listening.BookByNumber(a.listenBook)
 	if !ok {
 		return

@@ -23,6 +23,7 @@ import (
 	"lilt/internal/listening"
 	"lilt/internal/sfx"
 	"lilt/internal/speech"
+	"lilt/internal/speecher"
 	"lilt/internal/views"
 )
 
@@ -56,6 +57,7 @@ func main() {
 			log.Printf("lilt: no listening cache: %v", err)
 		} else {
 			listening.SetCacheDir(dir)
+			speecher.SetCacheDir(dir)
 			// Keep the folder out of Spotlight and say what it is, so the
 			// learner's downloads read as data worth keeping.
 			listening.Protect()
