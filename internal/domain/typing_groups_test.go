@@ -86,3 +86,30 @@ func TestTypingGroupsNeverTouchLessons(t *testing.T) {
 		t.Fatal("whole-book typing wrote a lesson completion")
 	}
 }
+
+// TestTypingGroupsArePerBook checks the learner's boundary: finishing one
+// book never moves the continue point of another.
+func TestTypingGroupsArePerBook(t *testing.T) {
+	var other string
+	for _, d := range Dicts() {
+		if d.ID != BookIntro {
+			other = d.ID
+			break
+		}
+	}
+	if other == "" {
+		t.Skip("only one book is loaded")
+	}
+	p := NewProgress(time.Now())
+	p.FinishTypingGroup(BookIntro, 0)
+	p.SelectTypingGroup(other, 2)
+	if got := p.TypingNextGroup(BookIntro); got != 1 {
+		t.Fatalf("first book next = %d, want 1", got)
+	}
+	if got := p.TypingNextGroup(other); got != 2 {
+		t.Fatalf("other book next = %d, want 2", got)
+	}
+	if p.TypingGroupDone(other, 0) {
+		t.Fatal("finishing one book marked a group in another")
+	}
+}

@@ -1,6 +1,7 @@
 package views
 
 import (
+	"strings"
 	"testing"
 
 	"lilt/internal/domain"
@@ -104,5 +105,88 @@ func TestTypingBookRoundUsesGroupWords(t *testing.T) {
 		if !seen[domain.MustWord(id).EN] {
 			t.Fatalf("group word %q missing from round", id)
 		}
+	}
+}
+
+// TestTypingGroupRoundBanksPinnedBook checks that a group is written to the
+// book the round actually came from, even if the chosen book changes later.
+func TestTypingGroupRoundBanksPinnedBook(t *testing.T) {
+	a, _ := newTestApp(t)
+	var other string
+	for _, d := range domain.Dicts() {
+		if d.ID != a.typingBook() && domain.TypingGroupCount(d.ID) > 1 {
+			other = d.ID
+			break
+		}
+	}
+	if other == "" {
+		t.Skip("no second grouped book is loaded")
+	}
+	before := a.Prog.DoneCount()
+	a.typingView = 1
+	a.typingAttempts, a.typingCorrect = 20, 20
+	a.typingRoundLesson, a.typingRoundGroup, a.typingRoundBook = "", 0, other
+	// The shelf has moved on; the round must still belong to its own book.
+	a.Prog.Settings.TypingBook = domain.BookIntro
+	a.typingFinish()
+	if !a.Prog.TypingGroupDone(other, 0) {
+		t.Fatal("group not banked against the round's book")
+	}
+	if a.Prog.TypingGroupDone(domain.BookIntro, 0) {
+		t.Fatal("group was banked against the newly chosen book")
+	}
+	if a.Prog.DoneCount() != before {
+		t.Fatal("whole-book round wrote a lesson completion")
+	}
+}
+
+// TestTypingSheetFollowsChosenGroup checks the sheet reads the group chosen
+// inside it, rather than staying locked to the words of the live round.
+func TestTypingSheetFollowsChosenGroup(t *testing.T) {
+	a, _ := newTestApp(t)
+	book := a.typingBook()
+	if domain.TypingGroupCount(book) < 2 {
+		t.Skip("book has only one group")
+	}
+	a.typingSource = 1
+	a.typingRoundBook, a.typingRoundGroup = book, 0
+	a.Prog.SelectTypingGroup(book, 1)
+	gotBook, gotGroup := a.typingSheetGroup()
+	if gotBook != book || gotGroup != 1 {
+		t.Fatalf("sheet group = %q/%d, want %q/1", gotBook, gotGroup, book)
+	}
+	want := map[string]bool{}
+	for _, id := range domain.TypingGroupWords(book, 1) {
+		if w := domain.MustWord(id); w.EN != "" {
+			want[w.EN] = true
+		}
+	}
+	items := a.typingSheetItems()
+	if len(items) != len(want) || len(items) == 0 {
+		t.Fatalf("sheet has %d words, want %d", len(items), len(want))
+	}
+	for _, it := range items {
+		if !want[it.Word] {
+			t.Fatalf("sheet word %q is not in the chosen group", it.Word)
+		}
+	}
+}
+
+// TestTypingGroupTextIsQuiet checks the two places that must show progress
+// without showing the old row of group buttons.
+func TestTypingGroupTextIsQuiet(t *testing.T) {
+	a, _ := newTestApp(t)
+	book := a.typingBook()
+	a.typingSource = 1
+	a.Prog.SelectTypingGroup(book, 2)
+	if got := a.typingGroupProgressLine(); !strings.Contains(got, "第 3 / ") {
+		t.Fatalf("shelf progress = %q, want the third group", got)
+	}
+	d, ok := domain.DictByID(book)
+	if !ok {
+		t.Fatal("typing book not found")
+	}
+	if got := a.typingBookMeta(d); !strings.Contains(got, "第 3/") {
+		t.Fatalf("book shelf meta = %q, want the third group", got)
 	}
 }
