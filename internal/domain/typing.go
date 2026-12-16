@@ -66,6 +66,9 @@ type TypingRecord struct {
 	// Words is keyed by the English word that was asked for. A word counts as
 	// missed when a sitting on it had any wrong key.
 	Words map[string]TypingWord `json:"words,omitempty"`
+	// Groups is the whole-book typing progress: which 20-word groups of each
+	// book are done, and where to continue. It never touches lessons.
+	Groups map[string]TypingBookGroup `json:"groups,omitempty"`
 }
 
 // TypingRuns returns the recorded rounds, oldest first.

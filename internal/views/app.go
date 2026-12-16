@@ -134,11 +134,18 @@ type App struct {
 	typingMode   int
 	typingSource int
 	typingCount  int
-	typingScroll ui.ScrollState
-	typingQueue  []typingItem
-	typingIdx    int
-	typingTyped  string
-	typingSeen   string
+	// typingRoundLesson is the lesson a 本课 round was drawn from. It is
+	// fixed when the round begins: only this source finishes a lesson.
+	typingRoundLesson string
+	// typingRoundGroup is the whole-book group a round was drawn from.
+	typingRoundGroup int
+	// typingGroupScroll holds the scroll of the whole-book group picker.
+	typingGroupScroll ui.ScrollState
+	typingScroll      ui.ScrollState
+	typingQueue       []typingItem
+	typingIdx         int
+	typingTyped       string
+	typingSeen        string
 	// typingPass is which repetition of the current word is being written;
 	// the settings can ask for a word three times, five times, or forever.
 	typingPass int
@@ -934,6 +941,9 @@ func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.S
 	if a.typingCount <= 0 {
 		a.typingCount = 10
 	}
+	// A round that is not a 本课 or whole-book group starts with no lesson
+	// and no group to finish (the weak-word retry).
+	a.typingRoundGroup = -1
 	// A stored speed of zero is a setting from before speeds existed, not
 	// the fastest possible reading: only a real choice is restored.
 	if prog.Settings.ListenSpeed >= 0.5 {
