@@ -16,11 +16,3 @@ func TestFrameworksLoad(t *testing.T) {
 		t.Fatal("AVAudioRecorder missing after load")
 	}
 }
-
-func TestAuthorizeNeedsBundle(t *testing.T) {
-	// The test binary is not an .app; Authorize must answer with a clear
-	// message instead of touching privacy-protected APIs.
-	if err := Authorize(); err == nil {
-		t.Fatal("Authorize in an unbundled binary should explain it needs Lilt.app")
-	}
-}

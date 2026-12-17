@@ -790,8 +790,8 @@ func TestListenLoadingProgressNeverGoesBack(t *testing.T) {
 		t.Fatalf("progress went backwards: %.4f -> %.4f", first, second)
 	}
 	// Finishing glides the bar to 100% and shows the success state.
-	a.listenFinishAt = time.Now()
-	for i := 0; i < 40; i++ {
+	a.listenFinishAt = tt.Now()
+	for i := 0; i < 18; i++ {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
@@ -1015,7 +1015,7 @@ func TestTranslationUpdateLeavesSubtitleReadingInPlace(t *testing.T) {
 		gen:      a.listenGen,
 		lines:    []listening.Line{{Text: "Good morning.", Chinese: "早上好。"}},
 		textDone: true, translationUpdate: true,
-	})
+	}, time.Now())
 	if a.listenWaitText || a.listenPlayScroll.Y != 128 || a.listenScrollLine != 7 {
 		t.Fatalf("translation update moved the reader: wait=%v page=%v line=%d",
 			a.listenWaitText, a.listenPlayScroll.Y, a.listenScrollLine)

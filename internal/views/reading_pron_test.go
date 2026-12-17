@@ -2,10 +2,12 @@ package views
 
 import (
 	"encoding/binary"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
+	"lilt/internal/record"
 	"lilt/internal/speecher"
 )
 
@@ -206,7 +208,12 @@ func TestPronDoneEventRendersAndRetries(t *testing.T) {
 	}
 }
 
-func TestPronCheckButtonReportsMissingBundle(t *testing.T) {
+func TestPronCheckButtonReportsRecorderError(t *testing.T) {
+	origAuth, origStart := pronAuthorize, pronStartRecord
+	t.Cleanup(func() { pronAuthorize, pronStartRecord = origAuth, origStart })
+	pronAuthorize = func() error { return nil }
+	pronStartRecord = func() (*record.Session, error) { return nil, errors.New("麦克风没有启动") }
+
 	setExtraCache(t)
 	a, tt := newTestApp(t)
 	a.screen = ScreenReading
@@ -231,12 +238,12 @@ func TestPronCheckButtonReportsMissingBundle(t *testing.T) {
 	if a.readPron.phase != pronPhaseFailed {
 		t.Fatalf("check phase = %d, err = %q", a.readPron.phase, a.readPron.err)
 	}
-	if !strings.Contains(a.readPron.err, "Lilt.app") {
+	if !strings.Contains(a.readPron.err, "麦克风没有启动") {
 		t.Fatalf("error = %q", a.readPron.err)
 	}
 	tt.Frame()
-	if !tt.HasText("录音需要在 Lilt.app") {
-		t.Fatal("permission/bundle error not shown")
+	if !tt.HasText("麦克风没有启动") {
+		t.Fatal("recorder error not shown")
 	}
 }
 

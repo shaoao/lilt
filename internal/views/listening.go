@@ -2306,7 +2306,7 @@ func (a *App) deliverListen(r listenLoaded) {
 // applyListenLoad puts one fetched message on the page. A stale message is
 // closed and dropped; the subtitle message always lands, even empty, and
 // clears the waiting state.
-func (a *App) applyListenLoad(r listenLoaded) {
+func (a *App) applyListenLoad(r listenLoaded, now time.Time) {
 	if r.gen != a.listenGen {
 		if r.player != nil {
 			r.player.Close()
@@ -2420,7 +2420,7 @@ func (a *App) applyListenLoad(r listenLoaded) {
 	// vanishing mid-bar. Local volumes open immediately.
 	if wasLoading && (a.listenBook == listenBookOnline || a.listenBook == listenBookImports) {
 		if a.listenFinishAt.IsZero() {
-			a.listenFinishAt = time.Now()
+			a.listenFinishAt = now
 		}
 		a.listenLoading = true
 	}
@@ -2476,13 +2476,13 @@ func (a *App) listenPoll(c *ui.Context) {
 	for n := 0; n < 4; n++ {
 		select {
 		case r := <-a.listenLoadCh:
-			a.applyListenLoad(r)
+			a.applyListenLoad(r, c.Now())
 		default:
 			n = 4
 		}
 	}
 	if !a.listenFinishAt.IsZero() {
-		if time.Since(a.listenFinishAt) >= 300*time.Millisecond {
+		if !c.Now().Before(a.listenFinishAt.Add(300 * time.Millisecond)) {
 			a.listenFinishAt = time.Time{}
 			a.listenLoading = false
 			c.Invalidate()

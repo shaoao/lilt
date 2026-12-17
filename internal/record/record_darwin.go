@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -75,14 +74,6 @@ func loadFrameworks() error {
 	return fwErr
 }
 
-func bundled() bool {
-	exe, err := os.Executable()
-	if err != nil {
-		return false
-	}
-	return strings.Contains(exe, ".app/Contents/MacOS/")
-}
-
 // nsString makes an autoreleased NSString. The caller drains its pool.
 func nsString(s string) objc.ID {
 	return objc.ID(objc.GetClass("NSString")).Send(sel("stringWithUTF8String:"), cstr(s))
@@ -112,12 +103,12 @@ func goString(s objc.ID) string {
 // decided yet and waits for the learner's answer. It may block while the
 // permission sheet is up, so the reading page runs it off the frame loop.
 func Authorize() error {
-	if !bundled() {
-		return errors.New("录音需要在 Lilt.app 里使用：请先运行 scripts/bundle.sh 打包后再打开应用")
-	}
 	if err := loadFrameworks(); err != nil {
 		return err
 	}
+	pool := objc.ID(objc.GetClass("NSAutoreleasePool")).Send(sel("alloc"))
+	pool = objc.Send[objc.ID](pool, sel("init"))
+	defer msgVoid(pool, sel("drain"))
 	dev := objc.GetClass("AVCaptureDevice")
 	if dev == 0 {
 		return errors.New("系统没有可用的麦克风接口")
@@ -133,22 +124,34 @@ func Authorize() error {
 		return errors.New("系统限制了麦克风访问，无法录音")
 	}
 	// not determined: ask. The completion handler runs on a system queue.
+	ok, answered := requestMicAccess(objc.ID(dev), media)
+	if !answered {
+		return errors.New("等待麦克风权限超时，请再试一次")
+	}
+	return micDenied(ok)
+}
+
+// requestMicAccess asks the system for microphone access and waits up to 45
+// seconds for the answer. The completion block takes the block itself first,
+// the way the Objective-C block calling convention expects.
+func requestMicAccess(dev, media objc.ID) (granted, answered bool) {
 	ch := make(chan bool, 1)
-	block := objc.NewBlock(func(granted bool) {
+	block := objc.NewBlock(func(_ objc.Block, granted bool) {
 		select {
 		case ch <- granted:
 		default:
 		}
 	})
-	msgVoid(objc.ID(dev), sel("requestAccessForMediaType:completionHandler:"), media, block)
+	msgVoid(dev, sel("requestAccessForMediaType:completionHandler:"), media, block)
 	runtime.KeepAlive(media)
+	runtime.KeepAlive(block)
 	timer := time.NewTimer(45 * time.Second)
 	defer timer.Stop()
 	select {
 	case ok := <-ch:
-		return micDenied(ok)
+		return ok, true
 	case <-timer.C:
-		return errors.New("等待麦克风权限超时，请再试一次")
+		return false, false
 	}
 }
 
@@ -175,9 +178,6 @@ type Session struct {
 // Begin creates the temporary WAV and starts recording. Call it after
 // Authorize has returned nil; it is quick and can run on the UI thread.
 func Begin() (*Session, error) {
-	if !bundled() {
-		return nil, errors.New("录音需要在 Lilt.app 里使用：请先运行 scripts/bundle.sh 打包后再打开应用")
-	}
 	if err := loadFrameworks(); err != nil {
 		return nil, err
 	}
@@ -191,7 +191,7 @@ func Begin() (*Session, error) {
 	pool = objc.Send[objc.ID](pool, sel("init"))
 	defer msgVoid(pool, sel("drain"))
 
-	url := objc.ID(objc.GetClass("NSURL")).Send(sel("fileURLWithPath:"), cstr(path))
+	url := objc.ID(objc.GetClass("NSURL")).Send(sel("fileURLWithPath:"), nsString(path))
 	if url == 0 {
 		_ = os.RemoveAll(dir)
 		return nil, errors.New("无法创建临时录音文件")
@@ -199,7 +199,7 @@ func Begin() (*Session, error) {
 	settings := objc.ID(objc.GetClass("NSMutableDictionary")).Send(sel("dictionary"))
 	setInt := func(key string, v int32) {
 		num := objc.ID(objc.GetClass("NSNumber")).Send(sel("numberWithInt:"), v)
-		msgVoid(settings, sel("setObject:forKey:"), num, cstr(key))
+		msgVoid(settings, sel("setObject:forKey:"), num, nsString(key))
 	}
 	// kAudioFormatLinearPCM = 'lpcm'
 	setInt("AVFormatIDKey", 0x6c70636d)

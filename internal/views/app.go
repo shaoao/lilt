@@ -2398,6 +2398,13 @@ func (a *App) DebugShow(name string) {
 		a.screen = ScreenReading
 		a.readView = 0
 		a.debugOpenReadingPron()
+	case "reading-follow":
+		a.screen = ScreenReading
+		a.readView = 0
+		a.debugOpenReading()
+		a.Prog.Settings.ListenFollow = true
+		a.readAudioDur = 60 * time.Second
+		a.readAudioPos = 24 * time.Second
 	case "typing":
 		a.screen = ScreenTyping
 		a.typingView = 0

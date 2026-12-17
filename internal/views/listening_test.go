@@ -49,7 +49,7 @@ func TestSubtitleLandsWhileThePlayerIsPaused(t *testing.T) {
 		gen:      3,
 		textDone: true,
 		lines:    []listening.Line{{At: 0, Text: "Hi"}},
-	})
+	}, time.Now())
 	if len(a.listenLines) != 1 || a.listenWaitText {
 		t.Fatalf("the subtitle did not land: %d lines, waiting %v", len(a.listenLines), a.listenWaitText)
 	}
@@ -61,7 +61,7 @@ func TestStaleSubtitleIsDropped(t *testing.T) {
 		gen:      3,
 		textDone: true,
 		lines:    []listening.Line{{At: 0, Text: "old"}},
-	})
+	}, time.Now())
 	if len(a.listenLines) != 0 {
 		t.Errorf("a subtitle from the previous lesson was drawn: %+v", a.listenLines)
 	}

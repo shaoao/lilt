@@ -135,6 +135,13 @@ type readPronState struct {
 	audioGen int
 }
 
+// pronAuthorize and pronStartRecord are the recorder seam; tests swap them
+// so a click on 检查发音 can be exercised without a real microphone.
+var (
+	pronAuthorize   = record.Authorize
+	pronStartRecord = record.Begin
+)
+
 // pronControl hands stop and discard signals to one attempt's worker without
 // letting a stale worker see the next attempt's signals.
 type pronControl struct {
@@ -379,7 +386,7 @@ func (a *App) readPronBegin(c *ui.Context) {
 	ctrl := &pronControl{stopCh: make(chan struct{}), discardCh: make(chan struct{})}
 	p.ctrl = ctrl
 	go func() {
-		err := record.Authorize()
+		err := pronAuthorize()
 		select {
 		case a.readPronCh <- pronEvent{kind: pronEvAuth, gen: gen, err: err}:
 		case <-ctrl.discardCh:
@@ -401,7 +408,7 @@ func (a *App) readPronAuthDone(ev pronEvent) {
 		p.ctrl = nil
 		return
 	}
-	session, err := record.Begin()
+	session, err := pronStartRecord()
 	if err != nil {
 		p.phase = pronPhaseFailed
 		p.err = err.Error()

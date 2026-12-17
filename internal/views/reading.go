@@ -12,6 +12,7 @@ import (
 
 	"lilt/internal/design"
 	"lilt/internal/dictionary"
+	"lilt/internal/domain"
 	"lilt/internal/speecher"
 )
 
@@ -976,6 +977,14 @@ func (a *App) readControls(c *ui.Context, tk design.Palette, ink listenInk) {
 			c.Invalidate()
 		}
 
+		// 朗读跟随: the passage lights word by word as the recording plays.
+		a.readModeToggle(c, tk, ink, "read-follow", "朗读跟随", lucide.Highlighter(),
+			a.Prog.Settings.ListenFollow, func() {
+				a.Prog.Settings.ListenFollow = !a.Prog.Settings.ListenFollow
+				a.save()
+				c.Invalidate()
+			})
+
 		ui.Spacer(c).Grow(1)
 
 		// Font size
@@ -1189,13 +1198,25 @@ func (a *App) readPassage(c *ui.Context, tk design.Palette, ink listenInk) {
 			})
 		}
 		base := 0
+		follow := a.Prog.Settings.ListenFollow
+		frac := a.readFollowFrac()
+		totalW := float32(0)
+		for _, para := range a.readParas {
+			for _, word := range strings.Fields(para) {
+				totalW += readFollowWeight(word)
+			}
+		}
+		baseW := float32(0)
 		for i, para := range a.readParas {
 			i, para := i, para
-			words := len(strings.Fields(para))
+			words := strings.Fields(para)
 			ui.Column(c).FillWidth().Gap(5).Children(func() {
-				if len(marks) > 0 {
+				switch {
+				case len(marks) > 0:
 					a.readPassageMarked(c, tk, para, fs, "readw:"+itoa(i), base, marks)
-				} else {
+				case follow:
+					a.readPassageFollow(c, tk, ink, para, fs, "readw:"+itoa(i), baseW, totalW, frac)
+				default:
 					a.englishLineClickLead(c, tk, para, fs, 400, tk.Text, "readw:"+itoa(i), 1.64)
 				}
 				if a.readShowZH && i < len(a.readZH) && a.readZH[i] != "" {
@@ -1206,10 +1227,85 @@ func (a *App) readPassage(c *ui.Context, tk design.Palette, ink listenInk) {
 					stagger(line, uint64(i+1), 0)
 				}
 			})
-			base += words
+			for _, word := range words {
+				baseW += readFollowWeight(word)
+			}
+			base += len(words)
 		}
 	})
 	_ = ink
+}
+
+// readFollowWeight is how much of the recording a word takes up in the
+// reading pages' word-by-word follow: roughly its length plus the gap after.
+func readFollowWeight(word string) float32 {
+	if n := len([]rune(word)); n > 0 {
+		return float32(n) + 1
+	}
+	return 1
+}
+
+// readFollowFrac is how far the article recording has played, from 0 to 1.
+func (a *App) readFollowFrac() float32 {
+	dur, pos := a.readAudioDur, a.readAudioPos
+	if p := a.readAudioPlayer; p != nil {
+		pos = p.Position()
+		if d := p.Duration(); d > 0 {
+			dur = d
+		}
+	}
+	if dur <= 0 {
+		return 0
+	}
+	return min(1, max(0, float32(pos)/float32(dur)))
+}
+
+// readPassageFollow draws one paragraph with the 朗读跟随 wash: words the
+// recording has already passed keep a soft accent background, the word being
+// said is filling in, and words still ahead stay plain. Every word keeps the
+// lookup click it has in plain reading.
+func (a *App) readPassageFollow(c *ui.Context, tk design.Palette, ink listenInk, para string, fs float32,
+	key string, baseW, totalW, frac float32) {
+	target := frac * totalW
+	wsum := baseW
+	litOf := func(word string) float32 {
+		ww := readFollowWeight(word)
+		lit := (target - wsum) / ww
+		wsum += ww
+		return min(1, max(0, lit))
+	}
+	wash := func(e ui.Element, lit float32) ui.Element {
+		bg := ui.Transparent
+		if lit > 0 {
+			bg = withAlpha(ink.bright, 0.30*lit)
+		}
+		return e.Radius(4).Padding(1, 2).
+			Background(e.AnimateColor("bg", bg, design.Cross))
+	}
+	row := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Start).AlignContent(ui.Start).Gap(fs * 0.28)
+	row.Children(func() {
+		fields := strings.Fields(para)
+		for i := 0; i < len(fields); {
+			if n, hit, ok := domain.ResolvePhrase(fields[i:]); ok {
+				var lit float32
+				for _, f := range fields[i : i+n] {
+					lit += litOf(f)
+				}
+				lit /= float32(n)
+				span := strings.Join(fields[i:i+n], " ")
+				w := text(c, span, fs, 400, tk.Text).LineHeight(1.64).Key(key + ":fw" + itoa(i))
+				w = a.clickHit(c, tk, hit, key+":"+itoa(i), w)
+				w = wash(w, lit)
+				i += n
+				continue
+			}
+			lit := litOf(fields[i])
+			w := text(c, fields[i], fs, 400, tk.Text).LineHeight(1.64).Key(key + ":fw" + itoa(i))
+			w = a.clickWord(c, tk, fields[i], key+":"+itoa(i), w)
+			w = wash(w, lit)
+			i++
+		}
+	})
 }
 
 // readPassageMarked draws one paragraph word by word with the pronunciation
