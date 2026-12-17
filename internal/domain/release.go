@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.81"
+const Version = "0.1.82"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,15 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.82",
+		Date:    "2026-12-18",
+		Changes: []Change{
+			{"修复", "恢复手绘主题的铅笔线条描边样式：重新使用双线半透明叠墨与抗锯齿描边绘制，线条粗细、深浅与纸面质感回到之前的自然手绘效果。"},
+			{"优化", "头像选择面板打开时整块大框以弹性缩放、上移淡入的过渡出现；收起时面板高度折叠、内容渐隐，下方进度条与数据随之上滑，收起过程流畅不再卡顿或突兀消失。"},
+			{"优化", "头像点击后的加载旋转环改为合成器关键帧驱动并置于柔和圆底之上，不再逐帧重建页面；切换 Doodle / Ink 与性别筛选的滑入过渡保留。"},
+		},
+	},
 	{
 		Version: "0.1.81",
 		Date:    "2026-12-18",

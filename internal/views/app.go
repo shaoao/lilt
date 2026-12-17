@@ -573,21 +573,21 @@ type App struct {
 	// avatarPickOpen is the profile's avatar chooser, opened only by
 	// tapping the portrait. avatarPickTab is its family tab (0 Doodle,
 	// 1 Ink) and avatarPickSex its symbol filter (0 all, 1 ♂, 2 ♀).
-	// avatarPickClosing keeps the panel drawn while it retreats, and
 	// avatarPickLoading spins the tapped face's ring for avatarPickLoad
-	// before avatarPickChoice lands. avatarPickDrain counts the frames the
-	// profile keeps drawing after the panel goes, so the toolkit forgets
-	// the portrait bitmaps.
+	// before avatarPickChoice lands. avatarPickClosing keeps the panel in
+	// the column for SheetExit while its height folds away and the page
+	// below glides up; avatarPickH remembers its resting height to fold
+	// from and avatarPickCloseH the height that fold starts at.
 	avatarPickOpen    bool
 	avatarPickTab     int
 	avatarPickSex     int
-	avatarPickClosing bool
-	avatarPickShownAt time.Time
-	avatarPickCloseAt time.Time
 	avatarPickLoading bool
+	avatarPickClosing bool
 	avatarPickChoice  string
 	avatarPickAt      time.Time
-	avatarPickDrain   int
+	avatarPickCloseAt time.Time
+	avatarPickH       float32
+	avatarPickCloseH  float32
 
 	// viewNano is the wall time of the last View, read by the idle
 	// housekeeper to return freed pages when nothing is moving.
@@ -1264,10 +1264,6 @@ func (a *App) View(c *ui.Context) {
 	defer a.restoreInputMethod()
 	a.frameAt = time.Now()
 	a.viewNano.Store(a.frameAt.UnixNano())
-	if a.avatarPickDrain > 0 && !a.avatarPickOpen && !a.avatarPickClosing {
-		a.avatarPickDrain--
-		c.Invalidate()
-	}
 	sfx.SetEnabled(a.Prog.Settings.Sound)
 	sfx.SetKeyEnabled(a.Prog.Settings.TypingKeyOn())
 	sfx.SetKeyChoice(a.Prog.Settings.TypingKey)
@@ -1367,7 +1363,8 @@ func (a *App) releasePage() {
 	a.hoverKey, a.hoverSaid = "", ""
 	a.avatarPickOpen, a.avatarPickClosing = false, false
 	a.avatarPickTab, a.avatarPickSex = 0, 0
-	a.avatarPickLoading, a.avatarPickChoice, a.avatarPickDrain = false, "", 0
+	a.avatarPickLoading, a.avatarPickChoice = false, ""
+	a.avatarPickH, a.avatarPickCloseH = 0, 0
 	trimAvatarCache("")
 	a.chipRun = nil
 	a.bankPress, a.bankActive = false, false
@@ -2639,8 +2636,7 @@ func (a *App) DebugAvatarPick() {
 	a.avatarPickOpen = true
 	a.avatarPickClosing = false
 	a.avatarPickLoading = false
-	a.avatarPickShownAt = time.Now()
-	a.avatarPickDrain = 0
+	a.avatarPickH, a.avatarPickCloseH = 0, 0
 }
 
 // DebugAvatarTab picks the chooser's family tab and DebugAvatarSex its

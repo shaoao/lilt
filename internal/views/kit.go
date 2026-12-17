@@ -113,7 +113,7 @@ func tagButton(c *ui.Context, tk design.Palette, key, label string, icon *ui.SVG
 	if tk.Sketch {
 		// A tag is still a drawn label: a light pencil edge as if the well
 		// under it were boxed in by hand.
-		skOutlineOn(b, 8, bg, tk.Ink, 0.42, 1.35, skSeed(key)+2.1)
+		skOutline(b, 8, withAlpha(tk.Ink, 0.42), 1.35, skSeed(key)+2.1)
 	}
 	pressPose(b)
 	b.Children(func() {
@@ -202,7 +202,7 @@ func primaryIconAt(c *ui.Context, tk design.Palette, label string, enabled bool,
 		}
 		seed := skSeed(label)
 		b.Draw(func(p *ui.Painter, r ui.Rect) {
-			skStrokeOutlineOn(p, r, min(13, height/2-1), bg, line, 0.9, 2.0, seed)
+			skStrokeOutline(p, r, min(13, height/2-1), withAlpha(line, 0.9), 2.0, seed)
 			if enabled && height >= 44 && r.W > 44 {
 				// A short hatch in the corner is the pencil shading of a
 				// marker stroke that was gone over twice.
@@ -236,8 +236,7 @@ func primaryIconAt(c *ui.Context, tk design.Palette, label string, enabled bool,
 func quiet(c *ui.Context, tk design.Palette, label string) (ui.Element, bool) {
 	b := ui.ButtonBase(c).Height(52).PaddingX(24).Radius(16).
 		Row().AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer)
-	quietBg := pick(tk.Well, hoverWash(tk), b.Hovered())
-	b.Background(b.AnimateColor("bg", quietBg, design.Cross))
+	b.Background(b.AnimateColor("bg", pick(tk.Well, hoverWash(tk), b.Hovered()), design.Cross))
 	if tk.Festive {
 		// A quiet button keeps the room's gold hairline, no heavier than
 		// the card's, so the bell next to its label feels tied on.
@@ -245,7 +244,7 @@ func quiet(c *ui.Context, tk design.Palette, label string) (ui.Element, bool) {
 	}
 	if tk.Sketch {
 		b.Shadow(2.5, 3, 0, 0, ui.RGBA(43, 43, 43, 0.14))
-		skOutlineOn(b, 13, quietBg, tk.Ink, 0.62, 1.8, skSeed(label)+1.3)
+		skOutline(b, 13, withAlpha(tk.Ink, 0.62), 1.8, skSeed(label)+1.3)
 	}
 	pressPose(b)
 	b.Children(func() {
@@ -339,7 +338,7 @@ func pill(c *ui.Context, tk design.Palette, label string, icon *ui.SVG, fg, bg u
 		AlignItems(ui.Center).Justify(ui.Center).Background(bg)
 	if tk.Sketch {
 		p.Shadow(1.5, 2, 0, 0, ui.RGBA(43, 43, 43, 0.12))
-		skOutlineOn(p, 14, bg, fg, 0.5, 1.4, skSeed(label))
+		skOutline(p, 14, withAlpha(fg, 0.5), 1.4, skSeed(label))
 	}
 	p.Children(func() {
 		if icon != nil {
@@ -356,7 +355,7 @@ func chip(c *ui.Context, tk design.Palette, label string, icon *ui.SVG, fg, bg u
 	p := ui.Row(c).Height(22).PaddingX(9).Gap(5).Radius(11).
 		AlignItems(ui.Center).Justify(ui.Center).Background(bg)
 	if tk.Sketch {
-		skOutlineOn(p, 10, bg, fg, 0.42, 1.2, skSeed(label)+2.4)
+		skOutline(p, 10, withAlpha(fg, 0.42), 1.2, skSeed(label)+2.4)
 	}
 	p.Children(func() {
 		if icon != nil {
@@ -514,8 +513,8 @@ func bar(c *ui.Context, tk design.Palette, progress float32, key string) ui.Elem
 				return
 			}
 			rr := ui.Rect{X: r.X + 0.9, Y: r.Y + 1.1, W: r.W - 1.8, H: r.H - 2.2}
-			skWobbleStroke(p, rr, 4.5, 0.8, seed, 1.5, skOpaque(tk.Well, tk.Ink, 0.62))
-			skWobbleStroke(p, rr, 5, 1.1, seed+6.4, 0.75, skOpaque(tk.Well, tk.Ink, 0.28))
+			p.StrokePath(skWobbleRect(rr, 4.5, 0.8, seed), 1.5, withAlpha(tk.Ink, 0.62))
+			p.StrokePath(skWobbleRect(rr, 5, 1.1, seed+6.4), 0.75, withAlpha(tk.Ink, 0.28))
 			skHatch(p, rr, 4.5, 6.4, withAlpha(tk.Ink, 0.12), seed+1.9)
 		})
 		return track

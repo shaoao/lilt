@@ -127,6 +127,12 @@ func TestAvatarPickerFlows(t *testing.T) {
 	if tt.HasText("选择头像") {
 		t.Fatal("the chooser title should not be shown")
 	}
+	// The panel unfolds on a transition, so it is tapped after it has
+	// settled on screen.
+	shown := func() {
+		tt.Advance(380 * time.Millisecond)
+		tt.Frame()
+	}
 	// Pick the first Taylor in the Doodle tab (the masculine cut). The tap
 	// starts a short loading ring before the portrait lands and the
 	// chooser retreats.
@@ -134,6 +140,7 @@ func TestAvatarPickerFlows(t *testing.T) {
 		tt.Advance(avatarPickLoad + design.SheetExit + 40*time.Millisecond)
 		tt.Frame()
 	}
+	shown()
 	if err := tt.Click("Taylor"); err != nil {
 		t.Fatalf("click a doodle portrait: %v", err)
 	}
@@ -145,7 +152,7 @@ func TestAvatarPickerFlows(t *testing.T) {
 	if a.Prog.Settings.Avatar != "doodle-taylor-m" {
 		t.Fatalf("picked %q, want doodle-taylor-m", a.Prog.Settings.Avatar)
 	}
-	if a.avatarPickOpen || a.avatarPickClosing {
+	if a.avatarPickOpen {
 		t.Fatal("choosing a portrait left the chooser open")
 	}
 	// Reopen, switch to Ink, filter to ♀, and pick a face: the male cut of
@@ -154,6 +161,7 @@ func TestAvatarPickerFlows(t *testing.T) {
 		t.Fatalf("reopen chooser: %v", err)
 	}
 	tt.Frame()
+	shown()
 	if err := tt.Click("Ink"); err != nil {
 		t.Fatalf("click Ink tab: %v", err)
 	}
@@ -182,7 +190,7 @@ func TestAvatarPickerFlows(t *testing.T) {
 	if a.Prog.Settings.Avatar != "ink-taylor-f" {
 		t.Fatalf("picked %q from the ♀ ink filter, want ink-taylor-f", a.Prog.Settings.Avatar)
 	}
-	if a.avatarPickOpen || a.avatarPickClosing || a.avatarPickTab != 0 || a.avatarPickSex != avatarSexAll {
+	if a.avatarPickOpen || a.avatarPickTab != 0 || a.avatarPickSex != avatarSexAll {
 		t.Fatal("choosing a portrait did not reset and close the chooser")
 	}
 
@@ -192,17 +200,24 @@ func TestAvatarPickerFlows(t *testing.T) {
 		t.Fatalf("reopen chooser: %v", err)
 	}
 	tt.Frame()
+	shown()
 	if err := tt.Click("收起"); err != nil {
 		t.Fatalf("click 收起: %v", err)
 	}
 	tt.Frame()
 	if a.avatarPickOpen || !a.avatarPickClosing || a.Prog.Settings.Avatar != before {
-		t.Fatal("收起 did not start the chooser's retreat cleanly")
+		t.Fatal("收起 did not start the chooser's fold away cleanly")
 	}
 	tt.Advance(design.SheetExit + 30*time.Millisecond)
 	tt.Frame()
-	if a.avatarPickOpen || a.avatarPickClosing || a.Prog.Settings.Avatar != before {
-		t.Fatal("收起 did not close the chooser cleanly")
+	if a.avatarPickOpen || a.avatarPickClosing {
+		t.Fatal("收起 did not finish closing the chooser")
+	}
+	if tt.HasText("收起") {
+		t.Fatal("the chooser was still on the page after 收起")
+	}
+	if a.Prog.Settings.Avatar != before {
+		t.Fatal("收起 changed the saved portrait")
 	}
 
 	// The monogram remains selectable in the Doodle tab.
@@ -210,6 +225,7 @@ func TestAvatarPickerFlows(t *testing.T) {
 		t.Fatalf("reopen chooser: %v", err)
 	}
 	tt.Frame()
+	shown()
 	if err := tt.Click("默认字母"); err != nil {
 		t.Fatalf("click default tile: %v", err)
 	}
