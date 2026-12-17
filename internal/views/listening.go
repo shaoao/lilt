@@ -1911,7 +1911,7 @@ func (a *App) listenFullArticleInner(c *ui.Context, tk design.Palette, ink liste
 // but a hovered or opened word still takes the theme's accent block, the
 // same way a reading passage does.
 func (a *App) listenFollowFull(c *ui.Context, tk design.Palette, ink listenInk) ui.Element {
-	const size, leading = float32(17), float32(1.74)
+	const size, leading = float32(17), float32(1.64)
 	follow := a.Prog.Settings.ListenFollow
 	row := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Start).AlignContent(ui.Start).Gap(size * 0.28)
 	now := a.listenNow()
@@ -1945,7 +1945,10 @@ func (a *App) listenFollowFull(c *ui.Context, tk design.Palette, ink listenInk) 
 		return sum / float32(n)
 	}
 	wash := func(e ui.Element, key string, p float32) ui.Element {
-		e = e.Radius(5).Padding(2.5, 4).MarginBottom(2)
+		// The same spacing as a reading passage: only the small block
+		// around a hovered or followed word, never an airy gap between
+		// every pair of words.
+		e = e.Radius(4).Padding(1, 2)
 		bg := ui.Transparent
 		open := a.lookupOn && a.lookupClick && a.lookupKey == key
 		switch {

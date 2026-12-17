@@ -4,56 +4,153 @@ import (
 	"embed"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
 	"lilt/internal/design"
 )
 
-// The hand-drawn portraits built into the app. Twenty faces from the same
-// paper-and-ink family, small enough to live in the binary rather than be
-// fetched: a learner picks one on 我的 and it follows them in the top bar.
+// The hand-drawn portraits built into the app, in two deliberately different
+// families. Doodle is the warm paper-and-ink set the app already shipped:
+// soft lines, cream grounds and small props. Ink is the black-marker set:
+// bold ink strokes, flat colour blocks and little sparkles. They are small
+// enough to live in the binary, and a learner picks one on 我的.
 //
 //go:embed avatars/*.svg
-var avatarFS embed.FS
+var doodleAvatarFS embed.FS
 
-// The four small illustrated faces of the app switcher. They come from the
-// same series as the avatars but none is one of the twenty a learner can
-// choose, so an app's icon and a person's portrait never look alike.
+//go:embed inkavatars/*.svg
+var inkAvatarFS embed.FS
+
+// The four small faces of the app switcher are Doodle portraits too, chosen
+// from portraits that are not offered in the avatar picker so an app's icon
+// and a person's portrait never look alike.
 //
-//go:embed inkicons/*.svg
-var inkIconFS embed.FS
+//go:embed appicons/*.svg
+var appIconFS embed.FS
+
+const (
+	styleDoodle = "doodle"
+	styleInk    = "ink"
+
+	genderMale   = "m"
+	genderFemale = "f"
+)
 
 type avatarOption struct {
-	Key  string
-	Name string
-	File string
+	Key    string
+	Name   string
+	Style  string
+	Gender string
+	File   string
 }
 
-var avatarOptions = []avatarOption{
-	{"alex", "Alex", "avatars/Alex.svg"},
-	{"amir", "Amir", "avatars/Amir.svg"},
-	{"anas", "Anas", "avatars/Anas.svg"},
-	{"aria", "Aria", "avatars/Aria.svg"},
-	{"avery", "Avery", "avatars/Avery.svg"},
-	{"chris", "Chris", "avatars/Chris Kim.svg"},
-	{"cleo", "Cleo", "avatars/Cleo.svg"},
-	{"ellis", "Ellis", "avatars/Ellis.svg"},
-	{"harper", "Harper", "avatars/Harper.svg"},
-	{"jordan", "Jordan", "avatars/Jordan.svg"},
-	{"kai", "Kai", "avatars/Kai.svg"},
-	{"leo", "Leo", "avatars/Leo.svg"},
-	{"max", "Max", "avatars/Max.svg"},
-	{"maya", "Maya", "avatars/Maya.svg"},
-	{"nora", "Nora", "avatars/Nora.svg"},
-	{"oliver", "Oliver", "avatars/Oliver.svg"},
-	{"sam", "Sam", "avatars/Sam.svg"},
-	{"sara", "Sara", "avatars/Sara.svg"},
-	{"sasha", "Sasha", "avatars/Sasha.svg"},
-	{"skyler", "Skyler", "avatars/Skyler.svg"},
+// doodleAvatars is the first family. The original twenty keep their old keys
+// so a portrait saved before the update still opens; the nineteen added
+// alongside come from the gallery's explicit masculine and feminine cuts.
+var doodleAvatars = []avatarOption{
+	{"alex", "Alex", styleDoodle, genderFemale, "Alex.svg"},
+	{"amir", "Amir", styleDoodle, genderMale, "Amir.svg"},
+	{"anas", "Anas", styleDoodle, genderMale, "Anas.svg"},
+	{"aria", "Aria", styleDoodle, genderFemale, "Aria.svg"},
+	{"avery", "Avery", styleDoodle, genderFemale, "Avery.svg"},
+	{"chris", "Chris Kim", styleDoodle, genderFemale, "Chris Kim.svg"},
+	{"cleo", "Cleo", styleDoodle, genderMale, "Cleo.svg"},
+	{"ellis", "Ellis", styleDoodle, genderFemale, "Ellis.svg"},
+	{"harper", "Harper", styleDoodle, genderFemale, "Harper.svg"},
+	{"jordan", "Jordan", styleDoodle, genderMale, "Jordan.svg"},
+	{"kai", "Kai", styleDoodle, genderMale, "Kai.svg"},
+	{"leo", "Leo", styleDoodle, genderFemale, "Leo.svg"},
+	{"max", "Max", styleDoodle, genderMale, "Max.svg"},
+	{"maya", "Maya", styleDoodle, genderFemale, "Maya.svg"},
+	{"nora", "Nora", styleDoodle, genderFemale, "Nora.svg"},
+	{"oliver", "Oliver", styleDoodle, genderMale, "Oliver.svg"},
+	{"sam", "Sam", styleDoodle, genderMale, "Sam.svg"},
+	{"sara", "Sara", styleDoodle, genderFemale, "Sara.svg"},
+	{"sasha", "Sasha", styleDoodle, genderFemale, "Sasha.svg"},
+	{"skyler", "Skyler", styleDoodle, genderFemale, "Skyler.svg"},
+
+	{"doodle-alex-m", "Alex", styleDoodle, genderMale, "Alex-m.svg"},
+	{"doodle-anas-m", "Anas", styleDoodle, genderMale, "Anas-m.svg"},
+	{"doodle-chris-m", "Chris Kim", styleDoodle, genderMale, "Chris-Kim-m.svg"},
+	{"doodle-cleo-m", "Cleo", styleDoodle, genderMale, "Cleo-m.svg"},
+	{"doodle-ellis-m", "Ellis", styleDoodle, genderMale, "Ellis-m.svg"},
+	{"doodle-harper-m", "Harper", styleDoodle, genderMale, "Harper-m.svg"},
+	{"doodle-maya-m", "Maya", styleDoodle, genderMale, "Maya-m.svg"},
+	{"doodle-sara-m", "Sara", styleDoodle, genderMale, "Sara-m.svg"},
+	{"doodle-skyler-m", "Skyler", styleDoodle, genderMale, "Skyler-m.svg"},
+	{"doodle-taylor-m", "Taylor", styleDoodle, genderMale, "Taylor-m.svg"}, // 10 masculine
+
+	{"doodle-adalee-f", "Ada Lee", styleDoodle, genderFemale, "Ada-Lee-f.svg"},
+	{"doodle-amir-f", "Amir", styleDoodle, genderFemale, "Amir-f.svg"},
+	{"doodle-jordan-f", "Jordan", styleDoodle, genderFemale, "Jordan-f.svg"},
+	{"doodle-leo-f", "Leo", styleDoodle, genderFemale, "Leo-f.svg"},
+	{"doodle-max-f", "Max", styleDoodle, genderFemale, "Max-f.svg"},
+	{"doodle-maya-f", "Maya", styleDoodle, genderFemale, "Maya-f.svg"},
+	{"doodle-nora-f", "Nora", styleDoodle, genderFemale, "Nora-f.svg"},
+	{"doodle-sara-f", "Sara", styleDoodle, genderFemale, "Sara-f.svg"},
+	{"doodle-taylor-f", "Taylor", styleDoodle, genderFemale, "Taylor-f.svg"}, // 9 feminine
 }
+
+// inkAvatars is the second family: forty portraits, twenty on each side,
+// picked from the gallery's ink set for strong silhouettes and a spread of
+// backgrounds.
+var inkAvatars = []avatarOption{
+	{"ink-ada-m", "Ada Lee", styleInk, genderMale, "ada-m.svg"},
+	{"ink-alex-m", "Alex", styleInk, genderMale, "alex-m.svg"},
+	{"ink-amir-m", "Amir", styleInk, genderMale, "amir-m.svg"},
+	{"ink-anas-m", "Anas", styleInk, genderMale, "anas-m.svg"},
+	{"ink-aria-m", "Aria", styleInk, genderMale, "aria-m.svg"},
+	{"ink-avery-m", "Avery", styleInk, genderMale, "avery-m.svg"},
+	{"ink-chris-m", "Chris Kim", styleInk, genderMale, "chris-m.svg"},
+	{"ink-cleo-m", "Cleo", styleInk, genderMale, "cleo-m.svg"},
+	{"ink-ellis-m", "Ellis", styleInk, genderMale, "ellis-m.svg"},
+	{"ink-harper-m", "Harper", styleInk, genderMale, "harper-m.svg"},
+	{"ink-jordan-m", "Jordan", styleInk, genderMale, "jordan-m.svg"},
+	{"ink-leo-m", "Leo", styleInk, genderMale, "leo-m.svg"},
+	{"ink-max-m", "Max", styleInk, genderMale, "max-m.svg"},
+	{"ink-nora-m", "Nora", styleInk, genderMale, "nora-m.svg"},
+	{"ink-oliver-m", "Oliver", styleInk, genderMale, "oliver-m.svg"},
+	{"ink-sam-m", "Sam", styleInk, genderMale, "sam-m.svg"},
+	{"ink-sara-m", "Sara", styleInk, genderMale, "sara-m.svg"},
+	{"ink-sasha-m", "Sasha", styleInk, genderMale, "sasha-m.svg"},
+	{"ink-skyler-m", "Skyler", styleInk, genderMale, "skyler-m.svg"},
+	{"ink-taylor-m", "Taylor", styleInk, genderMale, "taylor-m.svg"},
+
+	{"ink-ada-f", "Ada Lee", styleInk, genderFemale, "ada-f.svg"},
+	{"ink-alex-f", "Alex", styleInk, genderFemale, "alex-f.svg"},
+	{"ink-amir-f", "Amir", styleInk, genderFemale, "amir-f.svg"},
+	{"ink-anas-f", "Anas", styleInk, genderFemale, "anas-f.svg"},
+	{"ink-aria-f", "Aria", styleInk, genderFemale, "aria-f.svg"},
+	{"ink-avery-f", "Avery", styleInk, genderFemale, "avery-f.svg"},
+	{"ink-chris-f", "Chris Kim", styleInk, genderFemale, "chris-f.svg"},
+	{"ink-cleo-f", "Cleo", styleInk, genderFemale, "cleo-f.svg"},
+	{"ink-ellis-f", "Ellis", styleInk, genderFemale, "ellis-f.svg"},
+	{"ink-harper-f", "Harper", styleInk, genderFemale, "harper-f.svg"},
+	{"ink-jordan-f", "Jordan", styleInk, genderFemale, "jordan-f.svg"},
+	{"ink-max-f", "Max", styleInk, genderFemale, "max-f.svg"},
+	{"ink-maya-f", "Maya", styleInk, genderFemale, "maya-f.svg"},
+	{"ink-nora-f", "Nora", styleInk, genderFemale, "nora-f.svg"},
+	{"ink-oliver-f", "Oliver", styleInk, genderFemale, "oliver-f.svg"},
+	{"ink-sam-f", "Sam", styleInk, genderFemale, "sam-f.svg"},
+	{"ink-sara-f", "Sara", styleInk, genderFemale, "sara-f.svg"},
+	{"ink-sasha-f", "Sasha", styleInk, genderFemale, "sasha-f.svg"},
+	{"ink-skyler-f", "Skyler", styleInk, genderFemale, "skyler-f.svg"},
+	{"ink-taylor-f", "Taylor", styleInk, genderFemale, "taylor-f.svg"},
+}
+
+var avatarOptions = append(append([]avatarOption{}, doodleAvatars...), inkAvatars...)
+
+var avatarIndex = func() map[string]avatarOption {
+	m := make(map[string]avatarOption, len(avatarOptions))
+	for _, o := range avatarOptions {
+		m[o.Key] = o
+	}
+	return m
+}()
 
 var (
 	avatarSVGCache = map[string]*ui.SVG{}
-	inkIconCache   = map[string]*ui.SVG{}
+	appIconCache   = map[string]*ui.SVG{}
 )
 
 // avatarFor returns the learner's chosen portrait, or nil when the default
@@ -70,32 +167,46 @@ func avatarByKey(key string) *ui.SVG {
 	if svg, ok := avatarSVGCache[key]; ok {
 		return svg
 	}
-	for _, o := range avatarOptions {
-		if o.Key != key {
-			continue
-		}
-		b, err := avatarFS.ReadFile(o.File)
-		if err != nil {
-			return nil
-		}
-		svg := ui.MustParseSVG(b)
-		avatarSVGCache[key] = svg
-		return svg
+	o, ok := avatarIndex[key]
+	if !ok {
+		return nil
 	}
-	return nil
-}
-
-// appIcon returns one of the switcher's four illustrated faces.
-func appIcon(name string) *ui.SVG {
-	if svg, ok := inkIconCache[name]; ok {
-		return svg
+	var b []byte
+	var err error
+	if o.Style == styleInk {
+		b, err = inkAvatarFS.ReadFile("inkavatars/" + o.File)
+	} else {
+		b, err = doodleAvatarFS.ReadFile("avatars/" + o.File)
 	}
-	b, err := inkIconFS.ReadFile("inkicons/" + name + ".svg")
 	if err != nil {
 		return nil
 	}
 	svg := ui.MustParseSVG(b)
-	inkIconCache[name] = svg
+	avatarSVGCache[key] = svg
+	return svg
+}
+
+// trimAvatarCache drops parsed portraits the picker loaded, keeping only the
+// one on the learner's card: an idle app should not sit on eighty SVG trees.
+func trimAvatarCache(keep string) {
+	for k := range avatarSVGCache {
+		if k != keep {
+			delete(avatarSVGCache, k)
+		}
+	}
+}
+
+// appIcon returns one of the switcher's four illustrated faces.
+func appIcon(name string) *ui.SVG {
+	if svg, ok := appIconCache[name]; ok {
+		return svg
+	}
+	b, err := appIconFS.ReadFile("appicons/" + name + ".svg")
+	if err != nil {
+		return nil
+	}
+	svg := ui.MustParseSVG(b)
+	appIconCache[name] = svg
 	return svg
 }
 
@@ -109,54 +220,234 @@ func avatarImage(c *ui.Context, svg *ui.SVG, size float32) ui.Element {
 	return box
 }
 
-// avatarPicker is the 20-portrait chooser on 我的, opened from the portrait
-// or the 换头像 tag.
+// toggleAvatarPicker opens or closes the chooser under the profile portrait.
+func (a *App) toggleAvatarPicker() {
+	if a.avatarPickOpen {
+		a.closeAvatarPicker()
+		return
+	}
+	a.avatarPickOpen = true
+	a.avatarPickTab = 0
+	a.avatarPickSex = avatarSexAll
+}
+
+func (a *App) closeAvatarPicker() {
+	a.avatarPickOpen = false
+	a.avatarPickTab = 0
+	a.avatarPickSex = avatarSexAll
+	trimAvatarCache(a.Prog.Settings.Avatar)
+}
+
+// chooseAvatar applies one portrait right away and closes the chooser.
+func (a *App) chooseAvatar(key string) {
+	a.Prog.Settings.Avatar = key
+	a.avatarPickOpen = false
+	a.avatarPickTab = 0
+	a.avatarPickSex = avatarSexAll
+	trimAvatarCache(key)
+	a.save()
+}
+
+const (
+	avatarSexAll    = 0
+	avatarSexMale   = 1
+	avatarSexFemale = 2
+)
+
+// avatarPicker is the chooser on 我的: two style tabs (Doodle first, Ink
+// second), a small gender filter written only with the symbols, and a grid
+// of faces. Every face carries its gender mark, and the chosen one a ring
+// and a tick.
 func (a *App) avatarPicker(c *ui.Context, tk design.Palette) {
-	panel := ui.Column(c).FillWidth().Padding(14).Radius(12).Background(tk.Well).Gap(10)
+	style := a.avatarPickTab
+	if style != 1 {
+		style = 0
+	}
+	panel := ui.Column(c).FillWidth().Padding(14).Radius(14).Background(tk.Well).Gap(10)
 	if tk.Sketch {
-		panel = skFrame(panel, tk, 12)
+		panel = skFrame(panel, tk, 14)
 	}
 	panel.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			text(c, "选择头像", design.SizeCaption, 600, tk.Muted)
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Icon(c, lucide.UserRound()).FontSize(15).TextColor(tk.Muted)
+			text(c, "选择头像", 14, 600, tk.Text)
 			ui.Spacer(c).Grow(1)
-			text(c, itoa(len(avatarOptions))+" 个内置手绘头像 · 点一下立即更换",
-				design.SizeMicro, 400, tk.Faint)
+			closeB := tap(c).Key("avatar-pick-close").Height(24).PaddingX(8).Radius(7).
+				Center().Cursor(ui.CursorPointer)
+			if closeB.Hovered() {
+				closeB.Background(tk.Raised)
+			}
+			closeB.Children(func() {
+				text(c, "收起", design.SizeMicro, 500, tk.Muted)
+			})
+			if closeB.Clicked() {
+				a.closeAvatarPicker()
+				c.Invalidate()
+			}
 		})
-		ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
-			a.avatarChoiceTile(c, tk, "", "默认字母")
-			for _, o := range avatarOptions {
-				a.avatarChoiceTile(c, tk, o.Key, o.Name)
+
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			track := ui.Row(c).Padding(3).Radius(12).Background(tk.Surface).
+				Border(1, tk.Border).Gap(2)
+			track.Children(func() {
+				a.avatarStyleTab(c, tk, 0, "Doodle", "alex")
+				a.avatarStyleTab(c, tk, 1, "Ink", "ink-alex-m")
+			})
+			ui.Spacer(c).Grow(1)
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+				for i, g := range []string{"全部", "♂", "♀"} {
+					sel := a.avatarPickSex == i
+					b := tap(c).Key("avatar-sex:" + itoa(i)).Height(26).PaddingX(9).Radius(13).
+						Center().Cursor(ui.CursorPointer)
+					bg := ui.Transparent
+					if sel {
+						bg = withAlpha(tk.Accent, 0.16)
+					} else if b.Hovered() {
+						bg = tk.Surface
+					}
+					b.Background(b.AnimateColor("bg", bg, design.Cross))
+					b.Children(func() {
+						fg, weight := tk.Muted, 500
+						if sel {
+							fg, weight = tk.Accent, 600
+						}
+						text(c, g, 12, weight, fg)
+					})
+					if b.Clicked() && !sel {
+						a.avatarPickSex = i
+						c.Invalidate()
+					}
+				}
+			})
+		})
+
+		desc := "Doodle · " + itoa(len(doodleAvatars)) + " 个手绘涂鸦：奶油底色、软线稿与小道具"
+		if style == 1 {
+			desc = "Ink · " + itoa(len(inkAvatars)) + " 个墨线肖像：纯黑墨线、大色块与星芒"
+		}
+		text(c, desc, 11, 400, tk.Faint)
+
+		ui.Row(c).FillWidth().Wrap().Gap(10).Children(func() {
+			if style == 0 && a.avatarPickSex == avatarSexAll {
+				a.avatarDefaultTile(c, tk)
+			}
+			list := doodleAvatars
+			if style == 1 {
+				list = inkAvatars
+			}
+			for _, o := range list {
+				if a.avatarPickSex == avatarSexMale && o.Gender != genderMale {
+					continue
+				}
+				if a.avatarPickSex == avatarSexFemale && o.Gender != genderFemale {
+					continue
+				}
+				a.avatarChoiceTile(c, tk, o)
 			}
 		})
 	})
 }
 
-func (a *App) avatarChoiceTile(c *ui.Context, tk design.Palette, key, name string) {
-	sel := a.Prog.Settings.Avatar == key
-	tile := tap(c).Key("avatar-pick:"+key).Size(46, 46).Radius(23).
-		Center().Cursor(ui.CursorPointer).Background(tk.Surface)
+// avatarStyleTab is one of the chooser's two family tabs: a little face from
+// the family, its name and how many portraits it holds.
+func (a *App) avatarStyleTab(c *ui.Context, tk design.Palette, tab int, label, swatch string) {
+	sel := a.avatarPickTab == tab
+	b := tap(c).Key("avatar-tab:" + itoa(tab)).Height(32).PaddingX(10).Radius(9).
+		Row().AlignItems(ui.Center).Gap(6).Cursor(ui.CursorPointer)
+	bg := ui.Transparent
 	if sel {
-		tile.Border(2, tk.Text)
-	} else {
-		tile.Border(2, ui.Transparent)
+		bg = tk.Accent
+	} else if b.Hovered() {
+		bg = tk.Raised
 	}
-	smallTip(c, tk, tile, name)
-	tile.Label(name)
-	tile.Children(func() {
-		if key == "" {
-			ui.Box(c).Size(36, 36).Radius(18).Center().Background(tk.Ink).
-				Children(func() {
-					text(c, initial(a.Prog.Settings.Name), 14, 700, tk.InkText)
-				})
-		} else if svg := avatarByKey(key); svg != nil {
-			avatarImage(c, svg, 38)
+	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	b.Label(label)
+	b.Children(func() {
+		if svg := avatarByKey(swatch); svg != nil {
+			avatarImage(c, svg, 20)
 		}
+		fg, weight := tk.Muted, 500
+		if sel {
+			fg, weight = tk.AccentText, 600
+		}
+		text(c, label, design.SizeCaption, weight, fg)
+		count := len(doodleAvatars)
+		if tab == 1 {
+			count = len(inkAvatars)
+		}
+		text(c, itoa(count), 10, 600, fg).Opacity(0.66)
 	})
-	if tile.Clicked() {
-		a.Prog.Settings.Avatar = key
-		a.avatarPickOpen = false
-		a.save()
+	if b.Clicked() && !sel {
+		a.avatarPickTab = tab
 		c.Invalidate()
 	}
+}
+
+// avatarTile builds one round tile on 我的: a soft disc at rest, lifted under
+// the pointer, ringed and ticked when chosen. glyph, when set, is the small
+// gender mark at its lower right; the empty key is the default monogram.
+func (a *App) avatarTile(c *ui.Context, tk design.Palette, key, label, glyph string, sel bool, pick func()) ui.Element {
+	outer := ui.Box(c).Size(54, 54).Shrink(0)
+	outer.Children(func() {
+		tile := tap(c).Key("avatar-pick:"+key).Size(54, 54).Radius(27).Center().Cursor(ui.CursorPointer)
+		bg := tk.Surface
+		if sel {
+			bg = withAlpha(tk.Accent, 0.12)
+		} else if tile.Hovered() {
+			bg = tk.Raised
+		}
+		tile.Background(tile.AnimateColor("avatar-bg", bg, design.Cross))
+		ring := ui.Transparent
+		if sel {
+			ring = tk.Accent
+		} else if tile.Hovered() {
+			ring = withAlpha(tk.Accent, 0.45)
+		}
+		tile.Border(2, ring)
+		tile.Label(label)
+		smallTip(c, tk, tile, label)
+		if key == "" {
+			tile.Children(func() {
+				ui.Box(c).Size(38, 38).Radius(19).Center().Background(tk.Ink).Children(func() {
+					text(c, initial(a.Prog.Settings.Name), 14, 700, tk.InkText)
+				})
+			})
+		} else if svg := avatarByKey(key); svg != nil {
+			tile.Children(func() { avatarImage(c, svg, 46) })
+		}
+		if sel {
+			ui.Box(c).Size(17, 17).Radius(9).Absolute().Left(0).Top(0).Center().
+				Background(tk.Accent).Children(func() {
+				ui.Icon(c, lucide.Check()).FontSize(10).TextColor(tk.AccentText)
+			})
+		}
+		if glyph != "" {
+			ui.Box(c).Size(17, 17).Radius(9).Absolute().Right(0).Bottom(0).Center().
+				Background(tk.Surface).Border(1, tk.Border).Children(func() {
+				text(c, glyph, 10, 700, tk.Muted)
+			})
+		}
+		if tile.Clicked() {
+			pick()
+			c.Invalidate()
+		}
+	})
+	return outer
+}
+
+func (a *App) avatarChoiceTile(c *ui.Context, tk design.Palette, o avatarOption) {
+	glyph := "♂"
+	if o.Gender == genderFemale {
+		glyph = "♀"
+	}
+	a.avatarTile(c, tk, o.Key, o.Name, glyph, a.Prog.Settings.Avatar == o.Key, func() {
+		a.chooseAvatar(o.Key)
+	})
+}
+
+// avatarDefaultTile is the monogram choice: the name's first letter on ink.
+func (a *App) avatarDefaultTile(c *ui.Context, tk design.Palette) {
+	a.avatarTile(c, tk, "", "默认字母", "", a.Prog.Settings.Avatar == "", func() {
+		a.chooseAvatar("")
+	})
 }

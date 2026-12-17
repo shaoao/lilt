@@ -332,6 +332,12 @@ func debug(win *mygo.Window, app *views.App) {
 	if os.Getenv("LILT_AVATARPICK") != "" {
 		app.DebugAvatarPick()
 	}
+	if tab := os.Getenv("LILT_AVATARTAB"); tab != "" {
+		app.DebugAvatarTab(tab)
+	}
+	if sex := os.Getenv("LILT_AVATARSEX"); sex != "" {
+		app.DebugAvatarSex(sex)
+	}
 	if mode := os.Getenv("LILT_TYPE_MODE"); mode != "" {
 		m, _ := strconv.Atoi(mode)
 		src, _ := strconv.Atoi(os.Getenv("LILT_TYPE_SOURCE"))

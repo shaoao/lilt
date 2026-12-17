@@ -40,10 +40,30 @@ var keySwitches = []struct{ name, file string }{
 
 const rate = 44100
 
-// keySwitch is one recording the page can play under a key.
+// keySwitch is one recording the page can play under a key. The recordings
+// are decoded on first use rather than all at start: a learner who never
+// types should not carry fourteen decoded clips, and one who does only needs
+// the switch they chose.
 type keySwitch struct {
 	name  string
+	file  string
+	once  sync.Once
 	sound *audio.Sound
+}
+
+func (k *keySwitch) audio() *audio.Sound {
+	k.once.Do(func() {
+		data, err := keyFiles.ReadFile("keys/" + k.file)
+		if err != nil {
+			return
+		}
+		s, err := loadKey(data)
+		if err != nil {
+			return
+		}
+		k.sound = s
+	})
+	return k.sound
 }
 
 type kit struct {
@@ -77,19 +97,11 @@ func Start() {
 				{freq: 1046.5, at: .22, dur: .26, vol: .16},
 			}),
 		}
-		// Key switches, in the order the settings offer them. A file that
-		// fails to decode simply drops out, and the key falls silent rather
-		// than the app failing to open.
+		// Key switches, in the order the settings offer them. Decoding is
+		// lazy: a file that fails to load simply falls silent rather than
+		// the app failing to open, and unused recordings cost no memory.
 		for _, sw := range keySwitches {
-			data, err := keyFiles.ReadFile("keys/" + sw.file)
-			if err != nil {
-				continue
-			}
-			s, err := loadKey(data)
-			if err != nil {
-				continue
-			}
-			sounds.keys = append(sounds.keys, keySwitch{name: sw.name, sound: s})
+			sounds.keys = append(sounds.keys, keySwitch{name: sw.name, file: sw.file})
 		}
 	})
 	active = true
@@ -184,7 +196,7 @@ func Key() {
 		return
 	}
 	keySeq++
-	playKey(sounds.keys[keyIndex()].sound)
+	playKey(sounds.keys[keyIndex()].audio())
 }
 
 // Preview plays the chosen switch once, whether or not the page's own
@@ -195,7 +207,7 @@ func Preview() {
 		return
 	}
 	keySeq++
-	playKey(sounds.keys[keyIndex()].sound)
+	playKey(sounds.keys[keyIndex()].audio())
 }
 
 // keyIndex is the chosen switch, kept inside the recordings that decoded.

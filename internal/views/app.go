@@ -570,9 +570,12 @@ type App struct {
 	// it.
 	accentPop   bool
 	accentPopAt ui.Rect
-	// avatarPickOpen is the profile's avatar chooser, opened from the
-	// portrait or the 换头像 tag.
+	// avatarPickOpen is the profile's avatar chooser, opened only by
+	// tapping the portrait. avatarPickTab is its family tab (0 Doodle,
+	// 1 Ink) and avatarPickSex its symbol filter (0 all, 1 ♂, 2 ♀).
 	avatarPickOpen bool
+	avatarPickTab  int
+	avatarPickSex  int
 
 	// matchAt is when the last pair of a matching board was made. The
 	// board is held for a beat after it, so the four pairs are seen
@@ -1342,6 +1345,8 @@ func (a *App) releasePage() {
 	a.lookupOn = false
 	a.hoverKey, a.hoverSaid = "", ""
 	a.avatarPickOpen = false
+	a.avatarPickTab, a.avatarPickSex = 0, 0
+	trimAvatarCache("")
 	a.chipRun = nil
 	a.bankPress, a.bankActive = false, false
 	a.bankKey, a.bankDrop = -1, -1
@@ -1805,7 +1810,7 @@ func (a *App) avatarButton(c *ui.Context, tk design.Palette) {
 		})
 		if b.Clicked() {
 			if a.screen == ScreenProfile {
-				a.avatarPickOpen = !a.avatarPickOpen
+				a.toggleAvatarPicker()
 			} else {
 				a.openShared(ScreenProfile)
 			}
@@ -2610,6 +2615,27 @@ func (a *App) DebugAvatar(key string) {
 
 func (a *App) DebugAvatarPick() {
 	a.avatarPickOpen = true
+}
+
+// DebugAvatarTab picks the chooser's family tab and DebugAvatarSex its
+// symbol filter for a capture.
+func (a *App) DebugAvatarTab(style string) {
+	if style == styleInk {
+		a.avatarPickTab = 1
+	} else {
+		a.avatarPickTab = 0
+	}
+}
+
+func (a *App) DebugAvatarSex(sex string) {
+	switch sex {
+	case "m":
+		a.avatarPickSex = avatarSexMale
+	case "f":
+		a.avatarPickSex = avatarSexFemale
+	default:
+		a.avatarPickSex = avatarSexAll
+	}
 }
 
 // DebugReadingCurrent marks an article as the one being read, for a capture

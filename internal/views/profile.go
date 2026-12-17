@@ -44,6 +44,7 @@ func (a *App) identityCard(c *ui.Context, tk design.Palette) {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(16).Children(func() {
 			avatar := tap(c).Key("avatar-me").Size(52, 52).Radius(26).
 				Background(tk.Ink).Center().Shrink(0).Cursor(ui.CursorPointer)
+			avatar.Label("我的头像")
 			if svg := a.avatarFor(); svg != nil {
 				avatar.Background(tk.Well)
 				avatar.Children(func() {
@@ -56,7 +57,7 @@ func (a *App) identityCard(c *ui.Context, tk design.Palette) {
 			}
 			smallTip(c, tk, avatar, "换头像")
 			if avatar.Clicked() {
-				a.avatarPickOpen = !a.avatarPickOpen
+				a.toggleAvatarPicker()
 				c.Invalidate()
 			}
 
@@ -81,12 +82,6 @@ func (a *App) identityCard(c *ui.Context, tk design.Palette) {
 					design.SizeCaption, 500, tk.Muted)
 			})
 
-			if btn, clicked := tagButton(c, tk, "avatar-choose", "换头像", nil); clicked {
-				a.avatarPickOpen = !a.avatarPickOpen
-				c.Invalidate()
-			} else {
-				_ = btn
-			}
 			if a.Prog.Streak > 0 {
 				pill(c, tk, itoa(a.Prog.Streak)+" 天", lucide.Flame(), tk.Warm, tk.WarmTint)
 			}

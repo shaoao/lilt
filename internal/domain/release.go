@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.79"
+const Version = "0.1.80"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,19 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.80",
+		Date:    "2026-12-18",
+		Changes: []Change{
+			{"新功能", "头像库扩为两套风格、共 79 个内置头像：Doodle 增加 19 个至 39 个，并新开 Ink 栏收录 40 个墨线肖像；Doodle 栏排在最前，两栏各配风格说明与小预览图。"},
+			{"新功能", "每个头像右下角用小符号标出 ♂/♀，头像栏上方可按 全部 / ♂ / ♀ 筛选；点一下头像即可换上，面板内仍可切回默认字母。"},
+			{"优化", "换头像只点头像本身（顶部或我的页），去掉原本的「换头像」标签，页面上也不再显示提示，直接点头像即可。"},
+			{"优化", "切换应用面板的四个图标全部换成 Doodle 男性风格的手绘肖像，四张分别配色、尺寸保持小巧，且不与头像库里的可选头像重复。"},
+			{"修复", "「全部文章」不再把词间距撑大：收紧单词内边距与行高，与阅读全文保持同样紧凑的排版，是否开启朗读跟随都自然。"},
+			{"优化", "继续压低内存占用：头像选择面板关闭后释放已解析的非当前头像；按键音效改为按需解码，启动不再预解 14 段录音；内存中的音频数据缓存由 12 MB 收紧到 8 MB。启动峰值约 131 MB，静置驻留约 72–78 MB。"},
+			{"优化", "头像选择面板改为分段标签页 + 筛选胶囊 + 50px 头像圆贴：选中项有主题色圆环与对号，悬浮有柔和高亮，手绘主题下沿用描边卡片与陶土橙强调色。"},
+		},
+	},
 	{
 		Version: "0.1.79",
 		Date:    "2026-12-18",

@@ -43,7 +43,7 @@ const (
 	dataTTL      = 6 * time.Minute
 	ttsTTL       = 15 * time.Minute
 	translateTTL = 30 * time.Minute
-	dataLimit    = 12 << 20
+	dataLimit    = 8 << 20
 	lessonLimit  = 32
 	transLimit   = 800
 )

@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"lilt/internal/design"
 	"lilt/internal/listening"
 	"lilt/internal/speecher"
 )
@@ -382,6 +383,11 @@ func TestReadingFollowToggleDuringPlaybackKeepsWash(t *testing.T) {
 // without opening the card.
 func TestListenFullArticleHoverShowsAccentBlock(t *testing.T) {
 	setExtraCache(t)
+	// The page entrance moves the article for a moment on the wall clock,
+	// which would leave the pointer on where the word used to be.
+	wasStill := design.Still()
+	design.SetStill(true)
+	defer design.SetStill(wasStill)
 	for _, follow := range []bool{false, true} {
 		a, tt := newTestApp(t)
 		a.screen = ScreenListening
@@ -396,7 +402,9 @@ func TestListenFullArticleHoverShowsAccentBlock(t *testing.T) {
 			{At: 2 * time.Second, Text: "Second line here."},
 		}
 		a.listenDuration = 6 * time.Second
-		a.listenPos = 2500 * time.Millisecond
+		// Before the second line is reached, so with 朗读跟随 on it is not
+		// yet lit and only the hover can tint it.
+		a.listenPos = 500 * time.Millisecond
 		a.listenText = listenTextAll
 		a.listenTextShown = listenTextAll
 		a.Prog.Settings.Accent = "klein"
@@ -408,8 +416,8 @@ func TestListenFullArticleHoverShowsAccentBlock(t *testing.T) {
 		if !ok || r.W <= 0 || r.H <= 0 {
 			t.Fatalf("word not found: %+v", r)
 		}
-		x0, x1 := max(0, int(r.X-2)), int(r.X+r.W+2)
-		y0, y1 := max(0, int(r.Y-2)), int(r.Y+r.H+2)
+		x0, x1 := max(0, int(r.X-6)), int(r.X+r.W+6)
+		y0, y1 := max(0, int(r.Y-6)), int(r.Y+r.H+6)
 		accentPixels := func() int {
 			im := tt.Image()
 			b := im.Bounds()
@@ -483,5 +491,39 @@ func TestSpaceAfterWordsPanelClickDoesNotTogglePanel(t *testing.T) {
 	tt.Frame()
 	if !a.listenWordsOpen {
 		t.Fatal("Space pressed the words panel button again instead of staying on playback control")
+	}
+}
+
+// 全部文章 must sit at the reading passage's tight word spacing whether or
+// not 朗读跟随 is on: the highlight block is there when needed, not as an
+// airy gap between every pair of words.
+func TestListenFullArticleWordSpacingTight(t *testing.T) {
+	setExtraCache(t)
+	for _, follow := range []bool{false, true} {
+		a, tt := newTestApp(t)
+		a.screen = ScreenListening
+		a.listenView = 2
+		a.listenBook = listenBookOnline
+		a.listenLesson = 0
+		a.listenLoading = false
+		a.listenOnline = []speecher.ListeningLesson{{Slug: "clip", Level: "a1", Title: "Clip", Secs: 10}}
+		a.listenOnlineLoaded = true
+		a.listenLines = []listening.Line{{At: 0, Text: "Alpha bravo charlie delta."}}
+		a.listenDuration = 6 * time.Second
+		a.listenPos = 1200 * time.Millisecond
+		a.listenText = listenTextAll
+		a.listenTextShown = listenTextAll
+		a.Prog.Settings.ListenFollow = follow
+		tt.SetSize(1180, 1000)
+		tt.Frame()
+		r1, ok1 := tt.Find("Alpha")
+		r2, ok2 := tt.Find("bravo")
+		if !ok1 || !ok2 {
+			t.Fatalf("follow=%v: words not found", follow)
+		}
+		gap := r2.X - (r1.X + r1.W)
+		if gap > 6 {
+			t.Fatalf("follow=%v: gap between words is %.1fpx, want the reading passage's tight ~4.8px", follow, gap)
+		}
 	}
 }
