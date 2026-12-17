@@ -2,6 +2,8 @@ package views
 
 import (
 	"embed"
+	"math"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
@@ -221,44 +223,97 @@ func avatarImage(c *ui.Context, svg *ui.SVG, size float32) ui.Element {
 }
 
 // toggleAvatarPicker opens or closes the chooser under the profile portrait.
-func (a *App) toggleAvatarPicker() {
+func (a *App) toggleAvatarPicker(c *ui.Context) {
 	if a.avatarPickOpen {
-		a.closeAvatarPicker()
+		a.closeAvatarPicker(c)
 		return
 	}
 	a.avatarPickOpen = true
+	a.avatarPickClosing = false
+	a.avatarPickShownAt = c.Now()
 	a.avatarPickTab = 0
 	a.avatarPickSex = avatarSexAll
+	a.avatarPickLoading = false
+	a.avatarPickChoice = ""
+	a.avatarPickDrain = 0
 }
 
-func (a *App) closeAvatarPicker() {
+// closeAvatarPicker sends the chooser away along its entrance path. The
+// panel stays on the page for design.SheetExit while it retreats, then
+// avatarPicker clears its remaining state.
+func (a *App) closeAvatarPicker(c *ui.Context) {
+	if !a.avatarPickOpen {
+		return
+	}
 	a.avatarPickOpen = false
-	a.avatarPickTab = 0
-	a.avatarPickSex = avatarSexAll
-	trimAvatarCache(a.Prog.Settings.Avatar)
+	a.avatarPickClosing = true
+	a.avatarPickCloseAt = c.Now()
+	a.avatarPickLoading = false
+	a.avatarPickChoice = ""
 }
 
-// chooseAvatar applies one portrait right away and closes the chooser.
-func (a *App) chooseAvatar(key string) {
-	a.Prog.Settings.Avatar = key
-	a.avatarPickOpen = false
-	a.avatarPickTab = 0
-	a.avatarPickSex = avatarSexAll
-	trimAvatarCache(key)
+// pickAvatar starts the short load on a tapped portrait: its ring spins
+// while the choice is applied, then the chooser retreats.
+func (a *App) pickAvatar(c *ui.Context, key string) {
+	if a.avatarPickLoading || a.avatarPickClosing {
+		return
+	}
+	a.avatarPickLoading = true
+	a.avatarPickChoice = key
+	a.avatarPickAt = c.Now()
+}
+
+// commitAvatarPick saves the chosen portrait and closes the chooser.
+func (a *App) commitAvatarPick(c *ui.Context) {
+	a.Prog.Settings.Avatar = a.avatarPickChoice
 	a.save()
+	a.closeAvatarPicker(c)
 }
 
 const (
 	avatarSexAll    = 0
 	avatarSexMale   = 1
 	avatarSexFemale = 2
+
+	// avatarPickLoad is how long a tap shows its loading ring before the
+	// portrait lands: long enough to read as work, short enough not to
+	// feel like a wait.
+	avatarPickLoad = 420 * time.Millisecond
+	// avatarPickDrain is how many frames the profile keeps drawing after
+	// the chooser has gone, enough for the toolkit to forget the portrait
+	// bitmaps the open grid cached (it drops those unused for 30 frames).
+	avatarPickDrain = 36
 )
 
 // avatarPicker is the chooser on 我的: two style tabs (Doodle first, Ink
-// second), a small gender filter written only with the symbols, and a grid
-// of faces. Every face carries its gender mark, and the chosen one a ring
-// and a tick.
+// second), a gender filter written only with the symbols, and a grid of
+// faces. 收起 sits at the right end of the filter row; every face carries
+// its gender mark, the chosen one a ring and a tick, and the one being
+// applied a spinning ring until it lands. Both tabs and filters re-enter
+// the grid with a short slide.
 func (a *App) avatarPicker(c *ui.Context, tk design.Palette) {
+	if !a.avatarPickOpen && !a.avatarPickClosing {
+		return
+	}
+	now := c.Now()
+	if a.avatarPickClosing {
+		if now.Sub(a.avatarPickCloseAt) >= design.SheetExit {
+			a.avatarPickClosing = false
+			a.avatarPickTab, a.avatarPickSex = 0, avatarSexAll
+			a.avatarPickDrain = avatarPickDrain
+			trimAvatarCache(a.Prog.Settings.Avatar)
+			return
+		}
+		c.After(time.Until(a.avatarPickCloseAt.Add(design.SheetExit)))
+	} else if a.avatarPickLoading {
+		if now.Sub(a.avatarPickAt) >= avatarPickLoad {
+			a.commitAvatarPick(c)
+		} else {
+			c.After(time.Until(a.avatarPickAt.Add(avatarPickLoad)))
+			c.Invalidate()
+		}
+	}
+	closing := a.avatarPickClosing
 	style := a.avatarPickTab
 	if style != 1 {
 		style = 0
@@ -267,25 +322,15 @@ func (a *App) avatarPicker(c *ui.Context, tk design.Palette) {
 	if tk.Sketch {
 		panel = skFrame(panel, tk, 14)
 	}
+	if closing {
+		panel.PassThrough()
+		if !design.Still() {
+			panel.AnimatePose(design.CardPose, ui.Animation{Duration: design.SheetExit, Ease: ui.EaseOut})
+		}
+	} else {
+		design.Enter(c, panel, "avatar-picker", ui.Pose{Y: -6, Scale: 0.985, Fade: 1}, design.Settle)
+	}
 	panel.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Icon(c, lucide.UserRound()).FontSize(15).TextColor(tk.Muted)
-			text(c, "选择头像", 14, 600, tk.Text)
-			ui.Spacer(c).Grow(1)
-			closeB := tap(c).Key("avatar-pick-close").Height(24).PaddingX(8).Radius(7).
-				Center().Cursor(ui.CursorPointer)
-			if closeB.Hovered() {
-				closeB.Background(tk.Raised)
-			}
-			closeB.Children(func() {
-				text(c, "收起", design.SizeMicro, 500, tk.Muted)
-			})
-			if closeB.Clicked() {
-				a.closeAvatarPicker()
-				c.Invalidate()
-			}
-		})
-
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			track := ui.Row(c).Padding(3).Radius(12).Background(tk.Surface).
 				Border(1, tk.Border).Gap(2)
@@ -302,7 +347,7 @@ func (a *App) avatarPicker(c *ui.Context, tk design.Palette) {
 					bg := ui.Transparent
 					if sel {
 						bg = withAlpha(tk.Accent, 0.16)
-					} else if b.Hovered() {
+					} else if b.Hovered() && !closing {
 						bg = tk.Surface
 					}
 					b.Background(b.AnimateColor("bg", bg, design.Cross))
@@ -313,12 +358,24 @@ func (a *App) avatarPicker(c *ui.Context, tk design.Palette) {
 						}
 						text(c, g, 12, weight, fg)
 					})
-					if b.Clicked() && !sel {
+					if b.Clicked() && !sel && !closing && !a.avatarPickLoading {
 						a.avatarPickSex = i
 						c.Invalidate()
 					}
 				}
 			})
+			closeB := tap(c).Key("avatar-pick-close").Height(26).PaddingX(9).Radius(13).
+				Center().Cursor(ui.CursorPointer)
+			if closeB.Hovered() && !closing {
+				closeB.Background(tk.Surface)
+			}
+			closeB.Children(func() {
+				text(c, "收起", design.SizeMicro, 500, tk.Muted)
+			})
+			if closeB.Clicked() && !closing {
+				a.closeAvatarPicker(c)
+				c.Invalidate()
+			}
 		})
 
 		desc := "Doodle · " + itoa(len(doodleAvatars)) + " 个手绘涂鸦：奶油底色、软线稿与小道具"
@@ -327,7 +384,9 @@ func (a *App) avatarPicker(c *ui.Context, tk design.Palette) {
 		}
 		text(c, desc, 11, 400, tk.Faint)
 
-		ui.Row(c).FillWidth().Wrap().Gap(10).Children(func() {
+		grid := ui.Row(c).Key("avatar-grid:" + itoa(style) + ":" + itoa(a.avatarPickSex)).
+			FillWidth().Wrap().Gap(10)
+		grid.Children(func() {
 			if style == 0 && a.avatarPickSex == avatarSexAll {
 				a.avatarDefaultTile(c, tk)
 			}
@@ -345,6 +404,13 @@ func (a *App) avatarPicker(c *ui.Context, tk design.Palette) {
 				a.avatarChoiceTile(c, tk, o)
 			}
 		})
+		if !closing {
+			from := ui.Pose{X: -8, Y: 6, Scale: 0.99, Fade: 1}
+			if style == 1 {
+				from.X = 8
+			}
+			design.Enter(c, grid, "avatar-grid", from, design.Settle)
+		}
 	})
 }
 
@@ -357,7 +423,7 @@ func (a *App) avatarStyleTab(c *ui.Context, tk design.Palette, tab int, label, s
 	bg := ui.Transparent
 	if sel {
 		bg = tk.Accent
-	} else if b.Hovered() {
+	} else if b.Hovered() && !a.avatarPickClosing {
 		bg = tk.Raised
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
@@ -377,7 +443,7 @@ func (a *App) avatarStyleTab(c *ui.Context, tk design.Palette, tab int, label, s
 		}
 		text(c, itoa(count), 10, 600, fg).Opacity(0.66)
 	})
-	if b.Clicked() && !sel {
+	if b.Clicked() && !sel && !a.avatarPickClosing && !a.avatarPickLoading {
 		a.avatarPickTab = tab
 		c.Invalidate()
 	}
@@ -385,22 +451,25 @@ func (a *App) avatarStyleTab(c *ui.Context, tk design.Palette, tab int, label, s
 
 // avatarTile builds one round tile on 我的: a soft disc at rest, lifted under
 // the pointer, ringed and ticked when chosen. glyph, when set, is the small
-// gender mark at its lower right; the empty key is the default monogram.
+// gender mark at its lower right; the empty key is the default monogram. A
+// tile whose portrait is being applied shows a spinning ring in its place.
 func (a *App) avatarTile(c *ui.Context, tk design.Palette, key, label, glyph string, sel bool, pick func()) ui.Element {
+	loading := a.avatarPickLoading && a.avatarPickChoice == key && !a.avatarPickClosing
+	locked := a.avatarPickLoading || a.avatarPickClosing
 	outer := ui.Box(c).Size(54, 54).Shrink(0)
 	outer.Children(func() {
 		tile := tap(c).Key("avatar-pick:"+key).Size(54, 54).Radius(27).Center().Cursor(ui.CursorPointer)
 		bg := tk.Surface
-		if sel {
+		if sel || loading {
 			bg = withAlpha(tk.Accent, 0.12)
-		} else if tile.Hovered() {
+		} else if tile.Hovered() && !locked {
 			bg = tk.Raised
 		}
 		tile.Background(tile.AnimateColor("avatar-bg", bg, design.Cross))
 		ring := ui.Transparent
-		if sel {
+		if sel || loading {
 			ring = tk.Accent
-		} else if tile.Hovered() {
+		} else if tile.Hovered() && !locked {
 			ring = withAlpha(tk.Accent, 0.45)
 		}
 		tile.Border(2, ring)
@@ -415,10 +484,16 @@ func (a *App) avatarTile(c *ui.Context, tk design.Palette, key, label, glyph str
 		} else if svg := avatarByKey(key); svg != nil {
 			tile.Children(func() { avatarImage(c, svg, 46) })
 		}
-		if sel {
+		if sel && !loading {
 			ui.Box(c).Size(17, 17).Radius(9).Absolute().Left(0).Top(0).Center().
 				Background(tk.Accent).Children(func() {
 				ui.Icon(c, lucide.Check()).FontSize(10).TextColor(tk.AccentText)
+			})
+		}
+		if loading {
+			spin := float32(math.Mod(c.Now().Sub(a.avatarPickAt).Seconds()*300, 360))
+			ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().Children(func() {
+				ui.Icon(c, lucide.LoaderCircle()).FontSize(28).TextColor(tk.Accent).Rotate(spin)
 			})
 		}
 		if glyph != "" {
@@ -427,7 +502,7 @@ func (a *App) avatarTile(c *ui.Context, tk design.Palette, key, label, glyph str
 				text(c, glyph, 10, 700, tk.Muted)
 			})
 		}
-		if tile.Clicked() {
+		if tile.Clicked() && !locked {
 			pick()
 			c.Invalidate()
 		}
@@ -441,13 +516,13 @@ func (a *App) avatarChoiceTile(c *ui.Context, tk design.Palette, o avatarOption)
 		glyph = "♀"
 	}
 	a.avatarTile(c, tk, o.Key, o.Name, glyph, a.Prog.Settings.Avatar == o.Key, func() {
-		a.chooseAvatar(o.Key)
+		a.pickAvatar(c, o.Key)
 	})
 }
 
 // avatarDefaultTile is the monogram choice: the name's first letter on ink.
 func (a *App) avatarDefaultTile(c *ui.Context, tk design.Palette) {
 	a.avatarTile(c, tk, "", "默认字母", "", a.Prog.Settings.Avatar == "", func() {
-		a.chooseAvatar("")
+		a.pickAvatar(c, "")
 	})
 }

@@ -573,9 +573,25 @@ type App struct {
 	// avatarPickOpen is the profile's avatar chooser, opened only by
 	// tapping the portrait. avatarPickTab is its family tab (0 Doodle,
 	// 1 Ink) and avatarPickSex its symbol filter (0 all, 1 ♂, 2 ♀).
-	avatarPickOpen bool
-	avatarPickTab  int
-	avatarPickSex  int
+	// avatarPickClosing keeps the panel drawn while it retreats, and
+	// avatarPickLoading spins the tapped face's ring for avatarPickLoad
+	// before avatarPickChoice lands. avatarPickDrain counts the frames the
+	// profile keeps drawing after the panel goes, so the toolkit forgets
+	// the portrait bitmaps.
+	avatarPickOpen    bool
+	avatarPickTab     int
+	avatarPickSex     int
+	avatarPickClosing bool
+	avatarPickShownAt time.Time
+	avatarPickCloseAt time.Time
+	avatarPickLoading bool
+	avatarPickChoice  string
+	avatarPickAt      time.Time
+	avatarPickDrain   int
+
+	// viewNano is the wall time of the last View, read by the idle
+	// housekeeper to return freed pages when nothing is moving.
+	viewNano atomic.Int64
 
 	// matchAt is when the last pair of a matching board was made. The
 	// board is held for a beat after it, so the four pairs are seen
@@ -1247,6 +1263,11 @@ func (a *App) View(c *ui.Context) {
 	a.imeWanted = false
 	defer a.restoreInputMethod()
 	a.frameAt = time.Now()
+	a.viewNano.Store(a.frameAt.UnixNano())
+	if a.avatarPickDrain > 0 && !a.avatarPickOpen && !a.avatarPickClosing {
+		a.avatarPickDrain--
+		c.Invalidate()
+	}
 	sfx.SetEnabled(a.Prog.Settings.Sound)
 	sfx.SetKeyEnabled(a.Prog.Settings.TypingKeyOn())
 	sfx.SetKeyChoice(a.Prog.Settings.TypingKey)
@@ -1344,8 +1365,9 @@ func (a *App) releasePage() {
 	a.wordsKey = ""
 	a.lookupOn = false
 	a.hoverKey, a.hoverSaid = "", ""
-	a.avatarPickOpen = false
+	a.avatarPickOpen, a.avatarPickClosing = false, false
 	a.avatarPickTab, a.avatarPickSex = 0, 0
+	a.avatarPickLoading, a.avatarPickChoice, a.avatarPickDrain = false, "", 0
 	trimAvatarCache("")
 	a.chipRun = nil
 	a.bankPress, a.bankActive = false, false
@@ -1810,7 +1832,7 @@ func (a *App) avatarButton(c *ui.Context, tk design.Palette) {
 		})
 		if b.Clicked() {
 			if a.screen == ScreenProfile {
-				a.toggleAvatarPicker()
+				a.toggleAvatarPicker(c)
 			} else {
 				a.openShared(ScreenProfile)
 			}
@@ -2615,6 +2637,10 @@ func (a *App) DebugAvatar(key string) {
 
 func (a *App) DebugAvatarPick() {
 	a.avatarPickOpen = true
+	a.avatarPickClosing = false
+	a.avatarPickLoading = false
+	a.avatarPickShownAt = time.Now()
+	a.avatarPickDrain = 0
 }
 
 // DebugAvatarTab picks the chooser's family tab and DebugAvatarSex its
@@ -2935,4 +2961,20 @@ func (a *App) DebugKnowEverything() {
 		}
 	}
 	a.Prog.Touch()
+}
+
+// IdleFor is how long since the window last built a frame, for the idle
+// housekeeper in main.
+func (a *App) IdleFor() time.Duration {
+	ns := a.viewNano.Load()
+	if ns == 0 {
+		return 0
+	}
+	return time.Since(time.Unix(0, ns))
+}
+
+// ViewStamp is the time the window last drew, as a Unix nanosecond count:
+// a housekeeper compares it to skip trimming a window that is already still.
+func (a *App) ViewStamp() int64 {
+	return a.viewNano.Load()
 }

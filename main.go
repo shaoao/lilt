@@ -30,7 +30,23 @@ import (
 	"lilt/internal/views"
 )
 
+// Memory discipline: Lilt is a quiet study app, so its heap is kept small
+// between pages rather than left to drift up to twice what the last page
+// touched. The limit is the ceiling Go's collector works under, the percent
+// leaves ordinary frames room to allocate without collecting every frame,
+// and the idle housekeeper below returns what a page leaves behind.
+const (
+	gcPercent   = 100
+	memoryLimit = 64 << 20
+	// housekeepEvery is how often the idle housekeeper looks; idleAfter is
+	// how still the window must have been for it to hand pages back.
+	housekeepEvery = 2 * time.Second
+	idleAfter      = 1500 * time.Millisecond
+)
+
 func main() {
+	rdebug.SetGCPercent(gcPercent)
+	rdebug.SetMemoryLimit(memoryLimit)
 	mygo.App.SetName("Lilt")
 
 	// The shelf reads two folders: the books compiled into the program and
@@ -100,13 +116,23 @@ func main() {
 	// and its GPU surfaces are the startup's peak, and the page's decode
 	// should not pile onto it.
 	time.AfterFunc(2500*time.Millisecond, app.PrewarmOnline)
-	// Once the first frame and the catalogue fetch have settled, hand the
-	// transient pages they touched back to the system: the app is meant to
-	// sit at a modest footprint while it idles on the home page.
-	time.AfterFunc(5*time.Second, func() {
-		runtime.GC()
-		rdebug.FreeOSMemory()
-	})
+	// The window is mostly still: a page is drawn, read, and drawn again
+	// only when something changes. Once it has been still for a moment,
+	// hand the transient pages back to the system, so an app sitting on
+	// the home page keeps a modest footprint instead of the peak of the
+	// busiest page it has shown.
+	go func() {
+		tick := time.NewTicker(housekeepEvery)
+		var trimmed int64
+		for range tick.C {
+			stamp := app.ViewStamp()
+			if stamp != 0 && stamp != trimmed && app.IdleFor() >= idleAfter {
+				trimmed = stamp
+				runtime.GC()
+				rdebug.FreeOSMemory()
+			}
+		}
+	}()
 	sfx.Start()
 
 	mygo.App.OnQuit(func() {

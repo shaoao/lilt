@@ -57,7 +57,7 @@ func (a *App) identityCard(c *ui.Context, tk design.Palette) {
 			}
 			smallTip(c, tk, avatar, "换头像")
 			if avatar.Clicked() {
-				a.toggleAvatarPicker()
+				a.toggleAvatarPicker(c)
 				c.Invalidate()
 			}
 
@@ -86,7 +86,7 @@ func (a *App) identityCard(c *ui.Context, tk design.Palette) {
 				pill(c, tk, itoa(a.Prog.Streak)+" 天", lucide.Flame(), tk.Warm, tk.WarmTint)
 			}
 		})
-		if a.avatarPickOpen {
+		if a.avatarPickOpen || a.avatarPickClosing {
 			a.avatarPicker(c, tk)
 		}
 

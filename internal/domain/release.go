@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.80"
+const Version = "0.1.81"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,16 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.81",
+		Date:    "2026-12-18",
+		Changes: []Change{
+			{"优化", "重做手绘主题的铅笔描边绘制：小描边走缓存遮罩复用，长描边按短段交给 GPU 实心线段绘制，避免卡片大小或整页宽的描边把遮罩图集撑到 16 MB；手绘首页与统计页保持 60 帧流畅。"},
+			{"优化", "课程索引与各书课程列表共用同一份课程值表，不再重复复制上千节课；空闲时回收 Go 堆与页面临时内存，首页静置约 80–105 MB，其他页面约 125–135 MB（主要为 Metal 纹理驻留），开窗首帧瞬时峰值约 200 MB。"},
+			{"优化", "头像选择面板点击头像后先显示旋转加载环，落定后才换上新头像；切换 Doodle / Ink 或性别筛选时头像网格带方向滑入过渡。"},
+			{"优化", "头像选择面板删掉多余的「选择头像」标题，把「收起」移到全部 / ♂ / ♀ 筛选右侧，并补上收起时的过渡动画。"},
+		},
+	},
 	{
 		Version: "0.1.80",
 		Date:    "2026-12-18",

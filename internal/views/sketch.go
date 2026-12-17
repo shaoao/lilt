@@ -148,17 +148,21 @@ func skWobbleRect(r ui.Rect, rad, amp, seed float32) *ui.Path {
 	if r.W < 1 || r.H < 1 {
 		return &ui.Path{}
 	}
-	pts := skWobblePts(r.W, r.H, rad, amp, seed)
-	p := skPointsPath(pts, r.X, r.Y, true)
-	return p.Close()
+	return skPointsPath(skWobblePts(r.W, r.H, rad, amp, seed), r.X, r.Y, true)
 }
 
-// skOpaque keeps a pencil line translucent, the way the hand-drawn theme
-// paints it: the ink shows through the paper instead of sitting on it as a
-// flat colour. The base is unused here; the signature is kept so every
-// caller stays a one-line change.
-func skOpaque(_ ui.Color, col ui.Color, a float32) ui.Color {
-	return withAlpha(col, a)
+// skOpaque keeps a pencil line translucent as it looks over its paper, the
+// way the hand-drawn theme paints it: the ink shows through the page instead
+// of sitting on it as a flat colour. The blend is worked out against the
+// base here and returned opaque, so the line can draw without a coverage
+// mask on the GPU: a translucent stroke of a card-sized loop would fill the
+// glyph atlas with a mask the size of every card it crosses.
+func skOpaque(base ui.Color, col ui.Color, a float32) ui.Color {
+	a = max(0, min(a, 1))
+	mix := func(b, c uint8) uint8 {
+		return uint8(math.Round(float64(b)*(1-float64(a)) + float64(c)*float64(a)))
+	}
+	return ui.RGB(mix(base.R, col.R), mix(base.G, col.G), mix(base.B, col.B))
 }
 
 // skSolid passes a pencil colour through unchanged, translucent as drawn.
@@ -166,17 +170,67 @@ func skSolid(col ui.Color) ui.Color {
 	return col
 }
 
-// skPolyline strokes cached wobble points offset by (ox, oy). Closed
-// loops repeat their first point so the pencil line closes.
+// skLineMaskArea is the largest stroke, in square DIPs, drawn as a cached
+// coverage mask. Small shapes — a chip edge, a day square, a ring — pack
+// into a few pixels of the mask atlas each and reuse their cached mask on
+// every frame, drawn as one glyph. Larger strokes would put a bitmap the
+// size of the shape into the atlas, so they are drawn segment by segment
+// in short runs through StrokePolyline instead: the runs stay on the GPU
+// path, and a fading frame only ever masks a thin strip of each run.
+const skLineMaskArea = 4000
+
+// skLineMaskSide caps either side of a mask, in DIPs.
+const skLineMaskSide = 240
+
+// skStrokeRun is how many points share one StrokePolyline call for a large
+// stroke; consecutive runs meet at an end point, so the line stays whole.
+const skStrokeRun = 9
+
+// skPolyline strokes cached wobble points offset by (ox, oy). Closed loops
+// repeat their first point so the pencil line closes.
 func skPolyline(p *ui.Painter, pts []float32, ox, oy, width float32, col ui.Color, closed bool) {
-	if len(pts)/2 < 2 || width <= 0 {
+	n := len(pts) / 2
+	if n < 2 || width <= 0 {
 		return
 	}
-	path := skPointsPath(pts, ox, oy, closed)
-	if closed {
-		path.Close()
+	if col.A == 255 {
+		minX, minY := pts[0], pts[1]
+		maxX, maxY := minX, minY
+		for i := 2; i < len(pts); i += 2 {
+			minX, maxX = min(minX, pts[i]), max(maxX, pts[i])
+			minY, maxY = min(minY, pts[i+1]), max(maxY, pts[i+1])
+		}
+		bw, bh := maxX-minX+width, maxY-minY+width
+		// A mask is bounded on each side too: a long thin rule running
+		// across the window would otherwise need an atlas wider than the
+		// largest one, for a strip only a few pixels tall.
+		if bw > skLineMaskSide || bh > skLineMaskSide || bw*bh > skLineMaskArea {
+			// Draw in short runs rather than one closed loop: on the GPU
+			// the runs are the same rounded segments, while a fading page
+			// (when a run falls back to a mask) only ever masks a thin
+			// strip, never the large empty middle of the loop's bounds.
+			var buf [skStrokeRun][2]float32
+			m := n
+			if closed {
+				m++
+			}
+			for start := 0; start < m-1; {
+				k := 0
+				for k < skStrokeRun && start+k < m {
+					q := (start + k) % n
+					buf[k] = [2]float32{pts[q*2] + ox, pts[q*2+1] + oy}
+					k++
+				}
+				if k < 2 {
+					break
+				}
+				p.StrokePolyline(buf[:k], width, col)
+				start += k - 1
+			}
+			return
+		}
 	}
-	p.StrokePath(path, width, col)
+	p.StrokePath(skPointsPath(pts, ox, oy, closed), width, col)
 }
 
 // skWobbleStroke strokes a wobbling rounded rectangle with skPolyline.
@@ -364,6 +418,27 @@ func skStrokeOutline(p *ui.Painter, r ui.Rect, rad float32, col ui.Color, width,
 func skOutline(e ui.Element, rad float32, col ui.Color, width, seed float32) {
 	e.Draw(func(p *ui.Painter, r ui.Rect) {
 		skStrokeOutline(p, r, rad, col, width, seed)
+	})
+}
+
+// skStrokeOutlineOn paints the double pencil line blended against the fill
+// already on the control, so both passes are opaque and draw as GPU
+// segments instead of filling the mask atlas with a card-sized bitmap.
+func skStrokeOutlineOn(p *ui.Painter, r ui.Rect, rad float32, base, col ui.Color, a, width, seed float32) {
+	if r.W < 5 || r.H < 5 {
+		return
+	}
+	rr := ui.Rect{X: r.X + 1.4, Y: r.Y + 1.4, W: r.W - 2.8, H: r.H - 2.8}
+	br := max(rad-1.2, 2)
+	skWobbleStroke(p, rr, br, 1.0, seed, width, skOpaque(base, col, a))
+	skWobbleStroke(p, rr, br+1, 1.45, seed+7.9, width*0.52, skOpaque(base, col, a*0.40))
+}
+
+// skOutlineOn is skOutline for a control whose fill colour is known: the
+// pencil is blended against it and drawn opaque, without masks.
+func skOutlineOn(e ui.Element, rad float32, base, col ui.Color, a, width, seed float32) {
+	e.Draw(func(p *ui.Painter, r ui.Rect) {
+		skStrokeOutlineOn(p, r, rad, base, col, a, width, seed)
 	})
 }
 

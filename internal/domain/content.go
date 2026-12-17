@@ -172,14 +172,12 @@ var (
 	poolsByLevel [7][]uint16
 	poolsByPOS   [7]map[string][]uint16
 
-	Units         []Unit
-	dicts         []Dict
-	allLessons    []*Lesson
-	byLesson      = map[string]*Lesson{}
-	lessonsByBook = map[string][]*Lesson{}
-	// The value views are what callers read: a lesson copied out of the
-	// slice the course actually holds. They cost a few hundred kilobytes
-	// and keep every page on the same plain []Lesson it already walked.
+	Units    []Unit
+	dicts    []Dict
+	byLesson = map[string]*Lesson{}
+	// The value views are what callers read. Every lesson is copied once
+	// into allLessonsVals, and each book's list is a sub-slice of that
+	// one table rather than a second copy of its lessons.
 	allLessonsVals    []Lesson
 	lessonsByBookVals = map[string][]Lesson{}
 	allWordIdx        []uint16
@@ -417,8 +415,8 @@ func load() {
 	bookIDs, bookIndex = nil, map[string]int{}
 	bookList, bookIDCache = map[string][]uint16{}, map[string][]string{}
 	poolsByLevel, poolsByPOS = [7][]uint16{}, [7]map[string][]uint16{}
-	Units, dicts, allLessons = nil, nil, nil
-	byLesson, lessonsByBook = map[string]*Lesson{}, map[string][]*Lesson{}
+	Units, dicts = nil, nil
+	byLesson = map[string]*Lesson{}
 	allLessonsVals, lessonsByBookVals = nil, map[string][]Lesson{}
 	allWordIdx = nil
 	bookBytes = map[string]int{}
@@ -643,29 +641,30 @@ func joinWords(list []string, n int) string {
 }
 
 func fillLessonIndex() {
-	allLessons = allLessons[:0]
+	// One value table in path order; a book's lessons sit next to each
+	// other there because the course is built one book after another, so
+	// each book's list is a sub-slice of this table, not a copy.
+	allLessonsVals = allLessonsVals[:0]
+	ranges := make(map[string][2]int, len(dicts))
 	for u := range Units {
 		unit := &Units[u]
+		r := ranges[unit.Book]
+		if _, ok := ranges[unit.Book]; !ok {
+			r[0] = len(allLessonsVals)
+		}
 		for l := range unit.Lessons {
 			lesson := &unit.Lessons[l]
 			lesson.Unit = unit.Index
 			lesson.Level = unit.Level
 			byLesson[lesson.ID] = lesson
-			lessonsByBook[unit.Book] = append(lessonsByBook[unit.Book], lesson)
-			allLessons = append(allLessons, lesson)
+			allLessonsVals = append(allLessonsVals, *lesson)
 		}
+		r[1] = len(allLessonsVals)
+		ranges[unit.Book] = r
 	}
-	allLessonsVals = make([]Lesson, len(allLessons))
-	for i, l := range allLessons {
-		allLessonsVals[i] = *l
-	}
-	lessonsByBookVals = make(map[string][]Lesson, len(lessonsByBook))
-	for book, ls := range lessonsByBook {
-		vals := make([]Lesson, len(ls))
-		for i, l := range ls {
-			vals[i] = *l
-		}
-		lessonsByBookVals[book] = vals
+	lessonsByBookVals = make(map[string][]Lesson, len(ranges))
+	for book, r := range ranges {
+		lessonsByBookVals[book] = allLessonsVals[r[0]:r[1]:r[1]]
 	}
 }
 
@@ -791,7 +790,7 @@ func LessonsIn(book string) []Lesson { return lessonsByBookVals[book] }
 func WordCount() int { return len(words) }
 
 // TotalLessons is how many sittings every book adds up to.
-func TotalLessons() int { return len(allLessons) }
+func TotalLessons() int { return len(allLessonsVals) }
 
 // BookWordsPreview returns the first n words of a book, which is what a
 // learner wants to see before choosing it: what the words actually look like.
@@ -947,7 +946,7 @@ func AllLessons() []Lesson { return allLessonsVals }
 
 // LessonIndex is the lesson's place along the whole path, from zero.
 func LessonIndex(id string) int {
-	for i, l := range allLessons {
+	for i, l := range allLessonsVals {
 		if l.ID == id {
 			return i
 		}
@@ -961,13 +960,13 @@ func NextLesson(id string) (Lesson, bool) {
 	// shelf instead would step from the last lesson of 中考 into the first
 	// of 高考, which is a different course and not what "next" means.
 	for _, d := range dicts {
-		ls := lessonsByBook[d.ID]
+		ls := lessonsByBookVals[d.ID]
 		for i, l := range ls {
 			if l.ID != id {
 				continue
 			}
 			if i+1 < len(ls) {
-				return *ls[i+1], true
+				return ls[i+1], true
 			}
 			return Lesson{}, false
 		}

@@ -2,6 +2,9 @@ package views
 
 import (
 	"testing"
+	"time"
+
+	"lilt/internal/design"
 )
 
 // The picker holds two clearly different families: 39 Doodle portraits
@@ -116,20 +119,33 @@ func TestAvatarPickerFlows(t *testing.T) {
 	if a.avatarPickTab != 0 {
 		t.Fatalf("chooser opened on tab %d, want Doodle first", a.avatarPickTab)
 	}
-	for _, want := range []string{"选择头像", "Doodle", "Ink", "Doodle · 39", "全部", "♂", "♀"} {
+	for _, want := range []string{"Doodle", "Ink", "Doodle · 39", "全部", "♂", "♀", "收起"} {
 		if !tt.HasText(want) {
 			t.Fatalf("chooser missing %q; texts=%v", want, tt.Texts())
 		}
 	}
-	// Pick the first Taylor in the Doodle tab (the masculine cut).
+	if tt.HasText("选择头像") {
+		t.Fatal("the chooser title should not be shown")
+	}
+	// Pick the first Taylor in the Doodle tab (the masculine cut). The tap
+	// starts a short loading ring before the portrait lands and the
+	// chooser retreats.
+	settle := func() {
+		tt.Advance(avatarPickLoad + design.SheetExit + 40*time.Millisecond)
+		tt.Frame()
+	}
 	if err := tt.Click("Taylor"); err != nil {
 		t.Fatalf("click a doodle portrait: %v", err)
 	}
 	tt.Frame()
+	if !a.avatarPickLoading || a.Prog.Settings.Avatar == "doodle-taylor-m" {
+		t.Fatal("the tapped portrait did not show its loading ring first")
+	}
+	settle()
 	if a.Prog.Settings.Avatar != "doodle-taylor-m" {
 		t.Fatalf("picked %q, want doodle-taylor-m", a.Prog.Settings.Avatar)
 	}
-	if a.avatarPickOpen {
+	if a.avatarPickOpen || a.avatarPickClosing {
 		t.Fatal("choosing a portrait left the chooser open")
 	}
 	// Reopen, switch to Ink, filter to ♀, and pick a face: the male cut of
@@ -159,10 +175,14 @@ func TestAvatarPickerFlows(t *testing.T) {
 		t.Fatalf("click an ink portrait: %v", err)
 	}
 	tt.Frame()
+	if !a.avatarPickLoading {
+		t.Fatal("clicking an ink portrait did not start its loading ring")
+	}
+	settle()
 	if a.Prog.Settings.Avatar != "ink-taylor-f" {
 		t.Fatalf("picked %q from the ♀ ink filter, want ink-taylor-f", a.Prog.Settings.Avatar)
 	}
-	if a.avatarPickOpen || a.avatarPickTab != 0 || a.avatarPickSex != avatarSexAll {
+	if a.avatarPickOpen || a.avatarPickClosing || a.avatarPickTab != 0 || a.avatarPickSex != avatarSexAll {
 		t.Fatal("choosing a portrait did not reset and close the chooser")
 	}
 
@@ -176,7 +196,12 @@ func TestAvatarPickerFlows(t *testing.T) {
 		t.Fatalf("click 收起: %v", err)
 	}
 	tt.Frame()
-	if a.avatarPickOpen || a.Prog.Settings.Avatar != before {
+	if a.avatarPickOpen || !a.avatarPickClosing || a.Prog.Settings.Avatar != before {
+		t.Fatal("收起 did not start the chooser's retreat cleanly")
+	}
+	tt.Advance(design.SheetExit + 30*time.Millisecond)
+	tt.Frame()
+	if a.avatarPickOpen || a.avatarPickClosing || a.Prog.Settings.Avatar != before {
 		t.Fatal("收起 did not close the chooser cleanly")
 	}
 
@@ -189,6 +214,7 @@ func TestAvatarPickerFlows(t *testing.T) {
 		t.Fatalf("click default tile: %v", err)
 	}
 	tt.Frame()
+	settle()
 	if a.Prog.Settings.Avatar != "" {
 		t.Fatalf("default tile set avatar %q, want empty", a.Prog.Settings.Avatar)
 	}
