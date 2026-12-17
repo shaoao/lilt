@@ -1215,7 +1215,16 @@ func (a *App) listenOpenImported(idx int, pos time.Duration) {
 			a.deliverListen(listenLoaded{gen: gen, err: "音频读不出来：" + err.Error()})
 			return
 		}
-		a.deliverListen(listenLoaded{gen: gen, player: p, duration: p.Duration()})
+		dur := p.Duration()
+		a.deliverListen(listenLoaded{gen: gen, player: p, duration: dur})
+		// The article's speech is synthesised sentence by sentence into one
+		// file, so the gaps between sentences are what tell the timed lines
+		// where each sentence begins and ends.
+		var env []float32
+		if raw, rerr := os.ReadFile(path); rerr == nil {
+			env = speechEnvelope(raw)
+		}
+		tl := buildFollowTimeline(imp.Sentences, env, dur)
 
 		// The English article is already in hand, so its subtitles go up
 		// before any translation work. Saved Chinese comes with them; the
@@ -1231,10 +1240,14 @@ func (a *App) listenOpenImported(idx int, pos time.Duration) {
 				}
 				lines[i] = listening.Line{Text: s, Chinese: lineZh}
 			}
-			alignListenLines(lines, p.Duration())
+			if tl != nil {
+				applyTimelineAt(lines, tl)
+			} else {
+				alignListenLines(lines, dur)
+			}
 			return lines
 		}
-		a.deliverListen(listenLoaded{gen: gen, lines: makeLines(), textDone: true})
+		a.deliverListen(listenLoaded{gen: gen, lines: makeLines(), follow: tl, textDone: true})
 		need := false
 		for i := range zh {
 			if strings.TrimSpace(zh[i]) == "" {
@@ -1257,7 +1270,7 @@ func (a *App) listenOpenImported(idx int, pos time.Duration) {
 				}
 				_, _ = listening.SaveImportTranslations(imp.ID, zh)
 				a.deliverListen(listenLoaded{
-					gen: gen, lines: makeLines(), textDone: true, translationUpdate: true,
+					gen: gen, lines: makeLines(), follow: tl, textDone: true, translationUpdate: true,
 				})
 			}()
 		}
@@ -1346,10 +1359,10 @@ func (a *App) listenOpenOnline(idx int, pos time.Duration) {
 		sentences := speecher.SplitSentences(lesson.Body)
 		zh := make([]string, len(sentences))
 		// Align the sentences with the recording's loudness envelope: the
-		// clip reads the lesson title before the first sentence, which the
-		// old even spread counted as text.
+		// clip goes straight into the first sentence, and the pauses between
+		// sentences tell the word clock where each one really starts.
 		env := speechEnvelope(data)
-		tl := buildFollowTimeline(l.Title, sentences, env, dur)
+		tl := buildFollowTimeline(sentences, env, dur)
 		makeLines := func() []listening.Line {
 			lines := make([]listening.Line, len(sentences))
 			for i, s := range sentences {
@@ -1425,10 +1438,9 @@ func (a *App) listenAccentChip(c *ui.Context, tk design.Palette, ink listenInk) 
 		if play {
 			a.listenPlayer.Pause()
 		}
-		slug, title := "", ""
+		slug := ""
 		if a.listenLesson >= 0 && a.listenLesson < len(a.listenOnline) {
 			slug = a.listenOnline[a.listenLesson].Slug
-			title = a.listenOnline[a.listenLesson].Title
 		}
 		texts := make([]string, len(a.listenLines))
 		for i, l := range a.listenLines {
@@ -1456,7 +1468,7 @@ func (a *App) listenAccentChip(c *ui.Context, tk design.Palette, ink listenInk) 
 			dur := p.Duration()
 			var tl *followTimeline
 			if len(texts) > 0 {
-				tl = buildFollowTimeline(title, texts, speechEnvelope(data), dur)
+				tl = buildFollowTimeline(texts, speechEnvelope(data), dur)
 			}
 			a.listenAccentCh <- listenAccentResult{gen: gen, accent: next, player: p,
 				duration: dur, follow: tl, pos: pos, play: play}

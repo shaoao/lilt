@@ -1,6 +1,7 @@
 package views
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -34,36 +35,33 @@ func TestSpeechWeightFollowsSyllables(t *testing.T) {
 	}
 }
 
-// A recording that reads its title first, pauses, and then reads the body
-// must place the body after the pause, not where proportional spreading of
-// the whole clip would put it.
-func TestFollowTimelineSkipsTitleAndPause(t *testing.T) {
-	const dur = 9.5
-	env := synthEnv(dur, [2]float64{0.1, 2.4}, [2]float64{3.0, 9.0})
-	title := "A Flower in a Pot"
-	body := "Good morning everyone and welcome to our little lesson about growing a flower " +
-		"at home today. We will water it every day and put it near the window so it can " +
-		"see the sun and grow tall."
-	tl := buildFollowTimeline(title, []string{body}, env, time.Duration(dur*float64(time.Second)))
+// A recording with clear pauses between three sentences must place every
+// sentence on its own stretch of speech, not spread the text evenly over
+// the clip (which would drift across the pauses).
+func TestFollowTimelineAlignsSentencesToPauses(t *testing.T) {
+	const dur = 6.0
+	env := synthEnv(dur, [2]float64{0.1, 1.2}, [2]float64{1.8, 3.1}, [2]float64{3.7, 5.9})
+	sents := []string{"Good morning.", "We plant it today.", "Please do not forget your flower."}
+	tl := buildFollowTimeline(sents, env, time.Duration(dur*float64(time.Second)))
 	if tl == nil {
 		t.Fatal("no timeline")
 	}
 	if tl.Duration != time.Duration(dur*float64(time.Second)) {
 		t.Fatalf("duration %v", tl.Duration)
 	}
-	if len(tl.Words) != len(splitWords(body)) {
-		t.Fatalf("words = %d, want %d", len(tl.Words), len(splitWords(body)))
+	if len(tl.Words) != len(splitWords(joinLines(sents))) {
+		t.Fatalf("words = %d, want %d", len(tl.Words), len(splitWords(joinLines(sents))))
 	}
-	first := tl.Words[0]
-	if first.Start < 2950*time.Millisecond {
-		t.Fatalf("body starts at %v, inside the title pause (want >= 2.95s)", first.Start)
-	}
-	if first.Start > 3200*time.Millisecond {
-		t.Fatalf("body starts at %v, too late (want <= 3.2s)", first.Start)
-	}
-	last := tl.Words[len(tl.Words)-1]
-	if last.End < 8800*time.Millisecond || last.End > 9100*time.Millisecond {
-		t.Fatalf("body ends at %v, want about 9s", last.End)
+	want := [][2]float64{{0.1, 1.2}, {1.8, 3.1}, {3.7, 5.9}}
+	for i, w := range want {
+		a, b, ok := tl.line(i)
+		if !ok || a >= b {
+			t.Fatalf("line %d missing", i)
+		}
+		st, en := tl.Words[a].Start.Seconds(), tl.Words[b-1].End.Seconds()
+		if math.Abs(st-w[0]) > 0.16 || math.Abs(en-w[1]) > 0.16 {
+			t.Fatalf("line %d = %.2f-%.2fs, want %.2f-%.2fs", i, st, en, w[0], w[1])
+		}
 	}
 	prev := time.Duration(0)
 	for i, sp := range tl.Words {
@@ -74,12 +72,35 @@ func TestFollowTimelineSkipsTitleAndPause(t *testing.T) {
 	}
 }
 
+// Two sentences read without a pause between them share one stretch of
+// speech: the boundary is dropped and the words run continuously.
+func TestFollowTimelineMergesSentencesWithoutPause(t *testing.T) {
+	const dur = 4.0
+	env := synthEnv(dur, [2]float64{0.2, 3.8})
+	sents := []string{"First one here.", "Second one here."}
+	tl := buildFollowTimeline(sents, env, time.Duration(dur*float64(time.Second)))
+	if tl == nil {
+		t.Fatal("no timeline")
+	}
+	a0, b0, _ := tl.line(0)
+	a1, b1, _ := tl.line(1)
+	if a0 != 0 || b1 != len(tl.Words) || b0 != a1 {
+		t.Fatalf("lines = %d..%d, %d..%d", a0, b0, a1, b1)
+	}
+	if tl.Words[b0].Start != tl.Words[b0-1].End {
+		t.Fatalf("merged boundary has a gap: %v -> %v", tl.Words[b0-1].End, tl.Words[b0].Start)
+	}
+	if last := tl.Words[b1-1].End; last > 3800*time.Millisecond {
+		t.Fatalf("last word ends at %v, past the voiced end", last)
+	}
+}
+
 // Without a title, the words still follow the voiced part and skip the
 // silence before the first word and after the last.
 func TestFollowTimelineTrimsSilence(t *testing.T) {
 	const dur = 4.0
 	env := synthEnv(dur, [2]float64{1.0, 3.0})
-	tl := buildFollowTimeline("", []string{"one two three four five"}, env, time.Duration(dur*float64(time.Second)))
+	tl := buildFollowTimeline([]string{"one two three four five"}, env, time.Duration(dur*float64(time.Second)))
 	if tl == nil {
 		t.Fatal("no timeline")
 	}
@@ -92,14 +113,14 @@ func TestFollowTimelineTrimsSilence(t *testing.T) {
 }
 
 func TestFollowTimelineWithoutEnvelopeIsLinear(t *testing.T) {
-	tl := buildFollowTimeline("A Bench", []string{"I live in a block of flats."}, nil, 8*time.Second)
+	tl := buildFollowTimeline([]string{"I live in a block of flats."}, nil, 8*time.Second)
 	if tl == nil || len(tl.Words) != 7 {
 		t.Fatalf("timeline = %+v", tl)
 	}
-	// The title takes its slower share, so the body starts well after 0 and
-	// the words run in order to the end of the clip.
-	if tl.Words[0].Start <= time.Second {
-		t.Fatalf("first body word starts at %v, want the title share before it", tl.Words[0].Start)
+	// Without an envelope the words run in order from the start to the end
+	// of the clip.
+	if tl.Words[0].Start != 0 {
+		t.Fatalf("first word starts at %v, want 0", tl.Words[0].Start)
 	}
 	if end := tl.Words[len(tl.Words)-1].End; end != 8*time.Second {
 		t.Fatalf("last word ends at %v, want 8s", end)
@@ -113,7 +134,7 @@ func TestFollowTimelineWithoutEnvelopeIsLinear(t *testing.T) {
 
 func TestFollowTimelineLitAndLines(t *testing.T) {
 	env := synthEnv(4.0, [2]float64{0.2, 3.8})
-	tl := buildFollowTimeline("", []string{"one two", "three four"}, env, 4*time.Second)
+	tl := buildFollowTimeline([]string{"one two", "three four"}, env, 4*time.Second)
 	a, b, ok := tl.line(1)
 	if !ok || a != 2 || b != 4 {
 		t.Fatalf("line 1 = %d..%d ok=%v", a, b, ok)

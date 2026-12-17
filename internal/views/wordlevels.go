@@ -3,6 +3,7 @@ package views
 import (
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
@@ -140,7 +141,7 @@ func (a *App) listenTimeline() *followTimeline {
 		for i, l := range a.listenLines {
 			texts[i] = l.Text
 		}
-		a.listenFollowTL = buildFollowTimeline("", texts, nil, a.listenDuration)
+		a.listenFollowTL = buildFollowTimeline(texts, nil, a.listenDuration)
 	}
 	return a.listenFollowTL
 }
@@ -175,12 +176,13 @@ func (a *App) listenLevelLine(c *ui.Context, tk design.Palette, line string, siz
 			// A word sits on its colour with room above and below it, so a
 			// sentence that wraps to a second line keeps the two rows of
 			// blocks apart instead of letting them touch.
-			w := ui.Box(c).Padding(2.5, 4).MarginBottom(2).Radius(5)
+			w := ui.Box(c).Padding(2.5, 4).MarginBottom(2).Radius(5).
+				Key(key + ":fw" + itoa(i))
 			bg := ui.Transparent
 			if on && a.listenLevelOn(seg.Level) {
 				bg = levelTint(tk, seg.Level)
 			}
-			w.Background(bg)
+			w.Background(w.AnimateColor("bg", bg, design.Cross))
 			w.Children(func() {
 				text(c, seg.Text, size, weight, col)
 			})
@@ -515,13 +517,26 @@ func (a *App) listenFollowWords(c *ui.Context, tk design.Palette, ink listenInk,
 			}
 		}
 	}
-	wordi := 0
+	wordi := -1
+	inField := false
 	row.Children(func() {
 		for i, seg := range segs {
 			if !seg.Wordish() {
 				plain := strings.ReplaceAll(seg.Text, " ", "\u00A0")
 				text(c, plain, size, weight, col)
+				for _, r := range seg.Text {
+					if unicode.IsSpace(r) {
+						inField = false
+					} else if !inField {
+						inField = true
+						wordi++
+					}
+				}
 				continue
+			}
+			if !inField {
+				inField = true
+				wordi++
 			}
 			var litP float32
 			if tl != nil {
@@ -534,7 +549,6 @@ func (a *App) listenFollowWords(c *ui.Context, tk design.Palette, ink listenInk,
 			} else {
 				litP = min(1, max(0, lit-float32(wordi)))
 			}
-			wordi++
 			base := ui.Transparent
 			if on && a.Prog.Settings.ListenLevels && a.listenLevelOn(seg.Level) {
 				base = levelTint(tk, seg.Level)

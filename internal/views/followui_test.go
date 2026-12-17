@@ -1,6 +1,7 @@
 package views
 
 import (
+	"image"
 	"testing"
 	"time"
 
@@ -138,5 +139,190 @@ func TestListenPlayScrollReachesStageEdge(t *testing.T) {
 	}
 	if playRight > 1180 {
 		t.Fatalf("page scroll runs past the window: %.0f", playRight)
+	}
+}
+
+// tintPixels counts the follow-wash pixels (lavender-blue, clearly not paper
+// and not text) in one horizontal band of the frame.
+func tintPixels(im image.Image, y0, y1 int) int {
+	b := im.Bounds()
+	y0 = max(0, min(y0, b.Max.Y))
+	y1 = max(y0, min(y1, b.Max.Y))
+	n := 0
+	for y := y0; y < y1; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			r, g, bl, _ := im.At(x, y).RGBA()
+			r8, g8, b8 := r>>8, g>>8, bl>>8
+			if b8 > g8+6 && b8 > 150 && r8 > 120 && r8 < 240 && b8 < 250 {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// Clicking 朗读跟随 while a lesson is playing must not make the highlight
+// frame around the current sentence disappear, and turning it back on must
+// bring the word wash back on the same row.
+func TestListenFollowToggleKeepsHighlightFrame(t *testing.T) {
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	a.appearance = "sketch"
+	a.Prog.Settings.Appearance = "sketch"
+	a.screen = ScreenListening
+	a.listenView = 2
+	a.listenBook = listenBookOnline
+	a.listenLesson = 0
+	a.listenLoading = false
+	a.listenOnline = []speecher.ListeningLesson{{Slug: "clip", Level: "a1", Title: "Clip", Secs: 10}}
+	a.listenOnlineLoaded = true
+	a.listenLines = []listening.Line{
+		{At: 0, Text: "First line here."},
+		{At: 2 * time.Second, Text: "Second line here."},
+	}
+	a.listenDuration = 6 * time.Second
+	a.listenPos = 2500 * time.Millisecond
+	a.listenText = listenTextEnglish
+	a.listenTextShown = listenTextEnglish
+	a.listenWordsOpen = false
+	a.Prog.Settings.ListenFollow = true
+	a.Prog.Settings.ListenLevels = true
+	a.Prog.Settings.ListenLookup = false
+	tt.SetSize(1180, 1000)
+	tt.Frame()
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	if a.listenHiH <= 0 {
+		t.Fatal("no highlight frame before toggling")
+	}
+	h, y := a.listenHiH, a.listenHiY
+	if err := tt.Click("朗读跟随"); err != nil {
+		t.Fatalf("click 朗读跟随: %v", err)
+	}
+	tt.Frame()
+	if a.Prog.Settings.ListenFollow {
+		t.Fatal("click did not turn 朗读跟随 off")
+	}
+	if a.listenHiH <= 0 || absf(a.listenHiH-h) > 1.5 || absf(a.listenHiY-y) > 1.5 {
+		t.Fatalf("highlight frame changed on toggle: %.1f/%.1f -> %.1f/%.1f",
+			h, y, a.listenHiH, a.listenHiY)
+	}
+	if !tt.HasText("Second") {
+		t.Fatal("sentence disappeared after toggling follow")
+	}
+	if err := tt.Click("朗读跟随"); err != nil {
+		t.Fatalf("click 朗读跟随 again: %v", err)
+	}
+	tt.Frame()
+	if !a.Prog.Settings.ListenFollow {
+		t.Fatal("second click did not turn 朗读跟随 back on")
+	}
+	if a.listenHiH <= 0 || absf(a.listenHiH-h) > 1.5 || absf(a.listenHiY-y) > 1.5 {
+		t.Fatalf("highlight frame moved after re-enabling: %.1f/%.1f -> %.1f/%.1f",
+			h, y, a.listenHiH, a.listenHiY)
+	}
+}
+
+// 全部文章 follows the recording even when the sentence list's 朗读跟随
+// toggle is off, and selecting it turns the toggle on so the page agrees.
+func TestListenFullArticleAlwaysFollows(t *testing.T) {
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	a.screen = ScreenListening
+	a.listenView = 2
+	a.listenBook = listenBookOnline
+	a.listenLesson = 0
+	a.listenLoading = false
+	a.listenOnline = []speecher.ListeningLesson{{Slug: "clip", Level: "a1", Title: "Clip", Secs: 10}}
+	a.listenOnlineLoaded = true
+	a.listenLines = []listening.Line{
+		{At: 0, Text: "First line here."},
+		{At: 2 * time.Second, Text: "Second line here."},
+	}
+	a.listenDuration = 6 * time.Second
+	a.listenPos = 2500 * time.Millisecond
+	a.listenText = listenTextAll
+	a.listenTextShown = listenTextAll
+	a.listenWordsOpen = false
+	a.Prog.Settings.ListenFollow = false
+	a.Prog.Settings.ListenLookup = false
+	tt.SetSize(1180, 1000)
+	tt.Frame()
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText("全部文章") || !tt.HasText("Second") {
+		t.Fatal("full article view is missing its text")
+	}
+	r, ok := tt.Find("Second")
+	if !ok || r.W <= 0 || r.H <= 0 {
+		t.Fatalf("word not found in full article: %+v ok=%v", r, ok)
+	}
+	// The line containing "Second" is at the playhead, so its words carry
+	// the follow wash even though ListenFollow is off.
+	im := tt.Image()
+	if n := tintPixels(im, int(r.Y-r.H), int(r.Y+2*r.H)); n == 0 {
+		t.Fatalf("full article did not follow with the toggle off (tint=%d r=%+v lit=%.2f)", n, r, a.listenTimeline().lit(1, 0, a.listenPos))
+	}
+}
+
+// On the reading page, toggling 朗读跟随 during playback keeps the
+// word-by-word wash on the word the recording is saying.
+func TestReadingFollowToggleDuringPlaybackKeepsWash(t *testing.T) {
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	a.appearance = "sketch"
+	a.Prog.Settings.Appearance = "sketch"
+	a.screen = ScreenReading
+	a.readView = 1
+	a.readSlug = "a-bench-in-the-yard"
+	a.applyReadLesson(speecher.Lesson{
+		Slug: "a-bench-in-the-yard", Level: "a1", Title: "A Bench in the Yard",
+		Body: "I live in a block of flats in Swansea. Behind the block there is a yard.",
+	})
+	env := synthEnv(6, [2]float64{0.1, 1.2}, [2]float64{1.8, 3.1}, [2]float64{3.7, 5.9})
+	sents := speecher.SplitSentences(a.readLesson.Body)
+	tl := buildFollowTimeline(sents, env, 6*time.Second)
+	if tl == nil {
+		t.Fatal("no timeline")
+	}
+	a.readFollowTL = tl
+	a.readAudioDur = 6 * time.Second
+	a.readAudioPos = 2400 * time.Millisecond
+	a.Prog.Settings.ListenFollow = false
+	a.Prog.Settings.ListenLookup = false
+	tt.SetSize(1180, 1000)
+	tt.Frame()
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	if err := tt.Click("朗读跟随"); err != nil {
+		t.Fatalf("click 朗读跟随: %v", err)
+	}
+	tt.Frame()
+	if !a.Prog.Settings.ListenFollow {
+		t.Fatal("click did not turn reading follow on")
+	}
+	r, ok := tt.Find("block")
+	if !ok || r.W <= 0 || r.H <= 0 {
+		t.Fatalf("word not found in reading passage: %+v ok=%v", r, ok)
+	}
+	y0, y1 := int(r.Y-2*r.H), int(r.Y+3*r.H)
+	if n := tintPixels(tt.Image(), y0, y1); n == 0 {
+		t.Fatalf("reading follow wash missing after toggling on (tint=%d)", n)
+	}
+	if err := tt.Click("朗读跟随"); err != nil {
+		t.Fatalf("click 朗读跟随 off: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("朗读跟随"); err != nil {
+		t.Fatalf("click 朗读跟随 on again: %v", err)
+	}
+	tt.Frame()
+	if n := tintPixels(tt.Image(), y0, y1); n == 0 {
+		t.Fatalf("reading follow wash missing after toggling off and on (tint=%d)", n)
+	}
+	for _, want := range []string{"Swansea.", "yard."} {
+		if !tt.HasText(want) {
+			t.Fatalf("passage word %q disappeared after toggling", want)
+		}
 	}
 }

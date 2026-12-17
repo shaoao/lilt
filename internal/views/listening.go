@@ -1404,6 +1404,9 @@ func (a *App) listenMenuItems() []listenMenuItem {
 					a.listenText = i
 					if i == listenTextAll {
 						a.listenWordsOpen = false
+						// 全文 always follows the voice, and the 朗读跟随
+						// chip (and the reading page) should say so too.
+						a.Prog.Settings.ListenFollow = true
 					}
 					a.Prog.Settings.ListenText = i
 					a.Prog.Settings.ListenTextSet = true
@@ -1717,12 +1720,14 @@ func (a *App) listenLyricRows(c *ui.Context, tk design.Palette, ink listenInk,
 			}
 			rows = append(rows, row.Bounds())
 		}
-		if current >= 0 && current < len(rows) && rows[current].H > 0 {
-			ny := rows[current].Y - baseY
-			nh := rows[current].H
-			if a.listenHiY != ny || a.listenHiH != nh {
-				a.listenHiY, a.listenHiH = ny, nh
-				c.AnimationFrame()
+		if current >= 0 && current < len(rows) {
+			if rows[current].H > 0 {
+				ny := rows[current].Y - baseY
+				nh := rows[current].H
+				if a.listenHiY != ny || a.listenHiH != nh {
+					a.listenHiY, a.listenHiH = ny, nh
+					c.AnimationFrame()
+				}
 			}
 		} else {
 			a.listenHiH = 0
@@ -1862,30 +1867,16 @@ func (a *App) listenFullArticleFlow(c *ui.Context, tk design.Palette, ink listen
 	a.listenFullFollowTick(c)
 }
 
-// listenFullFollowTick keeps frames coming while the follow wash is on in
-// 全部文章, using the same cadence as the sentence list.
+// listenFullFollowTick keeps frames coming while 全部文章 follows the
+// recording, using the same cadence as the sentence list. The whole-article
+// view always follows, so it always asks for animation frames while playing.
 func (a *App) listenFullFollowTick(c *ui.Context) {
 	if a.listenPlayer != nil && (a.listenPlayer.Playing() || !a.listenHoldUntil.IsZero()) {
-		if a.Prog.Settings.ListenFollow {
-			c.AnimationFrame()
-		} else {
-			c.After(60 * time.Millisecond)
-		}
+		c.AnimationFrame()
 	}
 }
 
 func (a *App) listenFullArticleInner(c *ui.Context, tk design.Palette, ink listenInk) {
-	var b strings.Builder
-	for i, l := range a.listenLines {
-		if i > 0 {
-			b.WriteString(" ")
-		}
-		if l.Text != "" {
-			b.WriteString(l.Text)
-		} else {
-			b.WriteString(l.Chinese)
-		}
-	}
 	inner := ui.Column(c).FillWidth().Padding(22, 20).Radius(design.RadiusCard).Gap(12)
 	inner.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
@@ -1893,11 +1884,10 @@ func (a *App) listenFullArticleInner(c *ui.Context, tk design.Palette, ink liste
 			text(c, "全部文章 · "+itoa(len(a.listenLines))+" 句", design.SizeCaption, 600,
 				ink.text(tk))
 		})
-		if a.Prog.Settings.ListenFollow {
-			a.listenFollowFull(c, tk, ink)
-		} else {
-			a.englishLineClickLead(c, tk, b.String(), 17, 400, tk.Text, "listen-full", 1.74)
-		}
+		// 全部文章 always follows the recording: the whole transcript is a
+		// reading-aid view, so the word being said lights up whether or not
+		// 朗读跟随 was switched on for the sentence list.
+		a.listenFollowFull(c, tk, ink)
 		ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
 			ui.Icon(c, lucide.MousePointerClick()).FontSize(11).TextColor(tk.Faint)
 			text(c, "点击单词查词", design.SizeMicro, 400, tk.Faint)
@@ -1916,36 +1906,28 @@ func (a *App) listenFollowFull(c *ui.Context, tk design.Palette, ink listenInk) 
 	tl := a.listenTimeline()
 	cur := a.listenDisplayLine()
 	litOf := func(li, first, last int) float32 {
-		if tl == nil {
-			switch {
-			case li < cur:
-				return 1
-			case li > cur:
-				return 0
-			}
-			return 0
-		}
 		if li < cur {
 			return 1
 		}
 		if li > cur {
 			return 0
 		}
-		s1, ok1 := tl.span(li, first)
-		s2, ok2 := tl.span(li, last)
-		if !ok1 || !ok2 {
+		if tl == nil {
 			return 0
 		}
-		if now <= s1.Start {
+		// Each word follows its own span on the timeline, so a multi-word
+		// phrase lights up word by word instead of filling linearly across
+		// the whole phrase.
+		var sum float32
+		n := 0
+		for wi := first; wi <= last; wi++ {
+			sum += tl.lit(li, wi, now)
+			n++
+		}
+		if n == 0 {
 			return 0
 		}
-		if now >= s2.End {
-			return 1
-		}
-		if s2.End <= s1.Start {
-			return 0
-		}
-		return float32(now-s1.Start) / float32(s2.End-s1.Start)
+		return sum / float32(n)
 	}
 	wash := func(e ui.Element, p float32) ui.Element {
 		bg := ui.Transparent
@@ -2402,10 +2384,38 @@ func (a *App) listenOpenAt(book, idx int, pos time.Duration) {
 		if len(text) > 0 {
 			lines = listening.ParseLRC(text)
 		}
+		// The local recording is on disk, so its loudness envelope is cheap
+		// to read: use it to keep each LRC line's words on its voiced time
+		// (and, for a file without LRC stamps, to align the sentences by
+		// the pauses the reader actually makes).
+		var tl *followTimeline
+		if len(lines) > 0 {
+			var env []float32
+			if raw, rerr := os.ReadFile(path); rerr == nil {
+				env = speechEnvelope(raw)
+			}
+			timed := false
+			for _, ln := range lines {
+				if ln.At > 0 {
+					timed = true
+					break
+				}
+			}
+			if timed {
+				tl = buildLineTimelineEnv(lines, env, p.Duration())
+			} else {
+				texts := make([]string, len(lines))
+				for i, ln := range lines {
+					texts[i] = ln.Text
+				}
+				tl = buildFollowTimeline(texts, env, p.Duration())
+				applyTimelineAt(lines, tl)
+			}
+		}
 		// Always answer, even with nothing: an empty lesson and a subtitle
 		// host that will not answer look the same on screen, and only one of
 		// them means the page should stop waiting.
-		a.deliverListen(listenLoaded{gen: gen, lines: lines, textDone: true})
+		a.deliverListen(listenLoaded{gen: gen, lines: lines, follow: tl, textDone: true})
 	}()
 }
 

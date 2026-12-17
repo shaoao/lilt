@@ -340,7 +340,7 @@ func (a *App) readStartAudio(c *ui.Context) {
 	if accent == "" {
 		accent = "gb"
 	}
-	title, body := a.readLesson.Title, a.readLesson.Body
+	body := a.readLesson.Body
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 170*time.Second)
 		defer cancel()
@@ -355,7 +355,11 @@ func (a *App) readStartAudio(c *ui.Context) {
 			return
 		}
 		dur := p.Duration()
-		tl := buildFollowTimeline(title, []string{body}, speechEnvelope(data), dur)
+		sents := speecher.SplitSentences(body)
+		if len(sents) == 0 {
+			sents = []string{body}
+		}
+		tl := buildFollowTimeline(sents, speechEnvelope(data), dur)
 		a.readAudioLoadCh <- readAudioLoaded{gen: gen, player: p, duration: dur, follow: tl}
 	}()
 	c.Invalidate()
@@ -388,7 +392,7 @@ func (a *App) readSwapAudio(c *ui.Context, prev, next string) {
 	a.readAudioGen++
 	gen := a.readAudioGen
 	slug := a.readSlug
-	title, body := a.readLesson.Title, a.readLesson.Body
+	body := a.readLesson.Body
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 170*time.Second)
 		defer cancel()
@@ -405,7 +409,11 @@ func (a *App) readSwapAudio(c *ui.Context, prev, next string) {
 			return
 		}
 		dur := p.Duration()
-		tl := buildFollowTimeline(title, []string{body}, speechEnvelope(data), dur)
+		sents := speecher.SplitSentences(body)
+		if len(sents) == 0 {
+			sents = []string{body}
+		}
+		tl := buildFollowTimeline(sents, speechEnvelope(data), dur)
 		a.readAudioLoadCh <- readAudioLoaded{gen: gen, swap: true, prev: prev, accent: next,
 			player: p, duration: dur, follow: tl, pos: pos, play: play}
 	}()
@@ -1313,10 +1321,10 @@ func (a *App) readFollowPos() time.Duration {
 }
 
 // readPassageTimed draws one paragraph with the 朗读跟随 wash driven by the
-// recording's word timeline. The title the recording reads first has already
-// been left out of the timeline, and pauses between sentences do not advance
-// it, so the wash lands on the word the voice is actually saying. Every word
-// keeps its lookup click.
+// recording's word timeline. The recording goes straight into the passage,
+// and pauses between sentences do not advance the timeline, so the wash
+// lands on the word the voice is actually saying. Every word keeps its
+// lookup click.
 func (a *App) readPassageTimed(c *ui.Context, tk design.Palette, ink listenInk, para string, fs float32,
 	key string, base int, tl *followTimeline, pos time.Duration) {
 	wash := func(e ui.Element, lit float32) ui.Element {
@@ -1327,23 +1335,7 @@ func (a *App) readPassageTimed(c *ui.Context, tk design.Palette, ink listenInk, 
 		return e.Radius(4).Padding(1, 2).Background(e.AnimateColor("bg", bg, design.Cross))
 	}
 	litOf := func(gi int) float32 {
-		if gi < 0 || gi >= len(tl.Words) {
-			return 0
-		}
-		sp := tl.Words[gi]
-		if sp.End <= sp.Start {
-			if pos >= sp.Start {
-				return 1
-			}
-			return 0
-		}
-		if pos <= sp.Start {
-			return 0
-		}
-		if pos >= sp.End {
-			return 1
-		}
-		return float32(pos-sp.Start) / float32(sp.End-sp.Start)
+		return tl.litFlat(gi, pos)
 	}
 	row := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Start).AlignContent(ui.Start).Gap(fs * 0.28)
 	row.Children(func() {

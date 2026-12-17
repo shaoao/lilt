@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.76"
+const Version = "0.1.77"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,16 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.77",
+		Date:    "2026-12-17",
+		Changes: []Change{
+			{"修复", "朗读跟随按真实录音重新对齐：录音直接读正文、不读标题；按 10ms 峰值包络识别停顿与语速，再用动态规划把每句对齐到实际停顿，逐词点亮不再提前或落后，在线精听、全部文章、阅读页、本地 LRC 与导入文章全部生效。"},
+			{"修复", "听力「全部文章」始终跟随朗读逐词点亮，选择「全文」时自动开启朗读跟随；全文不再停留在无跟随的纯文本。"},
+			{"修复", "播放中点击「朗读跟随」不再让当前句的高亮框消失；跟随与分级两种画法共用同一批词节点，切换时颜色平滑过渡、不重建不闪烁。"},
+			{"优化", "阅读页按句对齐逐词点亮；本地 LRC 与导入文章读取录音包络，句内单词跳过静音按真实语音排开。"},
+		},
+	},
 	{
 		Version: "0.1.76",
 		Date:    "2026-12-17",

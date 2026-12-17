@@ -759,7 +759,7 @@ type App struct {
 	listenWordsOpen bool
 	listenWordsInit bool
 	// listenFollowTL maps the current lesson's words to the recording's
-	// clock, so 朗读跟随 stays in step with the voice (title included).
+	// clock, so 朗读跟随 stays in step with the voice.
 	listenFollowTL     *followTimeline
 	listenHoldFollowTL *followTimeline
 	// listenResume says a lesson was open when the learner left for another

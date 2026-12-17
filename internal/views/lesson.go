@@ -633,12 +633,14 @@ func (a *App) englishLineClickLead(c *ui.Context, tk design.Palette, s string, s
 		for i := 0; i < len(fields); {
 			if n, hit, ok := domain.ResolvePhrase(fields[i:]); ok {
 				span := strings.Join(fields[i:i+n], " ")
-				w := text(c, span, size, weight, col).LineHeight(leading)
+				w := text(c, span, size, weight, col).LineHeight(leading).
+					Key(key + ":fw" + itoa(i))
 				a.clickHit(c, tk, hit, key+":"+itoa(i), w)
 				i += n
 				continue
 			}
-			w := text(c, fields[i], size, weight, col).LineHeight(leading)
+			w := text(c, fields[i], size, weight, col).LineHeight(leading).
+				Key(key + ":fw" + itoa(i))
 			a.clickWord(c, tk, fields[i], key+":"+itoa(i), w)
 			i++
 		}
