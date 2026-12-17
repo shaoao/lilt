@@ -44,6 +44,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 	<key>CFBundleVersion</key><string>$build</string>
 	<key>LSMinimumSystemVersion</key><string>12.0</string>
 	<key>NSHighResolutionCapable</key><true/>
+	<key>NSMicrophoneUsageDescription</key><string>检查发音时需要使用麦克风录下你的朗读，以标出读错或漏读的单词。录音只在本机临时处理，检查完即删除。</string>
 	<key>NSSupportsAutomaticGraphicsSwitching</key><true/>
 </dict>
 </plist>

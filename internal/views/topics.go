@@ -65,6 +65,13 @@ func (a *App) topicFilterButton(c *ui.Context, tk design.Palette, ink listenInk,
 		bg = hoverWash(tk)
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	if tk.Sketch {
+		col := withAlpha(tk.Ink, 0.45)
+		if open || (active != "" && active != "all") {
+			col = withAlpha(ink.text(tk), 0.62)
+		}
+		skOutline(b, 8, col, 1.25, skSeed("topic-btn")+float32(which)*1.7)
+	}
 	b.Label(label)
 	pressPose(b)
 	b.Children(func() {

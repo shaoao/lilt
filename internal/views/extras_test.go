@@ -188,7 +188,7 @@ func TestReadingShelfAndArticleRender(t *testing.T) {
 	a.applyReadLesson(a.readLesson)
 	tt.Frame()
 	for _, want := range []string{"A Bench in the Yard", "Swansea.", "理解题",
-		"What colour is the new bench?", "听录音", "朗读", "中文"} {
+		"What colour is the new bench?", "听录音", "检查发音", "中文"} {
 		if !tt.HasText(want) {
 			t.Fatalf("article page missing %q", want)
 		}
@@ -211,13 +211,38 @@ func TestReadingShelfAndArticleRender(t *testing.T) {
 		t.Fatalf("checked reading quiz did not show the full score")
 	}
 
-	// Read-aloud panel renders the sentence list.
+	// The pronunciation check paints the passage and lists the words to work
+	// on with their replay buttons.
 	a.readShowZH = false
-	a.readSpeakMode = true
-	a.readSpeakIdx = 0
+	toks := []string{"I", "live", "in", "a", "block", "of", "flats", "in", "Swansea.", "Behind", "the", "block"}
+	ops := []speecher.PronOp{
+		{T: "ok", Want: "I", Got: "I"},
+		{T: "ok", Want: "live", Got: "live"},
+		{T: "ok", Want: "in", Got: "in"},
+		{T: "wrong", Want: "a", Got: "the"},
+		{T: "ok", Want: "block", Got: "block"},
+		{T: "ok", Want: "of", Got: "of"},
+		{T: "ok", Want: "flats", Got: "flats"},
+		{T: "ok", Want: "in", Got: "in"},
+		{T: "miss", Want: "Swansea."},
+		{T: "ok", Want: "Behind", Got: "Behind"},
+		{T: "ok", Want: "the", Got: "the"},
+		{T: "ok", Want: "block", Got: "block"},
+	}
+	a.readPron.tokens = toks
+	a.readPron.ops = ops
+	a.readPron.marks = buildPronMarks(ops)
+	a.readPron.res = speecher.PronResult{Total: len(toks), Correct: len(toks) - 2, Wrong: 1, Missing: 1, Ops: ops}
+	a.readPron.hasRes = true
+	a.readPron.hasScore = true
+	a.readPron.phase = pronPhaseDone
+	a.readPron.takes = []pronTake{{start: 0, dur: 4, from: 0, to: len(toks)}}
+	a.readPron.takeSec = 4
 	tt.Frame()
-	if !tt.HasText("逐句朗读") || !tt.HasText("Behind the block there is a yard.") {
-		t.Fatalf("read-aloud panel did not show its sentences")
+	for _, want := range []string{"待改进的单词", "a", "Swansea.", "正确", "我的发音", "听到的是：the"} {
+		if !tt.HasText(want) {
+			t.Fatalf("pronunciation result missing %q", want)
+		}
 	}
 }
 
@@ -1009,10 +1034,9 @@ func TestReadingTranslationKeepsParagraphsQuietly(t *testing.T) {
 		Body: "The sun was warm. The river moved slowly.",
 	})
 	// The reading page must keep the lesson's paragraph shape: two sentences
-	// in one paragraph stay one paragraph, while speech still uses sentences.
-	if len(a.readParas) != 1 || len(a.readSentences) != 2 {
-		t.Fatalf("passage became %d paragraphs and %d sentences, want 1 and 2",
-			len(a.readParas), len(a.readSentences))
+	// in one paragraph stay one paragraph.
+	if len(a.readParas) != 1 {
+		t.Fatalf("passage became %d paragraphs, want 1", len(a.readParas))
 	}
 	if !a.readZHBusy {
 		t.Fatal("translation was not prefetched while 中文 was off")
@@ -1038,7 +1062,7 @@ func TestQuizJumpButtonScrollsToQuestions(t *testing.T) {
 		t.Fatalf("quiz was not measured on the page (quizY=%v box=%+v lines=%d)",
 			a.listenQuizY, a.listenPlayBox, len(a.listenLines))
 	}
-	if err := tt.Click("直达听力理解"); err != nil {
+	if err := tt.Click("听力理解"); err != nil {
 		t.Fatalf("click quiz jump: %v", err)
 	}
 	tt.Advance(500 * time.Millisecond)

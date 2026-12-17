@@ -862,6 +862,7 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 								}
 							}
 							if a.listenBook == listenBookOnline {
+								a.listenQuizJump(c, tk, ink)
 								a.listenAccentChip(c, tk, ink)
 							}
 							pickIdx := a.listenLesson
@@ -896,8 +897,8 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 						// scrolls down to the 听力理解 questions. A wheel over the
 						// box moves the subtitles; a wheel outside it moves the page.
 						_, winH := c.Size()
-						fillH := max(float32(240), winH-titleBarHeight(c)-204)
-						subH := max(float32(240), fillH*0.55)
+						fillH := max(float32(260), winH-titleBarHeight(c)-188)
+						subH := max(float32(280), fillH*0.64)
 						onlineQuiz := a.listenBook == listenBookOnline && len(a.listenQuiz) > 0
 						if a.listenLoading {
 							// While a lesson is being swapped, the lesson on screen
@@ -922,7 +923,6 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 								play.Children(func() {
 									ui.Column(c).FillWidth().Gap(12).Children(func() {
 										a.listenFullArticleFlow(c, tk, ink, subH)
-										a.listenQuizJump(c, tk, ink)
 										a.listenQuizInline(c, tk, ink)
 									})
 								})
@@ -936,7 +936,6 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 							play.Children(func() {
 								ui.Column(c).FillWidth().Gap(12).Children(func() {
 									a.listenLyricsFlow(c, tk, ink, subH)
-									a.listenQuizJump(c, tk, ink)
 									a.listenQuizInline(c, tk, ink)
 								})
 							})
@@ -1100,6 +1099,7 @@ func (a *App) listenTransport(c *ui.Context, tk design.Palette, ink listenInk) {
 					listenModeIcon(a.listenMode))
 				a.listenMenuButton(c, tk, listenMenuSpeed, speedText(a.listenSpeed), lucide.CircleGauge())
 				a.listenMenuButton(c, tk, listenMenuText, listenTextShorts[a.listenText], lucide.Languages())
+				a.listenFollowChip(c, tk, ink)
 			})
 		})
 	})
@@ -1741,7 +1741,11 @@ func (a *App) listenLyrics(c *ui.Context, tk design.Palette, ink listenInk) {
 		c.Invalidate()
 	}
 	if a.listenPlayer != nil && (a.listenPlayer.Playing() || !a.listenHoldUntil.IsZero()) {
-		c.After(60 * time.Millisecond)
+		if a.Prog.Settings.ListenFollow {
+			c.AnimationFrame()
+		} else {
+			c.After(60 * time.Millisecond)
+		}
 	}
 }
 
@@ -1780,7 +1784,11 @@ func (a *App) listenLyricsFlow(c *ui.Context, tk design.Palette, ink listenInk, 
 		c.Invalidate()
 	}
 	if a.listenPlayer != nil && (a.listenPlayer.Playing() || !a.listenHoldUntil.IsZero()) {
-		c.After(60 * time.Millisecond)
+		if a.Prog.Settings.ListenFollow {
+			c.AnimationFrame()
+		} else {
+			c.After(60 * time.Millisecond)
+		}
 	}
 }
 
@@ -1916,6 +1924,9 @@ func (a *App) listenLineBody(c *ui.Context, tk design.Palette, ink listenInk, li
 	// words that can be collected; with only lookup on, the same row without
 	// the colour; with neither, one quiet line of type.
 	enBody := func() ui.Element {
+		if a.Prog.Settings.ListenFollow && !blurred && en != "" {
+			return a.listenFollowWords(c, tk, ink, en, design.SizeBody, weight, col, key, idx, on)
+		}
 		if a.Prog.Settings.ListenLevels && !blurred && en != "" {
 			return a.listenLevelLine(c, tk, en, design.SizeBody, weight, col, key, idx, on)
 		}

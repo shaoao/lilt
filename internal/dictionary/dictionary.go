@@ -21,6 +21,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -78,11 +79,12 @@ type Result struct {
 // connection per word would be slower than the request itself.
 var client = &http.Client{Timeout: 10 * time.Second}
 
-// The two translation endpoints are variables so a test can point them at a
-// local server. Speecher is the default path because it answers on ordinary
-// domestic connections; Google stays as the fallback for networks where the
-// first service cannot be reached.
+// The translation endpoints are variables so a test can point them at a
+// local server. Youdao answers fastest on an ordinary domestic connection
+// and is tried first; Speecher and Google stay as fallbacks for the rare
+// request Youdao cannot answer.
 var (
+	youdaoTranslateBase  = "https://dict.youdao.com/w/eng/"
 	speecherTranslateURL = "https://speecher.org/index.php?action=translate"
 	googleTranslateURL   = "https://clients5.google.com/translate_a/t"
 )
@@ -345,7 +347,7 @@ func TranslateLines(ctx context.Context, lines []string) []string {
 	out := make([]string, len(lines))
 	type job struct{ i int }
 	ch := make(chan job)
-	workers := 4
+	workers := 6
 	if len(lines) < workers {
 		workers = len(lines)
 	}
@@ -376,16 +378,25 @@ func TranslateLines(ctx context.Context, lines []string) []string {
 	return out
 }
 
-// translateChunk asks for one short piece of text. Speecher is the default:
-// it answers on an ordinary domestic connection, with no VPN and no key.
-// Google is only tried when that service cannot answer, so a blocked browser
-// endpoint never decides whether a reader sees a translation. The first
-// service gets a short deadline of its own; when it stalls the fallback still
-// has time left in the caller's context.
+// translateChunk asks for one short piece of text. Youdao is the default:
+// its dictionary page answers in a couple of hundred milliseconds on an
+// ordinary domestic connection, with no key. Speecher and Google are only
+// tried when Youdao cannot answer, each with a short deadline of its own, so
+// a stalling fallback never decides whether a reader sees a translation.
 func translateChunk(ctx context.Context, text, target string) (string, error) {
 	key := target + "\x00" + text
 	if v, ok := cachedTranslation(key); ok {
 		return v, nil
+	}
+	yctx, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
+	out, yerr := translateYoudao(yctx, text, target)
+	cancel()
+	if yerr == nil {
+		out = strings.TrimSpace(out)
+		if out != "" {
+			rememberTranslation(key, out)
+			return out, nil
+		}
 	}
 	sctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	out, serr := translateSpeecher(sctx, text, target)
@@ -405,6 +416,9 @@ func translateChunk(ctx context.Context, text, target string) (string, error) {
 			return out, nil
 		}
 	}
+	if yerr != nil {
+		return "", yerr
+	}
 	if serr != nil {
 		return "", serr
 	}
@@ -412,6 +426,127 @@ func translateChunk(ctx context.Context, text, target string) (string, error) {
 		return "", gerr
 	}
 	return "", fmt.Errorf("没有找到这段内容的翻译")
+}
+
+// Youdao's dictionary page answers a whole line with its own machine
+// translation: English pages carry it in #ydTrans, Chinese pages list the
+// English equivalents in the first sense list. Parsing the page is one
+// small request, and cheaper than the old web endpoint that now redirects
+// away.
+var (
+	youdaoParaRE   = regexp.MustCompile(`(?s)<p[^>]*>(.*?)</p>`)
+	youdaoTitleRE  = regexp.MustCompile(`(?s)<span class="contentTitle">(.*?)</span>`)
+	youdaoAnchorRE = regexp.MustCompile(`(?s)>([^<]+)</a>`)
+	youdaoTagRE    = regexp.MustCompile(`<[^>]+>`)
+)
+
+func translateYoudao(ctx context.Context, text, target string) (string, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return "", fmt.Errorf("没有可翻译的内容")
+	}
+	u := youdaoTranslateBase + url.PathEscape(text) + "/"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Lilt/1.0")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("网络不可用，先查词库里有的词")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("翻译服务暂时不可用")
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if err != nil {
+		return "", fmt.Errorf("翻译服务暂时不可用")
+	}
+	page := string(body)
+	var out string
+	if target == "en" {
+		out = youdaoEnglishFrom(page)
+		// A whole Chinese sentence has no dictionary senses, only the
+		// machine translation block under #ydTrans; read it the same way
+		// as an English line.
+		if out == "" {
+			out = youdaoChineseFrom(page)
+		}
+	} else {
+		out = youdaoChineseFrom(page)
+	}
+	if out == "" {
+		return "", fmt.Errorf("没有找到这段内容的翻译")
+	}
+	return out, nil
+}
+
+// youdaoChineseFrom reads the machine translation block of an English
+// entry. The first paragraph repeats the source and the last is the
+// translator's plea, so the answer is the paragraph in between.
+func youdaoChineseFrom(page string) string {
+	i := strings.Index(page, `id="ydTrans"`)
+	if i < 0 {
+		return ""
+	}
+	j := strings.Index(page[i:], `class="trans-container"`)
+	if j < 0 {
+		return ""
+	}
+	j += i
+	k := strings.Index(page[j:], "</div>")
+	if k < 0 {
+		return ""
+	}
+	block := page[j : j+k]
+	for n, m := range youdaoParaRE.FindAllStringSubmatch(block, -1) {
+		t := cleanHTML(m[1])
+		if t == "" || strings.Contains(t, "以上为机器翻译结果") {
+			continue
+		}
+		if n == 0 {
+			continue
+		}
+		return t
+	}
+	return ""
+}
+
+// youdaoEnglishFrom reads the English equivalents of a Chinese phrase, the
+// content titles above the example link.
+func youdaoEnglishFrom(page string) string {
+	i := strings.Index(page, `id="phrsListTab"`)
+	if i < 0 {
+		return ""
+	}
+	j := strings.Index(page[i:], `class="trans-container"`)
+	if j < 0 {
+		return ""
+	}
+	j += i
+	k := strings.Index(page[j:], "</div>")
+	if k < 0 {
+		return ""
+	}
+	block := page[j : j+k]
+	for _, m := range youdaoTitleRE.FindAllStringSubmatch(block, -1) {
+		if a := youdaoAnchorRE.FindStringSubmatch(m[1]); a != nil {
+			if t := cleanHTML(a[1]); t != "" {
+				return t
+			}
+		}
+		if t := cleanHTML(m[1]); t != "" {
+			return t
+		}
+	}
+	return ""
+}
+
+func cleanHTML(s string) string {
+	s = html.UnescapeString(s)
+	s = youdaoTagRE.ReplaceAllString(s, " ")
+	return strings.Join(strings.Fields(s), " ")
 }
 
 // translateGoogle is the browser translation endpoint lookup has always

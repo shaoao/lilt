@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -117,13 +119,48 @@ func TestIsLine(t *testing.T) {
 	}
 }
 
+// youdaoPage is the shape of the dictionary page the parser reads: the
+// machine translation block for an English sentence, or the equivalent list
+// for a Chinese phrase.
+func youdaoPage(src, zh string) string {
+	return `<div id="ydTrans"><div class="trans-container">` +
+		`<p>` + src + `</p><p>` + zh + `</p>` +
+		`<p>以上为机器翻译结果，长、整句建议使用 人工翻译 。</p>` +
+		`</div></div>`
+}
+
+func youdaoZHPage(src, en string) string {
+	return `<div id="phrsListTab" class="trans-wrapper"><div class="trans-container"><ul><p class="wordGroup">` +
+		`<span class="contentTitle"><a class="search-js" href="#">` + en + `</a></span>` +
+		`</p></ul><a class="more-example" href="#">在例句中比较</a></div></div>`
+}
+
+// TestYoudaoParsers checks both directions of the dictionary page parser:
+// an English sentence's translation sits between the source and the
+// disclaimer, and a Chinese phrase's English equivalents sit in content
+// titles.
+func TestYoudaoParsers(t *testing.T) {
+	src := "Hello world, this is a test."
+	page := youdaoPage(src, "你好，世界，这是一个测试。")
+	if got := youdaoChineseFrom(page); got != "你好，世界，这是一个测试。" {
+		t.Errorf("English page translation = %q", got)
+	}
+	zh := youdaoZHPage("今天天气很好", "The weather is good today.")
+	if got := youdaoEnglishFrom(zh); got != "The weather is good today." {
+		t.Errorf("Chinese page translation = %q", got)
+	}
+	if got := youdaoChineseFrom(`<html>no translation</html>`); got != "" {
+		t.Errorf("missing block gave %q", got)
+	}
+}
+
 // TestTranslateKeepsParagraphShape proves a paragraph is translated one
 // sentence at a time — so a long request is not cut short — and then put back
 // together as the single line the reading page started with.
 func TestTranslateKeepsParagraphShape(t *testing.T) {
-	oldSpeecher, oldGoogle := speecherTranslateURL, googleTranslateURL
+	oldYoudao, oldSpeecher, oldGoogle := youdaoTranslateBase, speecherTranslateURL, googleTranslateURL
 	t.Cleanup(func() {
-		speecherTranslateURL, googleTranslateURL = oldSpeecher, oldGoogle
+		youdaoTranslateBase, speecherTranslateURL, googleTranslateURL = oldYoudao, oldSpeecher, oldGoogle
 	})
 	var calls int64
 	answers := map[string]string{
@@ -132,15 +169,16 @@ func TestTranslateKeepsParagraphShape(t *testing.T) {
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt64(&calls, 1)
-		q := r.URL.Query().Get("q")
-		tr, ok := answers[q]
+		src := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/w/eng/"), "/")
+		tr, ok := answers[src]
 		if !ok {
-			t.Errorf("unexpected chunk %q", q)
+			t.Errorf("unexpected chunk %q", src)
 			tr = "?"
 		}
-		fmt.Fprintf(w, `{"translation":%q}`, tr)
+		fmt.Fprint(w, youdaoPage(src, tr))
 	}))
 	defer srv.Close()
+	youdaoTranslateBase = srv.URL + "/w/eng/"
 	speecherTranslateURL = srv.URL + "/index.php?action=translate"
 	googleTranslateURL = srv.URL + "/google"
 
@@ -156,18 +194,29 @@ func TestTranslateKeepsParagraphShape(t *testing.T) {
 	}
 }
 
-// TestSpeecherIsDefaultAndGoogleIsFallback pins the order translators are
-// tried in: an ordinary connection never has to reach Google, and a failed
-// domestic request still falls through to the browser endpoint.
-func TestSpeecherIsDefaultAndGoogleIsFallback(t *testing.T) {
-	oldSpeecher, oldGoogle := speecherTranslateURL, googleTranslateURL
+// TestYoudaoIsDefaultAndGoogleIsFallback pins the order translators are
+// tried in: Youdao answers ordinary lookups fastest, speecher is the first
+// fallback, and Google is only reached when both domestic services cannot
+// answer.
+func TestYoudaoIsDefaultAndGoogleIsFallback(t *testing.T) {
+	oldYoudao, oldSpeecher, oldGoogle := youdaoTranslateBase, speecherTranslateURL, googleTranslateURL
 	t.Cleanup(func() {
-		speecherTranslateURL, googleTranslateURL = oldSpeecher, oldGoogle
+		youdaoTranslateBase, speecherTranslateURL, googleTranslateURL = oldYoudao, oldSpeecher, oldGoogle
 	})
-	var sCalls, gCalls int64
+	var yCalls, sCalls, gCalls int64
+	youdao := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt64(&yCalls, 1)
+		src := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/w/eng/"), "/")
+		if src != "youdao-ok" {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		fmt.Fprint(w, youdaoPage(src, "有道译文"))
+	}))
+	defer youdao.Close()
 	speecher := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt64(&sCalls, 1)
-		if r.URL.Query().Get("q") == "fallback-only" {
+		if r.URL.Query().Get("q") != "speecher-only" {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
@@ -179,19 +228,52 @@ func TestSpeecherIsDefaultAndGoogleIsFallback(t *testing.T) {
 		fmt.Fprint(w, `[["备用译文","en"]]`)
 	}))
 	defer google.Close()
+	youdaoTranslateBase = youdao.URL + "/w/eng/"
 	speecherTranslateURL = speecher.URL + "/index.php?action=translate"
 	googleTranslateURL = google.URL + "/translate_a/t"
 
-	if got, err := translateChunk(context.Background(), "domestic-first", "zh-CN"); err != nil || got != "国内译文" {
-		t.Fatalf("default translation = %q, %v; want speecher answer", got, err)
+	if got, err := translateChunk(context.Background(), "youdao-ok", "zh-CN"); err != nil || got != "有道译文" {
+		t.Fatalf("default translation = %q, %v; want Youdao answer", got, err)
+	}
+	if atomic.LoadInt64(&sCalls) != 0 || atomic.LoadInt64(&gCalls) != 0 {
+		t.Fatal("fallbacks were called even though Youdao answered")
+	}
+	if got, err := translateChunk(context.Background(), "speecher-only", "zh-CN"); err != nil || got != "国内译文" {
+		t.Fatalf("speecher fallback = %q, %v; want speecher answer", got, err)
 	}
 	if atomic.LoadInt64(&gCalls) != 0 {
 		t.Fatal("Google was called even though speecher answered")
 	}
 	if got, err := translateChunk(context.Background(), "fallback-only", "zh-CN"); err != nil || got != "备用译文" {
-		t.Fatalf("fallback translation = %q, %v; want Google answer", got, err)
+		t.Fatalf("google fallback = %q, %v; want Google answer", got, err)
 	}
-	if atomic.LoadInt64(&sCalls) != 2 || atomic.LoadInt64(&gCalls) != 1 {
-		t.Fatalf("calls: speecher=%d google=%d, want 2 and 1", sCalls, gCalls)
+	if y, s, g := atomic.LoadInt64(&yCalls), atomic.LoadInt64(&sCalls), atomic.LoadInt64(&gCalls); y != 3 || s != 2 || g != 1 {
+		t.Fatalf("calls: youdao=%d speecher=%d google=%d, want 3, 2 and 1", y, s, g)
+	}
+}
+
+// TestLiveYoudaoTranslate reaches the real Youdao dictionary pages; it is
+// skipped unless LILT_LIVE=1 so the normal run stays offline.
+func TestLiveYoudaoTranslate(t *testing.T) {
+	if os.Getenv("LILT_LIVE") == "" {
+		t.Skip("set LILT_LIVE=1 to reach dict.youdao.com")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	zh, err := translateChunk(ctx, "The weather is good today and the sky is clear.", "zh")
+	if err != nil || !strings.Contains(zh, "天气") {
+		t.Fatalf("en->zh = %q, %v", zh, err)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("Youdao took %v", d)
+	}
+	en, err := translateChunk(ctx, "今天天气很好，我们出去走走吧。", "en")
+	if err != nil || !strings.Contains(strings.ToLower(en), "weather") {
+		t.Fatalf("zh->en = %q, %v", en, err)
+	}
+	res, err := Quick(ctx, "serendipity")
+	if err != nil || res.Word == "" {
+		t.Fatalf("Quick = %+v, %v", res, err)
 	}
 }

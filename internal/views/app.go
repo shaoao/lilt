@@ -959,8 +959,6 @@ type App struct {
 	readSlug          string
 	readLesson        speecher.Lesson
 	readParas         []string
-	readSentences     []string
-	readSpeakGap      time.Time
 	readLessonLoaded  bool
 	readLessonBusy    bool
 	readLessonErr     string
@@ -988,15 +986,8 @@ type App struct {
 	readAudioDur      time.Duration
 	readAudioGen      int
 	readAudioLoadCh   chan readAudioLoaded
-	readSpeakMode     bool
-	readSpeakIdx      int
-	readSpeakBusy     bool
-	readSpeakErr      string
-	readSpeakGen      int
-	readSpeakPlayer   *audio.Player
-	readSpeakLoadCh   chan readSpeakLoaded
-	readSpeakEnded    atomic.Bool
-	readSpeakScroll   ui.ScrollState
+	readPron          readPronState
+	readPronCh        chan pronEvent
 	readShelfAt       time.Time
 	readShelfKey      string
 	// readLevelAll tracks which level groups in 全部 have had their hidden
@@ -1010,6 +1001,28 @@ type App struct {
 	topicAt     time.Time
 	topicAnchor ui.Rect
 	moreAt      time.Time
+
+	// 人机验证: speecher.org sometimes puts a picture check in front of its
+	// library. The popup shows the picture, takes four clicks in order and
+	// saves the cookie the site gives back; pending loads retry afterwards.
+	checkOpen       bool
+	checkLoading    bool
+	checkSubmitting bool
+	checkErr        string
+	checkObj        *speecher.HumanCheck
+	checkBmp        *ui.Bitmap
+	checkPage       string
+	checkGen        int
+	checkShownAt    time.Time
+	checkClicks     []speecher.HumanCheckClick
+	checkMoves      int
+	checkLastX      float32
+	checkLastY      float32
+	checkHasLast    bool
+	checkPress      bool
+	checkRetries    []func()
+	checkAskCh      chan checkAsk
+	checkCh         chan checkResult
 }
 
 // cachedFindWeb is one online answer kept for the sitting, with the shelf's
@@ -1105,14 +1118,6 @@ type readAudioLoaded struct {
 	prev     string
 }
 
-// readSpeakLoaded is one sentence of read-aloud speech arriving.
-type readSpeakLoaded struct {
-	gen    int
-	idx    int
-	player *audio.Player
-	err    string
-}
-
 // matchHold is how long a finished matching board stays on screen before it
 // is judged.
 const matchHold = 680 * time.Millisecond
@@ -1134,7 +1139,9 @@ func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.S
 		readLessonCh:    make(chan readLessonResult, 1),
 		readZHCh:        make(chan readZHResult, 1),
 		readAudioLoadCh: make(chan readAudioLoaded, 1),
-		readSpeakLoadCh: make(chan readSpeakLoaded, 1),
+		readPronCh:      make(chan pronEvent, 24),
+		checkAskCh:      make(chan checkAsk, 8),
+		checkCh:         make(chan checkResult, 4),
 		listenSpeed:     1,
 		listenAccent:    "gb",
 		readAudioAccent: "gb",
@@ -1416,6 +1423,7 @@ func (a *App) chrome(c *ui.Context, tk design.Palette) {
 	a.flameLostNotice(c, tk)
 	a.findPanel(c, tk)
 	a.weeklyPanel(c, tk)
+	a.humanCheckLayer(c, tk)
 }
 
 // flameLostNotice says, once, that the flame went out: a missed day broke
@@ -2389,7 +2397,7 @@ func (a *App) DebugShow(name string) {
 	case "reading-speak":
 		a.screen = ScreenReading
 		a.readView = 0
-		a.debugOpenReadingSpeak()
+		a.debugOpenReadingPron()
 	case "typing":
 		a.screen = ScreenTyping
 		a.typingView = 0

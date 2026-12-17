@@ -88,7 +88,12 @@ func (a *App) pollListenExtras(c *ui.Context) {
 	case r := <-a.listenOnlineCh:
 		a.listenOnlineLoading = false
 		if r.err != nil {
-			a.listenOnlineErr = speecherError(r.err)
+			a.listenOnlineErr = a.speecherError(r.err)
+			a.addCheckRetry(r.err, func() {
+				a.listenOnlineLoading = false
+				a.listenOnlineErr = ""
+				a.ensureOnline()
+			})
 			return
 		}
 		a.listenOnline = r.list
@@ -104,20 +109,6 @@ func (a *App) pollListenExtras(c *ui.Context) {
 	if a.listenOnlineLoading || a.listenAccentBusy {
 		c.After(70 * time.Millisecond)
 	}
-}
-
-func speecherError(err error) string {
-	if err == nil {
-		return ""
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "连接超时了，检查网络后再试一次。"
-	}
-	s := err.Error()
-	if strings.Contains(s, "403") {
-		return "speecher.org 暂时没有回答，稍后再试一次。"
-	}
-	return s
 }
 
 // listenCount is how many entries a book holds.
@@ -1190,7 +1181,7 @@ func (a *App) listenOpenImported(idx int, pos time.Duration) {
 			}
 		})
 		if err != nil {
-			a.deliverListen(listenLoaded{gen: gen, err: "朗读语音没有生成：" + speecherError(err)})
+			a.deliverListen(listenLoaded{gen: gen, err: "朗读语音没有生成：" + a.speecherError(err)})
 			return
 		}
 		p, err := openListenAudio(path)
@@ -1289,11 +1280,21 @@ func (a *App) listenOpenOnline(idx int, pos time.Duration) {
 		}()
 		wg.Wait()
 		if lerr != nil {
-			a.deliverListen(listenLoaded{gen: gen, err: "没有拿到这篇听力：" + speecherError(lerr)})
+			a.addCheckRetry(lerr, func() {
+				if a.screen == ScreenListening && a.listenBook == listenBookOnline && a.listenLesson == idx && a.listenGen == gen {
+					a.listenOpenOnline(idx, pos)
+				}
+			})
+			a.deliverListen(listenLoaded{gen: gen, err: "没有拿到这篇听力：" + a.speecherError(lerr)})
 			return
 		}
 		if derr != nil {
-			a.deliverListen(listenLoaded{gen: gen, err: "录音没有加载下来：" + speecherError(derr)})
+			a.addCheckRetry(derr, func() {
+				if a.screen == ScreenListening && a.listenBook == listenBookOnline && a.listenLesson == idx && a.listenGen == gen {
+					a.listenOpenOnline(idx, pos)
+				}
+			})
+			a.deliverListen(listenLoaded{gen: gen, err: "录音没有加载下来：" + a.speecherError(derr)})
 			return
 		}
 		p, err := openListenAudioBytes(data)
@@ -1404,7 +1405,7 @@ func (a *App) listenAccentChip(c *ui.Context, tk design.Palette, ink listenInk) 
 			data, err := speecher.ListeningAudioData(ctx, slug, next, nil)
 			if err != nil {
 				a.listenAccentCh <- listenAccentResult{gen: gen, accent: prev, pos: pos, play: play,
-					err: speecherError(err)}
+					err: a.speecherError(err)}
 				return
 			}
 			p, err := openListenAudioBytes(data)
@@ -1488,23 +1489,36 @@ func (a *App) applyListenAccent(c *ui.Context, r listenAccentResult) {
 
 // ---- quiz inline beneath the subtitles -----------------------------------
 
-// listenQuizJump is the one-gesture route from the transcript to 听力理解.
-// The page itself owns the outer scrollbar; this button simply aims it at
-// the quiz heading measured on the previous frame.
+// listenQuizJump is the header's one-gesture route from the transcript to
+// 听力理解. It sits right beside the accent chip, left of it, so the two
+// reading aids share one row; the page itself owns the outer scrollbar and
+// this button aims it at the quiz heading measured on the previous frame.
 func (a *App) listenQuizJump(c *ui.Context, tk design.Palette, ink listenInk) {
 	if len(a.listenQuiz) == 0 {
 		return
 	}
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-		ui.Spacer(c).Grow(1)
-		btn, clicked := tagButton(c, tk, "listen-quiz-jump", "直达听力理解", lucide.ArrowDown())
-		_ = btn
-		if clicked && a.listenQuizY > 0 {
-			target := a.listenPlayScroll.Y + a.listenQuizY - a.listenPlayBox.Y - 12
-			a.listenPlayScroll.ScrollTo(0, max(0, target), design.Settle)
-			c.Invalidate()
-		}
+	b := tap(c).Key("listen-quiz-jump").Height(30).PaddingX(10).Radius(9).
+		Row().AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer)
+	bg := tk.Well
+	if b.Hovered() {
+		bg = hoverWash(tk)
+	}
+	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	if tk.Sketch {
+		skOutline(b, 8, withAlpha(tk.Ink, 0.42), 1.35, skSeed("listen-quiz-jump")+2.1)
+	}
+	b.Label("听力理解")
+	smallTip(c, tk, b, "直达听力理解")
+	pressPose(b)
+	b.Children(func() {
+		ui.Icon(c, lucide.ArrowDown()).FontSize(12).TextColor(ink.text(tk))
+		text(c, "听力理解", design.SizeMicro, 600, tk.Text)
 	})
+	if b.Clicked() && a.listenQuizY > 0 {
+		target := a.listenPlayScroll.Y + a.listenQuizY - a.listenPlayBox.Y - 12
+		a.listenPlayScroll.ScrollTo(0, max(0, target), design.Settle)
+		c.Invalidate()
+	}
 }
 
 // listenQuizInline is the comprehension check under an online lesson's

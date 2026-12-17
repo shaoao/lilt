@@ -33,8 +33,12 @@ const (
 	baseURL   = "https://speecher.org/index.php"
 	siteURL   = "https://speecher.org"
 	userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Lilt/1.0"
+	// siteReferer goes with every request: Cloudflare in front of the site
+	// challenges traffic that arrives without one, while an in-site
+	// referer is treated as ordinary browsing.
+	siteReferer = siteURL + "/zh/"
 
-	catalogTTL   = 10 * time.Minute
+	catalogTTL   = 30 * time.Minute
 	lessonTTL    = 15 * time.Minute
 	dataTTL      = 6 * time.Minute
 	ttsTTL       = 15 * time.Minute
@@ -46,6 +50,17 @@ const (
 
 var client = &http.Client{
 	Timeout: 90 * time.Second,
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		// Keep the redirect to the human check page rather than following
+		// it, so content loaders can tell it apart from a real page.
+		if isCheckLoc(req.URL.String()) {
+			return http.ErrUseLastResponse
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	},
 	Transport: &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 		DialContext: (&net.Dialer{
@@ -73,6 +88,7 @@ func SetCacheDir(dir string) {
 	cacheDir = dir
 	dirMu.Unlock()
 	resetMemory()
+	resetSession()
 	if dir != "" {
 		_ = os.RemoveAll(filepath.Join(dir, "speecher"))
 	}
@@ -237,6 +253,15 @@ func ListeningCatalog(ctx context.Context) ([]ListeningLesson, error) {
 
 	body, err := fetchBytes(ctx, siteURL+"/zh/english/listening", nil)
 	if err != nil {
+		// A refresh that fails keeps the last good catalogue on screen
+		// rather than emptying the shelf the learner is browsing.
+		catMu.Lock()
+		if listCat != nil {
+			out := listCat
+			catMu.Unlock()
+			return out, nil
+		}
+		catMu.Unlock()
 		return nil, err
 	}
 	page := string(body)
@@ -276,6 +301,13 @@ func ReadingLibrary(ctx context.Context) (*ReadingCatalog, error) {
 
 	body, err := fetchBytes(ctx, siteURL+"/zh/english/reading", nil)
 	if err != nil {
+		catMu.Lock()
+		if readCat != nil {
+			out := readCat
+			catMu.Unlock()
+			return out, nil
+		}
+		catMu.Unlock()
 		return nil, err
 	}
 	page := string(body)
@@ -663,18 +695,58 @@ func cacheData(key string, data []byte) {
 	}
 }
 
+// applyHeaders puts the headers speecher.org expects on one request: the
+// app's stable user agent (the human-check cookie is tied to it), a referer
+// from the site itself, and the saved check cookie when there is one.
+func applyHeaders(req *http.Request, referer string) {
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Accept", "*/*")
+	req.Header.Set("Accept-Encoding", "identity")
+	if referer == "" {
+		referer = siteReferer
+	}
+	req.Header.Set("Referer", referer)
+	if c := sessionCookie(); c != "" {
+		req.Header.Set("Cookie", c)
+	}
+}
+
 func fetchBytes(ctx context.Context, rawurl string, on func(done, total int64)) ([]byte, error) {
+	return fetchBytesReferer(ctx, rawurl, siteReferer, on)
+}
+
+func fetchBytesReferer(ctx context.Context, rawurl, referer string, on func(done, total int64)) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawurl, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set("Accept-Encoding", "identity")
+	applyHeaders(req, referer)
 	resp, err := client.Do(req)
+	if err != nil && ctx.Err() == nil {
+		// A dropped connection on a phone network is common; one quiet
+		// retry recovers a page without making the learner try again.
+		select {
+		case <-ctx.Done():
+		case <-time.After(250 * time.Millisecond):
+			req2, rerr := http.NewRequestWithContext(ctx, http.MethodGet, rawurl, nil)
+			if rerr == nil {
+				applyHeaders(req2, referer)
+				resp, err = client.Do(req2)
+			}
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		if loc := resp.Header.Get("Location"); isCheckLoc(loc) {
+			return nil, &HumanCheckError{URL: resolveSiteURL(rawurl, loc)}
+		}
+	}
+	if resp.StatusCode == http.StatusForbidden {
+		return nil, errors.New("speecher.org 拒绝了这次访问，稍后再试一次")
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("speecher 返回 %d", resp.StatusCode)
 	}
@@ -704,6 +776,11 @@ func fetchBytes(ctx context.Context, rawurl string, on func(done, total int64)) 
 	}
 	if out.Len() == 0 {
 		return nil, errors.New("speecher 返回了空内容")
+	}
+	// A check page is only an obstacle when it came in answer to an ordinary
+	// page; fetched on purpose, it is the page the caller wants.
+	if !isCheckLoc(rawurl) && isCheckPage(out.Bytes()) {
+		return nil, &HumanCheckError{URL: checkURLFromBody(out.Bytes())}
 	}
 	return out.Bytes(), nil
 }

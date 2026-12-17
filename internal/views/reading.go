@@ -16,10 +16,10 @@ import (
 )
 
 // 阅读 is the third app in the window: graded English passages with
-// comprehension questions and read-aloud speech from speecher.org. It has
-// two pages — the shelf with search and level filters, and one article with
-// its quiz, player and read-aloud list — and it uses the same palette,
-// entrances and springs as the rest of Lilt.
+// comprehension questions and a pronunciation check recorded from the
+// microphone. It has two pages — the shelf with search and level filters,
+// and one article with its quiz, player and check — and it uses the same
+// palette, entrances and springs as the rest of Lilt.
 
 // readColors is the reading app's ink: an indigo that sits beside the
 // listening volumes' warm reds and the typing app's green.
@@ -70,14 +70,20 @@ func (a *App) readingPage(c *ui.Context, tk design.Palette) {
 	})
 }
 
-// pollRead takes results from the workers and runs the read-aloud queue.
+// pollRead takes results from the workers.
 func (a *App) pollRead(c *ui.Context) {
+	a.pollPron(c)
 	for n := 0; n < 4; n++ {
 		select {
 		case r := <-a.readCatalogCh:
 			a.readCatalogBusy = false
 			if r.err != nil {
-				a.readCatalogErr = speecherError(r.err)
+				a.readCatalogErr = a.speecherError(r.err)
+				a.addCheckRetry(r.err, func() {
+					a.readCatalogBusy = false
+					a.readCatalogErr = ""
+					a.ensureReadingCatalog()
+				})
 				continue
 			}
 			if r.cat != nil {
@@ -100,7 +106,20 @@ func (a *App) pollRead(c *ui.Context) {
 			}
 			a.readLessonBusy = false
 			if r.err != nil {
-				a.readLessonErr = speecherError(r.err)
+				a.readLessonErr = a.speecherError(r.err)
+				slug := a.readSlug
+				a.addCheckRetry(r.err, func() {
+					if slug == "" || a.readSlug != slug || a.screen != ScreenReading || a.readView != 1 {
+						return
+					}
+					a.readLessonErr = ""
+					for i, l := range a.readCatalog {
+						if l.Slug == slug {
+							a.openReadingArticle(i)
+							return
+						}
+					}
+				})
 				continue
 			}
 			a.applyReadLesson(r.lesson)
@@ -182,57 +201,6 @@ func (a *App) pollRead(c *ui.Context) {
 			n = 4
 		}
 	}
-	for n := 0; n < 4; n++ {
-		select {
-		case r := <-a.readSpeakLoadCh:
-			if r.gen != a.readSpeakGen {
-				if r.player != nil {
-					r.player.Close()
-				}
-				continue
-			}
-			a.readSpeakBusy = false
-			if r.err != "" {
-				a.readSpeakErr = r.err
-				continue
-			}
-			if a.readSpeakPlayer != nil {
-				a.readSpeakPlayer.Close()
-			}
-			a.readSpeakPlayer = r.player
-			a.readSpeakIdx = r.idx
-			a.readSpeakErr = ""
-			r.player.SetPreservesPitch(true)
-			p := r.player
-			p.OnEnd(func() { a.readSpeakEnded.Store(true) })
-			p.Play()
-		default:
-			n = 4
-		}
-	}
-
-	// Read-aloud queue: after one sentence ends a short pause follows, then
-	// the next sentence starts; after the last one the queue stops.
-	if a.readSpeakMode && !a.readSpeakBusy {
-		if a.readSpeakPlayer != nil && a.readSpeakEnded.Swap(false) {
-			a.readSpeakGap = time.Now().Add(160 * time.Millisecond)
-		}
-		if !a.readSpeakGap.IsZero() && !time.Now().Before(a.readSpeakGap) {
-			a.readSpeakGap = time.Time{}
-			next := a.readSpeakIdx + 1
-			if next < len(a.readSentences) && next >= 0 {
-				a.readStartSpeakAt(c, next)
-			} else {
-				a.readSpeakIdx = -1
-				if a.readSpeakPlayer != nil {
-					a.readSpeakPlayer.Close()
-					a.readSpeakPlayer = nil
-				}
-				c.Invalidate()
-			}
-		}
-	}
-
 	// Progress and animation frames.
 	if a.readAudioPlayer != nil {
 		a.readAudioPos = a.readAudioPlayer.Position()
@@ -243,16 +211,8 @@ func (a *App) pollRead(c *ui.Context) {
 			a.readAudioDur = a.readAudioPlayer.Duration()
 		}
 	}
-	if a.readCatalogBusy || a.readLessonBusy || a.readZHBusy || a.readAudioBusy || a.readSpeakBusy {
+	if a.readCatalogBusy || a.readLessonBusy || a.readZHBusy || a.readAudioBusy {
 		c.After(80 * time.Millisecond)
-	}
-	if a.readSpeakMode {
-		if a.readSpeakPlayer != nil && a.readSpeakPlayer.Playing() {
-			c.After(80 * time.Millisecond)
-		}
-		if !a.readSpeakGap.IsZero() || a.readSpeakBusy {
-			c.After(60 * time.Millisecond)
-		}
 	}
 }
 
@@ -261,7 +221,8 @@ func (a *App) applyReadLesson(l speecher.Lesson) {
 	a.readLessonLoaded = true
 	a.readLessonErr = ""
 	a.readParas = speecher.SplitParagraphs(l.Body)
-	a.readSentences = speecher.SplitSentences(l.Body)
+	a.readPronDiscard()
+	a.ensureReadTokens(l.Body)
 	a.readAnswers = make([]int, len(l.Questions))
 	for i := range a.readAnswers {
 		a.readAnswers[i] = -1
@@ -293,7 +254,6 @@ func (a *App) openReadingArticle(idx int) {
 	a.readLessonErr = ""
 	a.readLesson = speecher.Lesson{Slug: l.Slug, Level: l.Level, Title: l.Title}
 	a.readParas = nil
-	a.readSentences = nil
 	a.readAnswers = nil
 	a.readChecked = false
 	a.readCheckedAt = time.Time{}
@@ -302,10 +262,7 @@ func (a *App) openReadingArticle(idx int) {
 	a.readZHBusy = false
 	a.readZHGen++
 	a.readStopAudio()
-	a.readStopSpeak()
-	a.readSpeakMode = false
-	a.readSpeakIdx = -1
-	a.readSpeakErr = ""
+	a.readPronDiscard()
 	a.readSpeedOpen = false
 	a.readDetailScroll.Y = 0
 	a.readGen++
@@ -321,9 +278,7 @@ func (a *App) openReadingArticle(idx int) {
 // readBack walks the reading stack back one page.
 func (a *App) readBack() {
 	a.readStopAudio()
-	a.readStopSpeak()
-	a.readSpeakMode = false
-	a.readSpeakIdx = -1
+	a.readPronDiscard()
 	a.readSpeedOpen = false
 	a.readGen++
 	a.readLessonBusy = false
@@ -339,9 +294,7 @@ func (a *App) leaveReading(next Screen) {
 		return
 	}
 	a.readStopAudio()
-	a.readStopSpeak()
-	a.readSpeakMode = false
-	a.readSpeakIdx = -1
+	a.readPronDiscard()
 	a.readGen++
 	a.readLessonBusy = false
 }
@@ -359,7 +312,7 @@ func (a *App) readToggleAudio(c *ui.Context) {
 			if a.readAudioDur > 0 && p.Position() >= a.readAudioDur-40*time.Millisecond {
 				p.Seek(0)
 			}
-			a.readStopSpeakQuiet()
+			a.readPronQuiet()
 			p.Play()
 		}
 		a.readAudioPos = p.Position()
@@ -370,7 +323,7 @@ func (a *App) readToggleAudio(c *ui.Context) {
 }
 
 func (a *App) readStartAudio(c *ui.Context) {
-	a.readStopSpeakQuiet()
+	a.readPronQuiet()
 	a.readAudioBusy = true
 	a.readAudioErr = ""
 	a.readAudioGen++
@@ -385,7 +338,7 @@ func (a *App) readStartAudio(c *ui.Context) {
 		defer cancel()
 		data, err := speecher.ReadingAudioData(ctx, slug, accent, nil)
 		if err != nil {
-			a.readAudioLoadCh <- readAudioLoaded{gen: gen, err: "录音没有加载下来：" + speecherError(err)}
+			a.readAudioLoadCh <- readAudioLoaded{gen: gen, err: "录音没有加载下来：" + a.speecherError(err)}
 			return
 		}
 		p, err := openListenAudioBytes(data)
@@ -431,7 +384,7 @@ func (a *App) readSwapAudio(c *ui.Context, prev, next string) {
 		data, err := speecher.ReadingAudioData(ctx, slug, next, nil)
 		if err != nil {
 			a.readAudioLoadCh <- readAudioLoaded{gen: gen, swap: true, prev: prev, pos: pos,
-				play: play, err: "录音没有加载下来：" + speecherError(err)}
+				play: play, err: "录音没有加载下来：" + a.speecherError(err)}
 			return
 		}
 		p, err := openListenAudioBytes(data)
@@ -489,79 +442,6 @@ func (a *App) readEnsureZH() {
 		zh := dictionary.TranslateLines(ctx, paras)
 		a.readZHCh <- readZHResult{gen: gen, zh: zh}
 	}()
-}
-
-// ---- read-aloud speech ------------------------------------------------------
-
-// readToggleSpeak toggles the read-aloud list. Opening it stops the article
-// recording so two voices never speak over each other, and starts from the
-// first sentence.
-func (a *App) readToggleSpeak(c *ui.Context) {
-	if a.readSpeakMode {
-		a.readStopSpeak()
-		a.readSpeakMode = false
-		a.readSpeakIdx = -1
-		c.Invalidate()
-		return
-	}
-	a.readSpeakMode = true
-	a.readSpeakErr = ""
-	a.readStopAudio()
-	a.readSpeakScroll.Y = 0
-	a.readStartSpeakAt(c, 0)
-}
-
-// readStartSpeakAt turns one sentence into speech with speecher's TTS
-// endpoint, caching each sentence, and plays it.
-func (a *App) readStartSpeakAt(c *ui.Context, idx int) {
-	if idx < 0 || idx >= len(a.readSentences) {
-		return
-	}
-	a.readStopSpeakQuiet()
-	a.readSpeakGen++
-	gen := a.readSpeakGen
-	a.readSpeakBusy = true
-	a.readSpeakErr = ""
-	a.readSpeakIdx = idx
-	a.readSpeakGap = time.Time{}
-	a.readSpeakEnded.Store(false)
-	text := a.readSentences[idx]
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-		defer cancel()
-		data, err := speecher.TTSAudioData(ctx, text, "en-us")
-		if err != nil {
-			a.readSpeakLoadCh <- readSpeakLoaded{gen: gen, idx: idx, err: speecherError(err)}
-			return
-		}
-		p, err := openListenAudioBytes(data)
-		if err != nil {
-			a.readSpeakLoadCh <- readSpeakLoaded{gen: gen, idx: idx, err: err.Error()}
-			return
-		}
-		a.readSpeakLoadCh <- readSpeakLoaded{gen: gen, idx: idx, player: p}
-	}()
-	c.Invalidate()
-}
-
-// readStopSpeak closes the speech player and invalidates any sentence in
-// flight.
-func (a *App) readStopSpeak() {
-	a.readStopSpeakQuiet()
-	a.readSpeakIdx = -1
-	a.readSpeakErr = ""
-	a.readSpeakGap = time.Time{}
-}
-
-func (a *App) readStopSpeakQuiet() {
-	a.readSpeakGen++
-	a.readSpeakBusy = false
-	a.readSpeakGap = time.Time{}
-	a.readSpeakEnded.Store(false)
-	if a.readSpeakPlayer != nil {
-		a.readSpeakPlayer.Close()
-		a.readSpeakPlayer = nil
-	}
 }
 
 // ---- shelf -----------------------------------------------------------------
@@ -664,7 +544,7 @@ func (a *App) readShelfPage(c *ui.Context, tk design.Palette) {
 			ui.Column(c).Gap(3).PaddingTop(2).Children(func() {
 				text(c, "文章、理解题与朗读语音来自 speecher.org；全部在线查看，只在内存里短暂缓存，不保存到本地。",
 					design.SizeMicro, 400, tk.Faint)
-				text(c, "每篇文章都可以听录音、逐句朗读、查看中文翻译并做理解题。",
+				text(c, "每篇文章都可以听录音、检查发音、查看中文翻译并做理解题。",
 					design.SizeMicro, 400, tk.Faint)
 			})
 		})
@@ -942,18 +822,9 @@ func (a *App) readArticlePage(c *ui.Context, tk design.Palette) {
 					text(c, a.readAudioErr, design.SizeCaption, 500, tk.Error)
 				})
 			}
-			if a.readSpeakErr != "" {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, lucide.AlertCircle()).FontSize(13).TextColor(tk.Error)
-					text(c, a.readSpeakErr, design.SizeCaption, 500, tk.Error)
-				})
-			}
-
-			if a.readSpeakMode {
-				a.readSpeakPanel(c, tk, ink)
-			} else {
-				a.readPassage(c, tk, ink)
-			}
+			a.readPronStatusRow(c, tk, ink)
+			a.readPassage(c, tk, ink)
+			a.readPronMistakes(c, tk, ink)
 			if len(a.readLesson.Questions) > 0 {
 				a.readQuiz(c, tk, ink)
 			}
@@ -1064,9 +935,8 @@ func (a *App) readControls(c *ui.Context, tk design.Palette, ink listenInk) {
 			}
 		})
 
-		// Read-aloud toggle
-		a.readModeToggle(c, tk, ink, "read-speak", "朗读", lucide.AudioLines(),
-			a.readSpeakMode, func() { a.readToggleSpeak(c) })
+		// 检查发音
+		a.readPronButton(c, tk, ink)
 
 		// Chinese toggle
 		a.readModeToggle(c, tk, ink, "read-zh", "中文", lucide.Languages(),
@@ -1309,6 +1179,7 @@ func (a *App) readFontSize() float32 {
 // English paragraph it belongs to, so the two read as one pair.
 func (a *App) readPassage(c *ui.Context, tk design.Palette, ink listenInk) {
 	fs := a.readFontSize()
+	marks := a.readPron.marks
 	box := card(c, tk).FillWidth().Padding(24).Gap(14)
 	box.Children(func() {
 		if a.readShowZH && a.readZHBusy && len(a.readZH) == 0 {
@@ -1317,10 +1188,16 @@ func (a *App) readPassage(c *ui.Context, tk design.Palette, ink listenInk) {
 				text(c, "正在翻译全文…", design.SizeMicro, 500, tk.Faint)
 			})
 		}
+		base := 0
 		for i, para := range a.readParas {
 			i, para := i, para
+			words := len(strings.Fields(para))
 			ui.Column(c).FillWidth().Gap(5).Children(func() {
-				a.englishLineClickLead(c, tk, para, fs, 400, tk.Text, "readw:"+itoa(i), 1.64)
+				if len(marks) > 0 {
+					a.readPassageMarked(c, tk, para, fs, "readw:"+itoa(i), base, marks)
+				} else {
+					a.englishLineClickLead(c, tk, para, fs, 400, tk.Text, "readw:"+itoa(i), 1.64)
+				}
 				if a.readShowZH && i < len(a.readZH) && a.readZH[i] != "" {
 					line := ui.Box(c).FillWidth().Padding(0, 2).Children(func() {
 						text(c, a.readZH[i], fs-3, 400, tk.Muted).LineHeight(1.55)
@@ -1329,106 +1206,52 @@ func (a *App) readPassage(c *ui.Context, tk design.Palette, ink listenInk) {
 					stagger(line, uint64(i+1), 0)
 				}
 			})
+			base += words
 		}
 	})
 	_ = ink
 }
 
-// readSpeakPanel is the read-aloud list: every sentence is a row, the one
-// being spoken is marked with the spring highlight, and tapping a sentence
-// starts the speech from there.
-func (a *App) readSpeakPanel(c *ui.Context, tk design.Palette, ink listenInk) {
-	card(c, tk).FillWidth().Padding(6).Children(func() {
-		// Header
-		ui.Row(c).FillWidth().Padding(10, 10).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Box(c).Size(32, 32).Radius(9).Center().Background(ink.tint).Children(func() {
-				ui.Icon(c, lucide.AudioWaveform()).FontSize(15).TextColor(ink.text(tk))
-			})
-			ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
-				status := "准备朗读"
-				if a.readSpeakBusy {
-					status = "正在合成语音…"
-				} else if p := a.readSpeakPlayer; p != nil {
-					if p.Playing() {
-						status = "正在朗读 · " + itoa(a.readSpeakIdx+1) + " / " + itoa(len(a.readSentences))
-					} else {
-						status = "已暂停 · " + itoa(a.readSpeakIdx+1) + " / " + itoa(len(a.readSentences))
-					}
-				} else if a.readSpeakIdx >= 0 {
-					status = "第 " + itoa(a.readSpeakIdx+1) + " 句"
-				}
-				text(c, "逐句朗读", design.SizeCallout, 650, tk.Text)
-				text(c, status, design.SizeMicro, 400, tk.Faint)
-			})
-			// Pause / play current
-			pp, clickedPP := iconButton(c, tk, lucide.Play(), 15, 32, ink.text(tk))
-			if p := a.readSpeakPlayer; p != nil && p.Playing() {
-				pp, clickedPP = iconButton(c, tk, lucide.Pause(), 15, 32, ink.text(tk))
+// readPassageMarked draws one paragraph word by word with the pronunciation
+// check's verdict painted on each word: green for words read right, red for
+// wrong ones with a wavy underline, faded for words not read. Every word is
+// still a lookup target.
+func (a *App) readPassageMarked(c *ui.Context, tk design.Palette, para string, fs float32,
+	key string, base int, marks []pronMark) {
+	row := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Start).AlignContent(ui.Start).Gap(fs * 0.28)
+	okRGB, badRGB := ui.Color(ui.RGB(0, 163, 131)), ui.Color(ui.RGB(230, 57, 85))
+	okFg, badFg := ui.RGB(0, 120, 95), ui.RGB(194, 33, 60)
+	if tk.Dark {
+		okRGB, badRGB = ui.RGB(0, 212, 170), ui.RGB(255, 77, 106)
+		okFg, badFg = ui.RGB(0, 212, 170), ui.RGB(255, 77, 106)
+	}
+	row.Children(func() {
+		for j, word := range strings.Fields(para) {
+			w := text(c, word, fs, 400, tk.Text).LineHeight(1.64)
+			w = a.clickWord(c, tk, word, key+":"+itoa(j), w)
+			gi := base + j
+			if gi >= len(marks) {
+				continue
 			}
-			smallTip(c, tk, pp, "播放 / 暂停朗读")
-			if clickedPP {
-				if p := a.readSpeakPlayer; p != nil {
-					if p.Playing() {
-						p.Pause()
-					} else {
-						p.Play()
-					}
-					c.Invalidate()
-				} else {
-					start := a.readSpeakIdx
-					if start < 0 {
-						start = 0
-					}
-					a.readStartSpeakAt(c, start)
+			m := marks[gi]
+			switch m.kind {
+			case 'o':
+				alpha := float32(0.14)
+				if w.Hovered() {
+					alpha = 0.24
 				}
-			}
-			// Restart current sentence
-			replay, clickedReplay := iconButton(c, tk, lucide.RotateCcw(), 14, 32, tk.Muted)
-			smallTip(c, tk, replay, "重听这一句")
-			if clickedReplay {
-				idx := max(0, a.readSpeakIdx)
-				a.readStartSpeakAt(c, idx)
-			}
-		})
-		hairline(c, tk)
-		ui.Scroll(c).FillWidth().MaxHeight(430).TrackScroll(&a.readSpeakScroll).Children(func() {
-			ui.Column(c).FillWidth().Padding(8).Gap(2).Children(func() {
-				for i, s := range a.readSentences {
-					i, s := i, s
-					on := i == a.readSpeakIdx
-					row := tap(c).Key("readsent:"+itoa(i)).FillWidth().
-						Padding(10, 12).Radius(10).Row().AlignItems(ui.Start).Gap(10).
-						Cursor(ui.CursorPointer)
-					hovered := row.Hovered()
-					bg := ui.Transparent
-					if on {
-						bg = ink.tint
-					} else if hovered {
-						bg = tk.Well
-					}
-					row.Background(row.AnimateColor("bg", bg, design.Cross))
-					if on && tk.Sketch {
-						skOutline(row, 9, withAlpha(ink.text(tk), 0.42), 1.3, skSeed("readsent")+float32(i)*0.7)
-					}
-					pressPose(row)
-					row.Label(s)
-					row.Children(func() {
-						ui.Box(c).Width(22).Height(20).Center().Shrink(0).Children(func() {
-							if on {
-								ui.Icon(c, lucide.Volume2()).FontSize(12).TextColor(ink.text(tk))
-							} else {
-								text(c, itoa(i+1), 10, 600, tk.Faint)
-							}
-						})
-						text(c, s, a.readFontSize(), pickN(400, 600, on), pick(tk.Text, tk.Text, on)).
-							Grow(1).Basis(0).LineHeight(1.52)
-					})
-					if row.Clicked() {
-						a.readStartSpeakAt(c, i)
-					}
+				w = w.TextColor(okFg).Radius(4).Padding(1, 2).Background(withAlpha(okRGB, alpha))
+			case 'w':
+				alpha := float32(0.14)
+				if w.Hovered() {
+					alpha = 0.24
 				}
-			})
-		})
+				w = w.TextColor(badFg).Radius(4).Padding(1, 2).Background(withAlpha(badRGB, alpha)).
+					WavyUnderline().DecorationColor(badFg).DecorationThickness(1.3)
+			case 'm':
+				w = w.TextColor(tk.Faint).Opacity(0.65).Radius(4).Padding(1, 2)
+			}
+		}
 	})
 }
 
@@ -1657,11 +1480,36 @@ func (a *App) debugLoadReadingCatalog() {
 	}
 }
 
-// debugOpenReadingSpeak shows the read-aloud sentence list for a still.
-func (a *App) debugOpenReadingSpeak() {
+// debugOpenReadingPron opens the first article with a sample pronunciation
+// verdict painted on it for the screenshot harness.
+func (a *App) debugOpenReadingPron() {
 	a.debugOpenReading()
-	a.readSpeakMode = true
-	a.readSpeakIdx = 0
+	p := &a.readPron
+	tokens := strings.Fields(a.readLesson.Body)
+	if len(tokens) == 0 {
+		return
+	}
+	p.tokens = tokens
+	ops := make([]speecher.PronOp, 0, len(tokens))
+	for i, tok := range tokens {
+		op := speecher.PronOp{T: "ok", Want: tok, Got: tok}
+		switch i {
+		case 3:
+			op = speecher.PronOp{T: "wrong", Want: tok, Got: "block"}
+		case 8:
+			op = speecher.PronOp{T: "miss", Want: tok}
+		}
+		ops = append(ops, op)
+	}
+	p.ops = ops
+	p.marks = buildPronMarks(ops)
+	p.res = speecher.PronResult{Total: len(tokens), Correct: len(tokens) - 2, Wrong: 1, Missing: 1, Ops: ops}
+	p.hasRes = true
+	p.hasScore = true
+	p.phase = pronPhaseDone
+	p.times = map[int][2]float64{3: {1.2, 1.6}}
+	p.takes = []pronTake{{start: 0, dur: 4, from: 0, to: len(tokens)}}
+	p.takeSec = 4
 }
 
 // debugOpenReading loads the catalogue and the first A1 article

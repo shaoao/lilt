@@ -1,0 +1,295 @@
+//go:build darwin
+
+package record
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+	"unsafe"
+
+	"github.com/ebitengine/purego"
+	"github.com/ebitengine/purego/objc"
+)
+
+// AVAudioRecorder is the system's own recorder, the same engine QuickTime
+// and Voice Memos use. Calling it through purego keeps the app's universal
+// build free of cgo, the way the input-method switch already is.
+//
+// The recorder writes a 16 kHz, 16-bit, mono LPCM WAV to a temporary file.
+// While it records, the session's goroutine tails that file as it grows, so
+// the same bytes serve both the streaming check and the final full pass;
+// there is no second copy of the audio in memory.
+
+var (
+	fwOnce   sync.Once
+	fwErr    error
+	msgVoid  func(objc.ID, objc.SEL, ...any)
+	selCache sync.Map // string -> objc.SEL
+)
+
+// sel returns a cached selector for an Objective-C message name.
+func sel(name string) objc.SEL {
+	if v, ok := selCache.Load(name); ok {
+		return v.(objc.SEL)
+	}
+	s := objc.RegisterName(name)
+	selCache.Store(name, s)
+	return s
+}
+
+// cstr is a Go string made safe to pass as a NUL-terminated C string.
+func cstr(s string) string { return s + "\x00" }
+
+func loadFrameworks() error {
+	fwOnce.Do(func() {
+		if _, err := purego.Dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation",
+			purego.RTLD_LAZY|purego.RTLD_GLOBAL); err != nil {
+			fwErr = errors.New("系统缺少录音组件（AVFoundation）")
+			return
+		}
+		if _, err := purego.Dlopen("/System/Library/Frameworks/AVFAudio.framework/AVFAudio",
+			purego.RTLD_LAZY|purego.RTLD_GLOBAL); err != nil {
+			fwErr = errors.New("系统缺少录音组件（AVFAudio）")
+			return
+		}
+		lib, err := purego.Dlopen("/usr/lib/libobjc.A.dylib", purego.RTLD_LAZY|purego.RTLD_GLOBAL)
+		if err != nil {
+			fwErr = errors.New("系统缺少 Objective-C 运行库")
+			return
+		}
+		addr, err := purego.Dlsym(lib, "objc_msgSend")
+		if err != nil {
+			fwErr = errors.New("系统缺少 Objective-C 消息入口")
+			return
+		}
+		purego.RegisterFunc(&msgVoid, addr)
+		if objc.GetClass("AVCaptureDevice") == 0 || objc.GetClass("AVAudioRecorder") == 0 {
+			fwErr = errors.New("系统没有可用的录音设备接口")
+		}
+	})
+	return fwErr
+}
+
+func bundled() bool {
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	return strings.Contains(exe, ".app/Contents/MacOS/")
+}
+
+// nsString makes an autoreleased NSString. The caller drains its pool.
+func nsString(s string) objc.ID {
+	return objc.ID(objc.GetClass("NSString")).Send(sel("stringWithUTF8String:"), cstr(s))
+}
+
+// goString copies an NSString into Go memory.
+func goString(s objc.ID) string {
+	if s == 0 {
+		return ""
+	}
+	p := objc.Send[unsafe.Pointer](s, sel("UTF8String"))
+	if p == nil {
+		return ""
+	}
+	var b []byte
+	for i := uintptr(0); i < 1<<20; i++ {
+		c := *(*byte)(unsafe.Add(p, i))
+		if c == 0 {
+			break
+		}
+		b = append(b, c)
+	}
+	return string(b)
+}
+
+// Authorize asks the system for microphone access when it has not been
+// decided yet and waits for the learner's answer. It may block while the
+// permission sheet is up, so the reading page runs it off the frame loop.
+func Authorize() error {
+	if !bundled() {
+		return errors.New("录音需要在 Lilt.app 里使用：请先运行 scripts/bundle.sh 打包后再打开应用")
+	}
+	if err := loadFrameworks(); err != nil {
+		return err
+	}
+	dev := objc.GetClass("AVCaptureDevice")
+	if dev == 0 {
+		return errors.New("系统没有可用的麦克风接口")
+	}
+	media := nsString("soun") // AVMediaTypeAudio
+	status := objc.Send[int64](objc.ID(dev), sel("authorizationStatusForMediaType:"), media)
+	switch status {
+	case 3: // authorized
+		return nil
+	case 2:
+		return errors.New("麦克风权限被拒绝：请在系统设置 → 隐私与安全性 → 麦克风中允许 Lilt 后重试")
+	case 1:
+		return errors.New("系统限制了麦克风访问，无法录音")
+	}
+	// not determined: ask. The completion handler runs on a system queue.
+	ch := make(chan bool, 1)
+	block := objc.NewBlock(func(granted bool) {
+		select {
+		case ch <- granted:
+		default:
+		}
+	})
+	msgVoid(objc.ID(dev), sel("requestAccessForMediaType:completionHandler:"), media, block)
+	runtime.KeepAlive(media)
+	timer := time.NewTimer(45 * time.Second)
+	defer timer.Stop()
+	select {
+	case ok := <-ch:
+		return micDenied(ok)
+	case <-timer.C:
+		return errors.New("等待麦克风权限超时，请再试一次")
+	}
+}
+
+var errMicDenied = errors.New("麦克风权限被拒绝：请在系统设置 → 隐私与安全性 → 麦克风中允许 Lilt 后重试")
+
+func micDenied(granted bool) error {
+	if granted {
+		return nil
+	}
+	return errMicDenied
+}
+
+// Session is one live microphone recording.
+type Session struct {
+	path string
+	dir  string
+
+	mu      sync.Mutex
+	rec     objc.ID
+	stopped bool
+	removed bool
+}
+
+// Begin creates the temporary WAV and starts recording. Call it after
+// Authorize has returned nil; it is quick and can run on the UI thread.
+func Begin() (*Session, error) {
+	if !bundled() {
+		return nil, errors.New("录音需要在 Lilt.app 里使用：请先运行 scripts/bundle.sh 打包后再打开应用")
+	}
+	if err := loadFrameworks(); err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp("", "lilt-pron-*")
+	if err != nil {
+		return nil, errors.New("无法创建临时录音文件")
+	}
+	path := filepath.Join(dir, "take.wav")
+
+	pool := objc.ID(objc.GetClass("NSAutoreleasePool")).Send(sel("alloc"))
+	pool = objc.Send[objc.ID](pool, sel("init"))
+	defer msgVoid(pool, sel("drain"))
+
+	url := objc.ID(objc.GetClass("NSURL")).Send(sel("fileURLWithPath:"), cstr(path))
+	if url == 0 {
+		_ = os.RemoveAll(dir)
+		return nil, errors.New("无法创建临时录音文件")
+	}
+	settings := objc.ID(objc.GetClass("NSMutableDictionary")).Send(sel("dictionary"))
+	setInt := func(key string, v int32) {
+		num := objc.ID(objc.GetClass("NSNumber")).Send(sel("numberWithInt:"), v)
+		msgVoid(settings, sel("setObject:forKey:"), num, cstr(key))
+	}
+	// kAudioFormatLinearPCM = 'lpcm'
+	setInt("AVFormatIDKey", 0x6c70636d)
+	setInt("AVSampleRateKey", SampleRate)
+	setInt("AVNumberOfChannelsKey", Channels)
+	setInt("AVLinearPCMBitDepthKey", Bits)
+	setInt("AVLinearPCMIsFloatKey", 0)
+	setInt("AVLinearPCMIsBigEndianKey", 0)
+
+	var outErr objc.ID
+	cls := objc.ID(objc.GetClass("AVAudioRecorder"))
+	rec := objc.Send[objc.ID](cls, sel("alloc"))
+	rec = objc.Send[objc.ID](rec, sel("initWithURL:settings:error:"), url, settings, unsafe.Pointer(&outErr))
+	runtime.KeepAlive(settings)
+	runtime.KeepAlive(url)
+	if rec == 0 {
+		msg := "麦克风没有启动"
+		if outErr != 0 {
+			if d := goString(objc.Send[objc.ID](outErr, sel("localizedDescription"))); d != "" {
+				msg = "麦克风没有启动：" + d
+			}
+		}
+		_ = os.RemoveAll(dir)
+		return nil, errors.New(msg)
+	}
+	prepared := objc.Send[bool](rec, sel("prepareToRecord"))
+	if !prepared {
+		msgVoid(rec, sel("release"))
+		_ = os.RemoveAll(dir)
+		return nil, errors.New("录音器没有准备好")
+	}
+	if !objc.Send[bool](rec, sel("record")) {
+		msgVoid(rec, sel("release"))
+		_ = os.RemoveAll(dir)
+		return nil, errors.New("麦克风没有开始录音，请检查输入设备")
+	}
+	return &Session{path: path, dir: dir, rec: rec}, nil
+}
+
+// Path is the temporary WAV file being written.
+func (s *Session) Path() string { return s.path }
+
+// Stop ends the recording and finalises the WAV header. It is idempotent.
+func (s *Session) Stop() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.stopped || s.rec == 0 {
+		s.mu.Unlock()
+		return
+	}
+	s.stopped = true
+	rec := s.rec
+	s.rec = 0
+	s.mu.Unlock()
+	msgVoid(rec, sel("stop"))
+	msgVoid(rec, sel("release"))
+}
+
+// Remove stops the recording and deletes the temporary folder.
+func (s *Session) Remove() {
+	if s == nil {
+		return
+	}
+	s.Stop()
+	s.mu.Lock()
+	if s.removed {
+		s.mu.Unlock()
+		return
+	}
+	s.removed = true
+	dir := s.dir
+	s.mu.Unlock()
+	if dir != "" {
+		_ = os.RemoveAll(dir)
+	}
+}
+
+// waitRecording is a tiny helper for tests and callers that want to know
+// whether the system says it is still recording.
+func (s *Session) recording() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	rec := s.rec
+	s.mu.Unlock()
+	if rec == 0 {
+		return false
+	}
+	return objc.Send[bool](rec, sel("isRecording"))
+}

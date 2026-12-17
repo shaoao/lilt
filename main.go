@@ -77,6 +77,10 @@ func main() {
 	// caret. The screenshot harness never types, and must not touch the
 	// machine's input source.
 	app.IMEAuto = os.Getenv("LILT_CAPTURE") == ""
+	// The online listening and reading catalogues are large pages; fetching
+	// them while the learner is still on the home page makes the first visit
+	// to either library instant.
+	app.PrewarmOnline()
 	sfx.Start()
 
 	mygo.App.OnQuit(func() {

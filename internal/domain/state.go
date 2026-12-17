@@ -94,6 +94,11 @@ type Settings struct {
 	// does not need a colour on every word unless the learner asked to study
 	// the vocabulary in it.
 	ListenLevels bool `json:"listen_levels,omitempty"`
+	// ListenFollow lights the words of the transcript as the recording
+	// reaches them: heard words keep a soft wash and the word under the
+	// playhead arrives with an animated background. It is a reading aid the
+	// learner switches on for the player, off by default like the levels.
+	ListenFollow bool `json:"listen_follow,omitempty"`
 	// ListenOffLevels is the levels the panel leaves out, one bit each, in
 	// the order of LevelNames. Zero shows every level, which is where a
 	// learner starts.

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
 	"lilt/internal/design"
 	"lilt/internal/domain"
@@ -92,7 +93,7 @@ func (a *App) listenToggleLevel(level int) {
 // frame would allocate a line's worth of substrings sixty times a second for
 // no change at all.
 func (a *App) listenSegments() [][]domain.Segment {
-	if !a.Prog.Settings.ListenLevels || len(a.listenLines) == 0 {
+	if (!a.Prog.Settings.ListenLevels && !a.Prog.Settings.ListenFollow) || len(a.listenLines) == 0 {
 		return nil
 	}
 	key := a.listenBook*10000 + a.listenLesson
@@ -406,4 +407,113 @@ func (a *App) listenWordTile(c *ui.Context, tk design.Palette, w listenWordCard)
 			text(c, w.Def, design.SizeCaption, 400, tk.Muted).FillWidth()
 		}
 	})
+}
+
+// listenFollowChip toggles 朗读跟随 in the player's chip well: while the
+// recording plays, every word lights with an animated background as the
+// voice reaches it, and heard words keep a soft wash behind them. It is a
+// quiet reading aid the learner switches on for a lesson, never a mode that
+// rearranges the page.
+func (a *App) listenFollowChip(c *ui.Context, tk design.Palette, ink listenInk) {
+	on := a.Prog.Settings.ListenFollow
+	b := tap(c).Key("lmenu:follow").Height(26).PaddingX(9).Radius(9).
+		Row().AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer)
+	bg := ui.Transparent
+	fg := tk.Muted
+	if on {
+		bg, fg = ink.tint, ink.text(tk)
+	} else if b.Hovered() {
+		bg = withAlpha(tk.Ink, 0.05)
+	}
+	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	if on && tk.Sketch {
+		skOutline(b, 8, withAlpha(ink.text(tk), 0.58), 1.3, skSeed("listen-follow")+2.6)
+	}
+	b.Label("朗读跟随")
+	smallTip(c, tk, b, "朗读跟随：录音读到哪个词，哪个词就亮起来")
+	pressPose(b)
+	b.Children(func() {
+		ui.Icon(c, lucide.Highlighter()).FontSize(12).TextColor(fg)
+		text(c, "朗读跟随", design.SizeMicro, 600, fg)
+	})
+	if b.Clicked() {
+		a.Prog.Settings.ListenFollow = !on
+		a.save()
+		c.Invalidate()
+	}
+}
+
+// listenFollowWords draws one sentence's words with the follow wash. The
+// line under the playhead fills word by word in proportion to its share of
+// the recording's timeline; lines already heard keep the full soft wash and
+// lines still ahead stay plain. The per-word colour animates with the same
+// crossfade the rest of the player uses, so a word arrives instead of
+// blinking on.
+func (a *App) listenFollowWords(c *ui.Context, tk design.Palette, ink listenInk, line string, size float32, weight int, col ui.Color, key string, index int, on bool) ui.Element {
+	row := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Start).Gap(0)
+	var segs []domain.Segment
+	if all := a.listenSegments(); index >= 0 && index < len(all) {
+		segs = all[index]
+	} else {
+		segs = domain.Segments(line)
+	}
+	total := 0
+	for _, seg := range segs {
+		if seg.Wordish() {
+			total++
+		}
+	}
+	cur := a.listenDisplayLine()
+	lit := float32(0)
+	if index >= 0 && index < cur {
+		lit = float32(total)
+	} else if index == cur && total > 0 {
+		start := a.listenLines[index].At
+		end := a.listenDuration
+		if index+1 < len(a.listenLines) && a.listenLines[index+1].At > start {
+			end = a.listenLines[index+1].At
+		}
+		if end > start && a.listenDuration > 0 {
+			p := float32(a.listenNow()-start) / float32(end-start)
+			lit = min(1, max(0, p)) * float32(total)
+		} else if a.listenNow() >= start {
+			lit = float32(total)
+		}
+	}
+	wordi := 0
+	row.Children(func() {
+		for i, seg := range segs {
+			if !seg.Wordish() {
+				plain := strings.ReplaceAll(seg.Text, " ", "\u00A0")
+				text(c, plain, size, weight, col)
+				continue
+			}
+			litP := min(1, max(0, lit-float32(wordi)))
+			wordi++
+			base := ui.Transparent
+			if on && a.Prog.Settings.ListenLevels && a.listenLevelOn(seg.Level) {
+				base = levelTint(tk, seg.Level)
+			}
+			bg := base
+			if litP > 0 {
+				bg = withAlpha(ink.bright, 0.30*litP)
+				if litP >= 1 {
+					bg = withAlpha(ink.bright, 0.30)
+				} else if base.A > 0 {
+					// Keep a little of the level's colour as the word lights.
+					bg = withAlpha(ink.bright, min(0.30, 0.30*litP+0.12))
+				}
+			}
+			w := ui.Box(c).Padding(2.5, 4).MarginBottom(2).Radius(5).
+				Key(key + ":fw" + itoa(i))
+			w = w.Background(w.AnimateColor("bg", bg, design.Cross))
+			w.Children(func() {
+				t := text(c, seg.Text, size, weight, col)
+				if a.Prog.Settings.ListenLookup && a.listenText != listenTextBlur {
+					a.hoverWord(c, tk, seg.Text, key+":w"+itoa(i), t)
+				}
+			})
+		}
+	})
+	return row
 }
