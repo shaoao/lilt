@@ -95,11 +95,11 @@ func TestLiveCatalogAndTranslate(t *testing.T) {
 	dir := t.TempDir()
 	setTestDir(t, dir)
 	ctx := context.Background()
-	list, err := ListeningCatalog(ctx)
+	list, err := RefreshListeningCatalog(ctx)
 	if err != nil || len(list) < 100 {
 		t.Fatalf("listening catalogue: %d %v", len(list), err)
 	}
-	cat, err := ReadingLibrary(ctx)
+	cat, err := RefreshReadingLibrary(ctx)
 	if err != nil || len(cat.Lessons) != 700 {
 		t.Fatalf("reading catalogue: %d %v", len(cat.Lessons), err)
 	}
@@ -129,8 +129,14 @@ func TestLiveCatalogAndTranslate(t *testing.T) {
 	if err != nil || len(data) < 10000 {
 		t.Fatalf("audio: %d %v", len(data), err)
 	}
-	// Online data stays in memory: nothing is written under the data dir.
-	if _, err := os.Stat(filepath.Join(dir, "speecher")); !os.IsNotExist(err) {
-		t.Fatalf("online audio should not be written to disk, err=%v", err)
+	// The lesson, its recording and the shelves are kept in the app's own
+	// cache folder, so reopening works at once and offline.
+	for _, name := range []string{"listening.json", "reading.json"} {
+		if _, err := os.Stat(filepath.Join(dir, "speecher_online", name)); err != nil {
+			t.Fatalf("catalogue cache %s missing: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(lessonCachePath("a-bad-saturday")); err != nil {
+		t.Fatalf("lesson cache missing: %v", err)
 	}
 }

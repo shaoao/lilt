@@ -40,7 +40,10 @@ func readAccentColors(tk design.Palette) (ui.Color, ui.Color) {
 var readLevels = []string{"", "a1", "a2", "b1", "b2", "c1"}
 var readLevelShorts = []string{"全部", "A1", "A2", "B1", "B2", "C1"}
 
-// ensureReadingCatalog fetches the reading library once, off the frame.
+// ensureReadingCatalog puts the reading shelf on screen at once from the
+// local copy, then refreshes it quietly in the background. A refresh that
+// fails or meets the picture check is ignored: the shelf already shown is
+// the last good catalogue.
 func (a *App) ensureReadingCatalog() {
 	if a.readCatalogLoaded || a.readCatalogBusy {
 		return
@@ -48,10 +51,16 @@ func (a *App) ensureReadingCatalog() {
 	a.readCatalogBusy = true
 	a.readCatalogErr = ""
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
-		defer cancel()
-		cat, err := speecher.ReadingLibrary(ctx)
+		cat, err := speecher.ReadingLibrary(context.Background())
 		a.readCatalogCh <- readCatalogResult{cat: cat, err: err}
+		if err != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if fresh, rerr := speecher.RefreshReadingLibrary(ctx); rerr == nil && fresh != nil {
+			a.readCatalogCh <- readCatalogResult{cat: fresh, refresh: true}
+		}
 	}()
 }
 
@@ -79,6 +88,9 @@ func (a *App) pollRead(c *ui.Context) {
 		case r := <-a.readCatalogCh:
 			a.readCatalogBusy = false
 			if r.err != nil {
+				if r.refresh {
+					continue
+				}
 				a.readCatalogErr = a.speecherError(r.err)
 				a.addCheckRetry(r.err, func() {
 					a.readCatalogBusy = false

@@ -240,111 +240,57 @@ type dataEntry struct {
 	last time.Time
 }
 
-// ListeningCatalog returns the listening library's catalogue, kept in
-// memory for a few minutes so flipping pages does not refetch it.
+// ListeningCatalog returns the listening library's shelf at once: the copy
+// in memory, else the one the last successful refresh saved on disk, else
+// the snapshot compiled into the app. None of those waits on the network —
+// RefreshListeningCatalog fetches a newer copy quietly in the background.
 func ListeningCatalog(ctx context.Context) ([]ListeningLesson, error) {
 	catMu.Lock()
-	if listCat != nil && time.Since(listCatAt) < catalogTTL {
+	if listCat != nil {
 		out := listCat
 		catMu.Unlock()
 		return out, nil
 	}
 	catMu.Unlock()
-
-	body, err := fetchBytes(ctx, siteURL+"/zh/english/listening", nil)
-	if err != nil {
-		// A refresh that fails keeps the last good catalogue on screen
-		// rather than emptying the shelf the learner is browsing.
+	if list, ok := loadListeningDisk(); ok {
 		catMu.Lock()
-		if listCat != nil {
-			out := listCat
-			catMu.Unlock()
-			return out, nil
-		}
+		listCat, listCatAt = list, time.Now()
 		catMu.Unlock()
-		return nil, err
+		return list, nil
 	}
-	page := string(body)
-	raw, ok := grabJSON(page, "LN_LESSONS")
-	if !ok {
-		return nil, errors.New("听力目录格式不对")
+	if list := snapshotListening(); len(list) > 0 {
+		catMu.Lock()
+		listCat, listCatAt = list, time.Now()
+		catMu.Unlock()
+		return list, nil
 	}
-	var out []ListeningLesson
-	if err := json.Unmarshal([]byte(raw), &out); err != nil {
-		return nil, fmt.Errorf("听力目录解析失败: %w", err)
-	}
-	if len(out) == 0 {
-		return nil, errors.New("听力目录是空的")
-	}
-	topics := pageTopics(page)
-	for i := range out {
-		out[i].Topic = topics[out[i].Slug]
-	}
-	catMu.Lock()
-	listCat, listCatAt = out, time.Now()
-	catMu.Unlock()
-	return out, nil
+	return RefreshListeningCatalog(ctx)
 }
 
-// ReadingLibrary returns the reading library's catalogue together with the
-// clip counts. The page embeds 880 entries, but 180 of them are course
-// lessons without a comprehension question; the site itself shows the 700
-// articles that have questions, and so does Lilt.
+// ReadingLibrary returns the reading library's shelf at once, from memory,
+// the disk cache or the snapshot compiled into the app, in that order. The
+// site its snapshots come from is read quietly by RefreshReadingLibrary.
 func ReadingLibrary(ctx context.Context) (*ReadingCatalog, error) {
 	catMu.Lock()
-	if readCat != nil && time.Since(readCatAt) < catalogTTL {
+	if readCat != nil {
 		out := readCat
 		catMu.Unlock()
 		return out, nil
 	}
 	catMu.Unlock()
-
-	body, err := fetchBytes(ctx, siteURL+"/zh/english/reading", nil)
-	if err != nil {
+	if cat, ok := loadReadingDisk(); ok {
 		catMu.Lock()
-		if readCat != nil {
-			out := readCat
-			catMu.Unlock()
-			return out, nil
-		}
+		readCat, readCatAt = cat, time.Now()
 		catMu.Unlock()
-		return nil, err
+		return cat, nil
 	}
-	page := string(body)
-	raw, ok := grabJSON(page, "RD_LESSONS")
-	if !ok {
-		return nil, errors.New("阅读目录格式不对")
+	if cat := snapshotReading(); cat != nil && len(cat.Lessons) > 0 {
+		catMu.Lock()
+		readCat, readCatAt = cat, time.Now()
+		catMu.Unlock()
+		return cat, nil
 	}
-	var lessons []ReadingLesson
-	if err := json.Unmarshal([]byte(raw), &lessons); err != nil {
-		return nil, fmt.Errorf("阅读目录解析失败: %w", err)
-	}
-	topics := pageTopics(page)
-	kept := make([]ReadingLesson, 0, len(lessons))
-	for _, l := range lessons {
-		if l.Questions <= 0 || strings.TrimSpace(l.Slug) == "" {
-			continue
-		}
-		l.Topic = topics[l.Slug]
-		kept = append(kept, l)
-	}
-	if len(kept) == 0 {
-		return nil, errors.New("阅读目录是空的")
-	}
-	out := &ReadingCatalog{Lessons: kept}
-	if raw, ok := grabJSON(page, "RD_AUDIO"); ok {
-		_ = json.Unmarshal([]byte(raw), &out.Audio)
-	}
-	if raw, ok := grabJSON(page, "RD_AUDIO_EXTRA"); ok {
-		_ = json.Unmarshal([]byte(raw), &out.AudioExtra)
-	}
-	if raw, ok := grabJSON(page, "RD_ACCENTS"); ok {
-		_ = json.Unmarshal([]byte(raw), &out.Accents)
-	}
-	catMu.Lock()
-	readCat, readCatAt = out, time.Now()
-	catMu.Unlock()
-	return out, nil
+	return RefreshReadingLibrary(ctx)
 }
 
 // FetchLesson fetches one lesson's body and questions, remembered in
@@ -360,6 +306,12 @@ func FetchLesson(ctx context.Context, slug string) (Lesson, error) {
 		return e.l, nil
 	}
 	lessonMu.Unlock()
+	// A lesson read once before is already on disk: reopening it is instant
+	// and works even when the network is not there.
+	if l, ok := loadLessonDisk(slug); ok {
+		storeLesson(slug, l)
+		return l, nil
+	}
 
 	u := baseURL + "?action=lesson&slug=" + url.QueryEscape(slug) + "&lang=en"
 	body, err := fetchBytes(ctx, u, nil)
@@ -377,6 +329,7 @@ func FetchLesson(ctx context.Context, slug string) (Lesson, error) {
 		return Lesson{}, errors.New("这篇文章还没有正文")
 	}
 	storeLesson(slug, l)
+	saveLessonDisk(slug, l)
 	return l, nil
 }
 
@@ -396,13 +349,20 @@ func storeLesson(slug string, l Lesson) {
 	lessonMap[slug] = lessonEntry{l: l, at: time.Now()}
 }
 
-// ListeningAudioData fetches one listening lesson's recording into memory.
-// A short in-memory cache keeps switching accents fast without keeping a
-// copy on disk.
+// ListeningAudioData fetches one listening lesson's recording. Memory is
+// checked first, then the disk cache (so a lesson heard once replays at
+// once, even offline), and only then the site.
 func ListeningAudioData(ctx context.Context, slug, accent string, on func(done, total int64)) ([]byte, error) {
 	accent = normAccent(accent)
 	key := "listen\x00" + slug + "\x00" + accent
 	if data, ok := cachedData(key, dataTTL); ok {
+		if on != nil {
+			on(int64(len(data)), int64(len(data)))
+		}
+		return data, nil
+	}
+	if data, ok := loadAudioDisk(key); ok {
+		cacheData(key, data)
 		if on != nil {
 			on(int64(len(data)), int64(len(data)))
 		}
@@ -415,16 +375,26 @@ func ListeningAudioData(ctx context.Context, slug, accent string, on func(done, 
 		return nil, err
 	}
 	cacheData(key, data)
+	saveAudioDisk(key, data)
 	return data, nil
 }
 
-// ReadingAudioData fetches a reading article's recording into memory. Most
-// articles are one clip; a dialogue may arrive as several, which are joined
-// into one mp3 so the player sees one continuous recording.
+// ReadingAudioData fetches a reading article's recording. Most articles
+// are one clip; a dialogue may arrive as several, which are fetched side by
+// side and joined into one mp3 so the player sees one continuous
+// recording. A successful result is kept on disk beside the lessons, so a
+// second visit starts at once.
 func ReadingAudioData(ctx context.Context, slug, accent string, on func(done, total int64)) ([]byte, error) {
 	accent = normAccent(accent)
 	key := "read\x00" + slug + "\x00" + accent
 	if data, ok := cachedData(key, dataTTL); ok {
+		if on != nil {
+			on(int64(len(data)), int64(len(data)))
+		}
+		return data, nil
+	}
+	if data, ok := loadAudioDisk(key); ok {
+		cacheData(key, data)
 		if on != nil {
 			on(int64(len(data)), int64(len(data)))
 		}
@@ -437,43 +407,52 @@ func ReadingAudioData(ctx context.Context, slug, accent string, on func(done, to
 	if segs <= 0 {
 		segs = 1
 	}
-	var out bytes.Buffer
-	var got int64
+	type clipResult struct {
+		data []byte
+		err  error
+	}
+	clips := make([]clipResult, segs)
+	var wg sync.WaitGroup
 	for i := 0; i < segs; i++ {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		u := baseURL + "?action=reading_audio&slug=" + url.QueryEscape(slug) +
-			"&lang=en&i=" + itoa(i) + "&accent=" + accent
-		seg, err := fetchBytes(ctx, u, func(done, total int64) {
-			if on != nil {
-				on(got+done, 0)
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			u := baseURL + "?action=reading_audio&slug=" + url.QueryEscape(slug) +
+				"&lang=en&i=" + itoa(i) + "&accent=" + accent
+			seg, err := fetchBytes(ctx, u, nil)
+			if err == nil && len(seg) > 0 {
+				seg = trimID3(seg)
 			}
-		})
-		if err != nil {
+			clips[i] = clipResult{data: seg, err: err}
+		}()
+	}
+	wg.Wait()
+	var out bytes.Buffer
+	for i := 0; i < segs; i++ {
+		if clips[i].err != nil {
 			if i > 0 {
 				break
 			}
-			return nil, err
+			return nil, clips[i].err
 		}
-		if len(seg) == 0 {
+		if len(clips[i].data) == 0 {
 			if i > 0 {
 				break
 			}
 			return nil, errors.New("阅读音频是空的")
 		}
-		seg = trimID3(seg)
-		out.Write(seg)
-		got += int64(len(seg))
-		if on != nil {
-			on(got, 0)
-		}
+		out.Write(clips[i].data)
 	}
 	if out.Len() == 0 {
 		return nil, errors.New("阅读音频是空的")
 	}
 	data := out.Bytes()
 	cacheData(key, data)
+	saveAudioDisk(key, data)
+	if on != nil {
+		on(int64(len(data)), int64(len(data)))
+	}
 	return data, nil
 }
 
@@ -701,7 +680,9 @@ func cacheData(key string, data []byte) {
 func applyHeaders(req *http.Request, referer string) {
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "*/*")
-	req.Header.Set("Accept-Encoding", "identity")
+	// Accept-Encoding is left to the transport: it asks for gzip and
+	// unpacks it transparently, which shrinks the big catalogue pages about
+	// sixfold. Pinning identity here made every refresh download a megabyte.
 	if referer == "" {
 		referer = siteReferer
 	}

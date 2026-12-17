@@ -1079,12 +1079,18 @@ type listenLoaded struct {
 type listenOnlineResult struct {
 	list []speecher.ListeningLesson
 	err  error
+	// refresh marks a newer copy fetched in the background after the shelf
+	// was already painted from the local cache. A refresh never interrupts
+	// the page with a check popup or an error line.
+	refresh bool
 }
 
 // readCatalogResult is the reading catalogue coming back.
 type readCatalogResult struct {
 	cat *speecher.ReadingCatalog
 	err error
+	// refresh marks a background refresh of an already painted shelf.
+	refresh bool
 }
 
 // readLessonResult is one article coming back.
@@ -1143,9 +1149,9 @@ func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.S
 		onlineIdxCh:     make(chan onlineIndexResult, 1),
 		onlineBookCh:    make(chan onlineBookResult, 1),
 		listenLoadCh:    make(chan listenLoaded, 4),
-		listenOnlineCh:  make(chan listenOnlineResult, 1),
+		listenOnlineCh:  make(chan listenOnlineResult, 4),
 		listenAccentCh:  make(chan listenAccentResult, 1),
-		readCatalogCh:   make(chan readCatalogResult, 1),
+		readCatalogCh:   make(chan readCatalogResult, 4),
 		readLessonCh:    make(chan readLessonResult, 1),
 		readZHCh:        make(chan readZHResult, 1),
 		readAudioLoadCh: make(chan readAudioLoaded, 1),

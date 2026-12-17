@@ -66,7 +66,10 @@ func (a *App) refreshImports() {
 	a.listenImportsReady = true
 }
 
-// ensureOnline fetches the online listening catalogue once, off the frame.
+// ensureOnline puts the online listening shelf on screen at once from the
+// local copy (disk cache or the snapshot inside the app), then asks the
+// site for a newer one in the background. The refresh is quiet: a slow or
+// challenged page leaves the shelf that is already showing as it is.
 func (a *App) ensureOnline() {
 	if a.listenOnlineLoaded || a.listenOnlineLoading {
 		return
@@ -74,10 +77,16 @@ func (a *App) ensureOnline() {
 	a.listenOnlineLoading = true
 	a.listenOnlineErr = ""
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		list, err := speecher.ListeningCatalog(ctx)
+		list, err := speecher.ListeningCatalog(context.Background())
 		a.listenOnlineCh <- listenOnlineResult{list: list, err: err}
+		if err != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		if fresh, rerr := speecher.RefreshListeningCatalog(ctx); rerr == nil && len(fresh) > 0 {
+			a.listenOnlineCh <- listenOnlineResult{list: fresh, refresh: true}
+		}
 	}()
 }
 
@@ -88,6 +97,9 @@ func (a *App) pollListenExtras(c *ui.Context) {
 	case r := <-a.listenOnlineCh:
 		a.listenOnlineLoading = false
 		if r.err != nil {
+			if r.refresh {
+				return
+			}
 			a.listenOnlineErr = a.speecherError(r.err)
 			a.addCheckRetry(r.err, func() {
 				a.listenOnlineLoading = false
@@ -96,9 +108,11 @@ func (a *App) pollListenExtras(c *ui.Context) {
 			})
 			return
 		}
-		a.listenOnline = r.list
-		a.listenOnlineLoaded = true
-		a.listenOnlineErr = ""
+		if len(r.list) > 0 {
+			a.listenOnline = r.list
+			a.listenOnlineLoaded = true
+			a.listenOnlineErr = ""
+		}
 	default:
 	}
 	select {

@@ -1078,3 +1078,54 @@ func TestQuizJumpButtonScrollsToQuestions(t *testing.T) {
 		t.Fatalf("quiz jump did not scroll the page (Y=%v)", a.listenPlayScroll.Y)
 	}
 }
+
+func TestCatalogRefreshIsSilentAndNeverOpensCheck(t *testing.T) {
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	tt.SetSize(1180, 900)
+
+	// Listening shelf: a refresh meeting the picture check must be ignored,
+	// not pop the check over a shelf that is already usable.
+	a.screen = ScreenListening
+	a.listenView = 0
+	a.listenOnline = []speecher.ListeningLesson{{Slug: "keep-me", Level: "a1", Title: "Keep Me", Questions: 2}}
+	a.listenOnlineLoaded = true
+	a.listenOnlineLoading = true
+	tt.Frame()
+	a.listenOnlineCh <- listenOnlineResult{err: &speecher.HumanCheckError{URL: "https://speecher.org/?action=check"}, refresh: true}
+	tt.Frame()
+	if a.checkOpen {
+		t.Fatal("a background listening refresh opened the picture check")
+	}
+	if len(a.listenOnline) != 1 || a.listenOnline[0].Slug != "keep-me" {
+		t.Fatalf("listening shelf changed on failed refresh: %+v", a.listenOnline)
+	}
+	fresh := []speecher.ListeningLesson{{Slug: "new-one", Level: "a2", Title: "New One", Questions: 3}}
+	a.listenOnlineCh <- listenOnlineResult{list: fresh, refresh: true}
+	tt.Frame()
+	if len(a.listenOnline) != 1 || a.listenOnline[0].Slug != "new-one" {
+		t.Fatalf("listening refresh was not applied: %+v", a.listenOnline)
+	}
+
+	// Reading shelf: same rule.
+	a.screen = ScreenReading
+	a.readView = 0
+	a.readCatalog = []speecher.ReadingLesson{{Slug: "keep-read", Level: "a1", Title: "Keep Read", Questions: 1}}
+	a.readCatalogLoaded = true
+	a.readCatalogBusy = true
+	tt.Frame()
+	a.readCatalogCh <- readCatalogResult{err: &speecher.HumanCheckError{URL: "https://speecher.org/?action=check"}, refresh: true}
+	tt.Frame()
+	if a.checkOpen {
+		t.Fatal("a background reading refresh opened the picture check")
+	}
+	if len(a.readCatalog) != 1 || a.readCatalog[0].Slug != "keep-read" {
+		t.Fatalf("reading shelf changed on failed refresh: %+v", a.readCatalog)
+	}
+	readFresh := &speecher.ReadingCatalog{Lessons: []speecher.ReadingLesson{{Slug: "fresh-read", Level: "b1", Title: "Fresh Read", Questions: 2}}}
+	a.readCatalogCh <- readCatalogResult{cat: readFresh, refresh: true}
+	tt.Frame()
+	if len(a.readCatalog) != 1 || a.readCatalog[0].Slug != "fresh-read" {
+		t.Fatalf("reading refresh was not applied: %+v", a.readCatalog)
+	}
+}

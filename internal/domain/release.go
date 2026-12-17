@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.77"
+const Version = "0.1.78"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,16 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.78",
+		Date:    "2026-12-17",
+		Changes: []Change{
+			{"修复", "听力与阅读目录不再卡在加载或弹出人机验证：两份分级目录（300 篇听力、700 篇阅读，含主题、题量、音频分段）随应用内置，并与本地缓存一起即时显示，目录只在后台静默刷新。"},
+			{"优化", "目录、课程与录音写入本地缓存（课程最多 500 篇、录音上限 96MB，超出时先删最旧的），再次打开即时出现，断网也能看已读文章、重听听过的录音。"},
+			{"优化", "目录刷新启用 gzip 压缩传输，阅读目录下载量从约 1MB 降到约 160KB。"},
+			{"优化", "阅读多段对话录音改为并发下载，等待时间取最慢一段而不是各段相加。"},
+		},
+	},
 	{
 		Version: "0.1.77",
 		Date:    "2026-12-17",
