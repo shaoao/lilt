@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"lilt/internal/cache"
 )
 
 // The two library shelves are small pieces of metadata: 300 listening
@@ -175,7 +177,7 @@ const (
 	lessonCacheMax = 500
 	// Recordings are bigger; the folder is held to a fixed budget and the
 	// oldest files give way first.
-	audioCacheBudget = 96 << 20
+	audioCacheBudget = 72 << 20
 )
 
 func isFreshName(s string) bool {
@@ -306,8 +308,7 @@ func loadLessonDisk(slug string) (Lesson, bool) {
 	if json.Unmarshal(data, &l) != nil || strings.TrimSpace(l.Body) == "" {
 		return Lesson{}, false
 	}
-	now := time.Now()
-	_ = os.Chtimes(path, now, now)
+	cache.Touch(path)
 	return l, true
 }
 
@@ -322,6 +323,7 @@ func saveLessonDisk(slug string, l Lesson) {
 	}
 	if writeFileAtomic(path, data, 0o644) == nil {
 		pruneFiles(filepath.Dir(path), lessonCacheMax, 0)
+		cache.EnforceSoon()
 	}
 }
 
@@ -334,8 +336,7 @@ func loadAudioDisk(key string) ([]byte, bool) {
 	if err != nil || len(data) == 0 {
 		return nil, false
 	}
-	now := time.Now()
-	_ = os.Chtimes(path, now, now)
+	cache.Touch(path)
 	return data, true
 }
 
@@ -349,6 +350,7 @@ func saveAudioDisk(key string, data []byte) {
 	}
 	if writeFileAtomic(path, data, 0o644) == nil {
 		pruneFiles(filepath.Dir(path), 0, audioCacheBudget)
+		cache.EnforceSoon()
 	}
 }
 

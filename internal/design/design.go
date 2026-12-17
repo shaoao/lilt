@@ -297,12 +297,12 @@ type Accent struct {
 // Accents are the fixed choices the settings page shows first.
 var Accents = []Accent{
 	{Key: "ink", Name: "墨黑", Light: ui.RGB(24, 24, 27), Dark: ui.RGB(242, 242, 244)},
-	{Key: "klein", Name: "克莱因蓝", Light: ui.RGB(47, 91, 255), Dark: ui.RGB(110, 156, 255)},
-	{Key: "jade", Name: "翡翠绿", Light: ui.RGB(0, 178, 107), Dark: ui.RGB(59, 227, 143)},
-	{Key: "coral", Name: "珊瑚橘", Light: ui.RGB(255, 90, 78), Dark: ui.RGB(255, 138, 128)},
-	{Key: "amber", Name: "琥珀金", Light: ui.RGB(214, 145, 10), Dark: ui.RGB(255, 196, 75)},
-	{Key: "violet", Name: "鸢尾紫", Light: ui.RGB(123, 97, 255), Dark: ui.RGB(179, 162, 255)},
-	{Key: "ocean", Name: "湖水青", Light: ui.RGB(8, 145, 178), Dark: ui.RGB(56, 208, 238)},
+	{Key: "klein", Name: "克莱因蓝", Light: ui.RGB(27, 56, 196), Dark: ui.RGB(88, 126, 236)},
+	{Key: "jade", Name: "翡翠绿", Light: ui.RGB(0, 144, 82), Dark: ui.RGB(34, 188, 112)},
+	{Key: "coral", Name: "珊瑚橘", Light: ui.RGB(222, 64, 52), Dark: ui.RGB(234, 104, 92)},
+	{Key: "amber", Name: "琥珀金", Light: ui.RGB(184, 116, 0), Dark: ui.RGB(226, 160, 40)},
+	{Key: "violet", Name: "鸢尾紫", Light: ui.RGB(94, 66, 216), Dark: ui.RGB(144, 120, 230)},
+	{Key: "ocean", Name: "湖水青", Light: ui.RGB(5, 114, 144), Dark: ui.RGB(34, 164, 196)},
 }
 
 // PaletteChoices is the small custom palette: hues that stay legible as a

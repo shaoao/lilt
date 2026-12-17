@@ -553,7 +553,7 @@ func (a *App) readShelfPage(c *ui.Context, tk design.Palette) {
 			switch {
 			case a.readCatalogBusy && len(a.readCatalog) == 0:
 				a.loadingPanel(c, tk, ink, "正在获取阅读目录…",
-					"从 speecher.org 读取分级文章列表，内容只在线加载，不保存到本地。")
+					"从 speecher.org 读取分级文章列表；近期读过的文章与朗读会缓存在本地，总量不超过 100 MB。")
 				c.After(90 * time.Millisecond)
 			case a.readCatalogErr != "" && len(a.readCatalog) == 0:
 				box := card(c, tk).FillWidth().Padding(24).Gap(10)
@@ -576,7 +576,7 @@ func (a *App) readShelfPage(c *ui.Context, tk design.Palette) {
 			}
 
 			ui.Column(c).Gap(3).PaddingTop(2).Children(func() {
-				text(c, "文章、理解题与朗读语音来自 speecher.org；全部在线查看，只在内存里短暂缓存，不保存到本地。",
+				text(c, "文章、理解题与朗读语音来自 speecher.org；用过的会缓存在本地，总量不超过 100 MB，一个月未用会自动清理。",
 					design.SizeMicro, 400, tk.Faint)
 				text(c, "每篇文章都可以听录音、检查发音、查看中文翻译并做理解题。",
 					design.SizeMicro, 400, tk.Faint)
@@ -733,8 +733,11 @@ func (a *App) readRows(c *ui.Context, tk design.Palette, idxs []int, run uint64)
 			row := ui.ButtonBase(c).Key("read:" + l.Slug).FillWidth().Height(88).
 				PaddingX(12).Radius(10).Row().AlignItems(ui.Center).Gap(12).
 				Cursor(ui.CursorPointer)
+			cur := a.readSlug != "" && a.readSlug == l.Slug
 			bg := ui.Transparent
-			if row.Hovered() {
+			if cur {
+				bg = tk.Well
+			} else if row.Hovered() {
 				bg = tk.Well
 			}
 			row.Background(row.AnimateColor("bg", bg, design.Cross))
@@ -757,7 +760,11 @@ func (a *App) readRows(c *ui.Context, tk design.Palette, idxs []int, run uint64)
 						itoa(max(1, (l.Words+129)/130)) + " 分钟"
 					text(c, meta, design.SizeMicro, 400, tk.Faint)
 				})
-				ui.Icon(c, lucide.ChevronRight()).FontSize(16).TextColor(tk.Faint)
+				if cur {
+					ui.Icon(c, lucide.Check()).FontSize(16).TextColor(tk.Text)
+				} else {
+					ui.Icon(c, lucide.ChevronRight()).FontSize(16).TextColor(tk.Faint)
+				}
 			})
 			if n < 8 {
 				stagger(row, run, n)
@@ -802,7 +809,7 @@ func (a *App) readArticlePage(c *ui.Context, tk design.Palette) {
 				Gap(16).AlignSelf(ui.Center).Children(func() {
 				a.readArticleHead(c, tk, ink, level, title, words, 0)
 				a.loadingPanel(c, tk, ink, "正在打开文章…",
-					"正文、理解题与朗读正在从 speecher.org 加载，只在线查看，不保存到本地。")
+					"正文、理解题与朗读正在从 speecher.org 加载；用过的会缓存在本地，总量不超过 100 MB。")
 				c.After(80 * time.Millisecond)
 			})
 		})
@@ -1339,12 +1346,17 @@ func (a *App) readFollowPos() time.Duration {
 // lookup click.
 func (a *App) readPassageTimed(c *ui.Context, tk design.Palette, ink listenInk, para string, fs float32,
 	key string, base int, tl *followTimeline, pos time.Duration) {
-	wash := func(e ui.Element, lit float32) ui.Element {
+	wash := func(e ui.Element, lookupKey string, lit float32) ui.Element {
 		bg := ui.Transparent
-		if lit > 0 {
+		switch {
+		case a.lookupOn && a.lookupClick && a.lookupKey == lookupKey:
+			bg = withAlpha(tk.Accent, 0.24)
+		case e.Hovered():
+			bg = withAlpha(tk.Accent, 0.14)
+		case lit > 0:
 			bg = withAlpha(ink.bright, 0.30*lit)
 		}
-		return e.Radius(4).Padding(1, 2).Background(e.AnimateColor("bg", bg, design.Cross))
+		return e.Radius(4).Padding(1, 2).Background(e.AnimateColor("follow-wash", bg, design.Cross))
 	}
 	litOf := func(gi int) float32 {
 		return tl.litFlat(gi, pos)
@@ -1360,15 +1372,17 @@ func (a *App) readPassageTimed(c *ui.Context, tk design.Palette, ink listenInk, 
 				}
 				lit /= float32(n)
 				span := strings.Join(fields[i:i+n], " ")
+				lookupKey := key + ":" + itoa(i)
 				w := text(c, span, fs, 400, tk.Text).LineHeight(1.64).Key(key + ":fw" + itoa(i))
-				w = a.clickHit(c, tk, hit, key+":"+itoa(i), w)
-				w = wash(w, lit)
+				w = a.clickHit(c, tk, hit, lookupKey, w)
+				w = wash(w, lookupKey, lit)
 				i += n
 				continue
 			}
+			lookupKey := key + ":" + itoa(i)
 			w := text(c, fields[i], fs, 400, tk.Text).LineHeight(1.64).Key(key + ":fw" + itoa(i))
-			w = a.clickWord(c, tk, fields[i], key+":"+itoa(i), w)
-			w = wash(w, litOf(base+i))
+			w = a.clickWord(c, tk, fields[i], lookupKey, w)
+			w = wash(w, lookupKey, litOf(base+i))
 			i++
 		}
 	})
@@ -1388,13 +1402,18 @@ func (a *App) readPassageFollow(c *ui.Context, tk design.Palette, ink listenInk,
 		wsum += ww
 		return min(1, max(0, lit))
 	}
-	wash := func(e ui.Element, lit float32) ui.Element {
+	wash := func(e ui.Element, lookupKey string, lit float32) ui.Element {
 		bg := ui.Transparent
-		if lit > 0 {
+		switch {
+		case a.lookupOn && a.lookupClick && a.lookupKey == lookupKey:
+			bg = withAlpha(tk.Accent, 0.24)
+		case e.Hovered():
+			bg = withAlpha(tk.Accent, 0.14)
+		case lit > 0:
 			bg = withAlpha(ink.bright, 0.30*lit)
 		}
 		return e.Radius(4).Padding(1, 2).
-			Background(e.AnimateColor("bg", bg, design.Cross))
+			Background(e.AnimateColor("follow-wash", bg, design.Cross))
 	}
 	row := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Start).AlignContent(ui.Start).Gap(fs * 0.28)
 	row.Children(func() {
@@ -1407,16 +1426,18 @@ func (a *App) readPassageFollow(c *ui.Context, tk design.Palette, ink listenInk,
 				}
 				lit /= float32(n)
 				span := strings.Join(fields[i:i+n], " ")
+				lookupKey := key + ":" + itoa(i)
 				w := text(c, span, fs, 400, tk.Text).LineHeight(1.64).Key(key + ":fw" + itoa(i))
-				w = a.clickHit(c, tk, hit, key+":"+itoa(i), w)
-				w = wash(w, lit)
+				w = a.clickHit(c, tk, hit, lookupKey, w)
+				w = wash(w, lookupKey, lit)
 				i += n
 				continue
 			}
+			lookupKey := key + ":" + itoa(i)
 			lit := litOf(fields[i])
 			w := text(c, fields[i], fs, 400, tk.Text).LineHeight(1.64).Key(key + ":fw" + itoa(i))
-			w = a.clickWord(c, tk, fields[i], key+":"+itoa(i), w)
-			w = wash(w, lit)
+			w = a.clickWord(c, tk, fields[i], lookupKey, w)
+			w = wash(w, lookupKey, lit)
 			i++
 		}
 	})

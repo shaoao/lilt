@@ -289,6 +289,26 @@ func hoverWash(tk design.Palette) ui.Color {
 	return withAlpha(tk.Ink, 0.07)
 }
 
+// tapIconButton is iconButton without the keyboard focus: a quiet icon
+// beside a player must never take Space from play/pause.
+func tapIconButton(c *ui.Context, tk design.Palette, icon *ui.SVG, size, box float32, col ui.Color) (ui.Element, bool) {
+	b := tap(c).Size(box, box).Radius(box / 2).Center().Cursor(ui.CursorPointer)
+	bg := ui.Transparent
+	hot := b.Hovered() || b.Pressed()
+	if hot {
+		bg = hoverFill(tk)
+	}
+	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	if tk.Sketch {
+		skOutlineHover(b, box/2, withAlpha(tk.Ink, 0.42), 1.5, float32(int(box*1.7)), hot)
+	}
+	pressPose(b)
+	b.Children(func() {
+		ui.Icon(c, icon).FontSize(size).TextColor(col)
+	})
+	return b, b.Clicked()
+}
+
 // iconButton is a round, quiet target for one action.
 func iconButton(c *ui.Context, tk design.Palette, icon *ui.SVG, size, box float32, col ui.Color) (ui.Element, bool) {
 	b := ui.ButtonBase(c).Size(box, box).Radius(box / 2).Center().Cursor(ui.CursorPointer)

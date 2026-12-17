@@ -93,8 +93,11 @@ func (a *App) addCheckRetry(err error, retry func()) {
 // first visit to 听力 or 阅读 paints its list at once instead of waiting
 // for the network.
 func (a *App) PrewarmOnline() {
+	// One shelf at a time: both refreshes fetch, decode and re-save a page,
+	// and running them back to back keeps the startup's transient memory to
+	// one page instead of two at once.
 	a.ensureOnline()
-	a.ensureReadingCatalog()
+	time.AfterFunc(1500*time.Millisecond, a.ensureReadingCatalog)
 }
 
 // humanCheckLayer is the popup itself, drawn above every other sheet.

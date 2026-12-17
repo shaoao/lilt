@@ -65,7 +65,7 @@ func TestSegmentsKeepEveryByte(t *testing.T) {
 // mustWordID returns a word from the front of a book's own list.
 func mustWordID(t *testing.T, book string, i int) string {
 	t.Helper()
-	ids := bookList[book]
+	ids := BookWordIDs(book)
 	if i >= len(ids) {
 		t.Fatalf("%s has %d words", book, len(ids))
 	}
@@ -76,7 +76,7 @@ func mustWordID(t *testing.T, book string, i int) string {
 // classification test does not depend on the shelf's ordering by accident.
 func firstOnlyIn(t *testing.T, book string) string {
 	t.Helper()
-	for _, id := range bookList[book] {
+	for _, id := range BookWordIDs(book) {
 		if lvl, _ := Classify(id); lvl == LevelGRE {
 			return id
 		}

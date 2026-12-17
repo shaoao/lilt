@@ -332,7 +332,7 @@ func (a *App) listenLevelChips(c *ui.Context, tk design.Palette) {
 		for lv := 0; lv < len(domain.LevelNames); lv++ {
 			lv := lv
 			on := a.listenLevelOn(lv)
-			b := ui.ButtonBase(c).Key("lvchip:" + itoa(lv)).Height(25).PaddingX(8).
+			b := tap(c).Key("lvchip:" + itoa(lv)).Height(25).PaddingX(8).
 				Radius(12.5).Row().AlignItems(ui.Center).Gap(5).
 				Cursor(ui.CursorPointer)
 			bg := ui.Transparent

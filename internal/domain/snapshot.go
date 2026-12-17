@@ -106,10 +106,22 @@ func (p *Progress) build(s *snapshot, now time.Time) {
 			s.stages[c.Stage(now)]++
 			learned = append(learned, id)
 		}
-		for _, b := range wordBooks[id] {
-			e := s.dicts[b]
-			e[2]++
-			s.dicts[b] = e
+		if idx, ok := byID[id]; ok {
+			for bi, b := range bookIDs {
+				if bi < 64 {
+					if wordBookMask[idx]&(1<<uint(bi)) != 0 {
+						e := s.dicts[b]
+						e[2]++
+						s.dicts[b] = e
+					}
+					continue
+				}
+				if bookTeaches(b, idx) {
+					e := s.dicts[b]
+					e[2]++
+					s.dicts[b] = e
+				}
+			}
 		}
 
 		if c.Due == 0 {

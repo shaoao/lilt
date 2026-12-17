@@ -75,7 +75,8 @@ func buildLevels() {
 	levelWord = make(map[string]string, 30000)
 	for _, rung := range levelBooks {
 		for _, book := range rung.ids {
-			for _, en := range bookList[book] {
+			for _, idx := range bookList[book] {
+				en := words[idx].EN
 				key := strings.ToLower(en)
 				if key == "" {
 					continue

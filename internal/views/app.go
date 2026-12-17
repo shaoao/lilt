@@ -570,6 +570,9 @@ type App struct {
 	// it.
 	accentPop   bool
 	accentPopAt ui.Rect
+	// avatarPickOpen is the profile's avatar chooser, opened from the
+	// portrait or the 换头像 tag.
+	avatarPickOpen bool
 
 	// matchAt is when the last pair of a matching board was made. The
 	// board is held for a beat after it, so the four pairs are seen
@@ -1338,6 +1341,7 @@ func (a *App) releasePage() {
 	a.wordsKey = ""
 	a.lookupOn = false
 	a.hoverKey, a.hoverSaid = "", ""
+	a.avatarPickOpen = false
 	a.chipRun = nil
 	a.bankPress, a.bankActive = false, false
 	a.bankKey, a.bankDrop = -1, -1
@@ -1381,13 +1385,9 @@ func (a *App) palette(c *ui.Context) design.Palette {
 		hour := time.Now().Hour()
 		return design.Christmas(hour < 7 || hour >= 18)
 	case "sketch":
-		// The hand-drawn theme is paper in every light; the terracotta
-		// accent is the default, and a chosen colour may still replace it.
-		p := design.Sketch()
-		if acc := a.Prog.Settings.Accent; acc != "" && acc != "ink" {
-			p = design.WithAccent(p, acc)
-		}
-		return p
+		// The hand-drawn theme's terracotta accent is part of its paper and
+		// ink, not a preference: like the Christmas palette it stays fixed.
+		return design.Sketch()
 	}
 	return design.WithAccent(design.For(dark), a.Prog.Settings.Accent)
 }
@@ -1655,7 +1655,7 @@ func (a *App) appSwitcher(c *ui.Context, tk design.Palette) {
 				learnActive := a.screen != ScreenListening && a.screen != ScreenTyping &&
 					a.screen != ScreenReading && !a.listenCtx && !a.typeCtx && !a.readCtx
 				a.appRow(c, tk, "learn", "学习", "Lilt 的单词与复习",
-					iconLearn, tk.AccentText, tk.Accent, learnActive, func() {
+					appIcon("learn"), learnActive, func() {
 						a.appPop = false
 						if learnActive {
 							return
@@ -1663,7 +1663,7 @@ func (a *App) appSwitcher(c *ui.Context, tk design.Palette) {
 						a.leaveToLearning()
 					})
 				a.appRow(c, tk, "listen", "听力", "新概念英语 · 全四册",
-					iconListen, tk.Warm, tk.WarmTint, a.screen == ScreenListening, func() {
+					appIcon("listen"), a.screen == ScreenListening, func() {
 						a.appPop = false
 						if a.screen == ScreenListening {
 							if a.listenView != 0 {
@@ -1684,7 +1684,7 @@ func (a *App) appSwitcher(c *ui.Context, tk design.Palette) {
 						a.goTo(ScreenListening)
 					})
 				a.appRow(c, tk, "type", "打字", "键盘上的英语 · 与词库联动",
-					lucide.Keyboard(), tk.Success, tk.SuccessTint, a.screen == ScreenTyping, func() {
+					appIcon("type"), a.screen == ScreenTyping, func() {
 						a.appPop = false
 						if a.screen == ScreenTyping {
 							if a.typingView != 0 {
@@ -1695,9 +1695,8 @@ func (a *App) appSwitcher(c *ui.Context, tk design.Palette) {
 						a.leaveListening(ScreenTyping)
 						a.goTo(ScreenTyping)
 					})
-				readFg, readBg := readAccentColors(tk)
 				a.appRow(c, tk, "read", "阅读", "英语分级阅读 · A1–C1",
-					lucide.BookOpen(), readFg, readBg, a.screen == ScreenReading, func() {
+					appIcon("read"), a.screen == ScreenReading, func() {
 						a.appPop = false
 						if a.screen == ScreenReading {
 							if a.readView != 0 {
@@ -1713,10 +1712,10 @@ func (a *App) appSwitcher(c *ui.Context, tk design.Palette) {
 	})
 }
 
-// appRow is one app in the switcher: an icon on its own tinted tile, the
-// name, and a line saying what it is. The one showing carries a check.
+// appRow is one app in the switcher: its small illustrated face, the name,
+// and a line saying what it is. The one showing carries a check.
 func (a *App) appRow(c *ui.Context, tk design.Palette, key, title, note string,
-	icon *ui.SVG, fg, bg ui.Color, active bool, choose func()) {
+	icon *ui.SVG, active bool, choose func()) {
 	row := ui.ButtonBase(c).Key("app:" + key).FillWidth().Height(52).PaddingX(8).
 		Radius(9).Row().AlignItems(ui.Center).Gap(10).Cursor(ui.CursorPointer)
 	rowBG := ui.Transparent
@@ -1726,10 +1725,12 @@ func (a *App) appRow(c *ui.Context, tk design.Palette, key, title, note string,
 	row.Background(row.AnimateColor("bg", rowBG, design.Cross))
 	pressPose(row)
 	row.Children(func() {
-		ui.Box(c).Size(34, 34).Radius(9).Center().Background(bg).Shrink(0).
-			Children(func() {
-				ui.Icon(c, icon).FontSize(17).TextColor(fg)
-			})
+		if icon != nil {
+			ui.Box(c).Size(34, 34).Radius(9).ClipInset(0, 0, 0, 0, 9).Shrink(0).
+				Children(func() {
+					ui.Image(c, icon).Size(34, 34).IgnoreInput(true)
+				})
+		}
 		ui.Column(c).Grow(1).Basis(0).Gap(1).AlignItems(ui.Start).Children(func() {
 			text(c, title, design.SizeBody, 600, tk.Text)
 			text(c, note, design.SizeMicro, 400, tk.Faint)
@@ -1796,10 +1797,18 @@ func (a *App) avatarButton(c *ui.Context, tk design.Palette) {
 		smallTip(c, tk, b, "我的")
 		pressPose(b)
 		b.Children(func() {
-			text(c, initial(a.Prog.Settings.Name), 12, 700, tk.AccentText)
+			if svg := a.avatarFor(); svg != nil {
+				avatarImage(c, svg, 26)
+			} else {
+				text(c, initial(a.Prog.Settings.Name), 12, 700, tk.AccentText)
+			}
 		})
 		if b.Clicked() {
-			a.openShared(ScreenProfile)
+			if a.screen == ScreenProfile {
+				a.avatarPickOpen = !a.avatarPickOpen
+			} else {
+				a.openShared(ScreenProfile)
+			}
 		}
 	})
 }
@@ -2589,6 +2598,24 @@ func (a *App) playThrough() {
 // DebugAccent sets the emphasis colour for the screenshot harness.
 func (a *App) DebugAccent(key string) {
 	a.Prog.Settings.Accent = key
+}
+
+// DebugAvatar picks one of the built-in doodle avatars for the screenshot
+// harness, and DebugAvatarPick opens the chooser on the profile page.
+func (a *App) DebugAvatar(key string) {
+	if avatarByKey(key) != nil {
+		a.Prog.Settings.Avatar = key
+	}
+}
+
+func (a *App) DebugAvatarPick() {
+	a.avatarPickOpen = true
+}
+
+// DebugReadingCurrent marks an article as the one being read, for a capture
+// of the shelf row that carries the check.
+func (a *App) DebugReadingCurrent(slug string) {
+	a.readSlug = slug
 }
 
 // DebugType fills a spelling answer and asks its field to take the keyboard,

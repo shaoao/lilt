@@ -42,9 +42,23 @@ func (a *App) identityCard(c *ui.Context, tk design.Palette) {
 
 	box.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(16).Children(func() {
-			ui.Box(c).Size(52, 52).Radius(26).Background(tk.Ink).Center().Shrink(0).Children(func() {
-				text(c, initial(a.Prog.Settings.Name), 21, 700, tk.InkText)
-			})
+			avatar := tap(c).Key("avatar-me").Size(52, 52).Radius(26).
+				Background(tk.Ink).Center().Shrink(0).Cursor(ui.CursorPointer)
+			if svg := a.avatarFor(); svg != nil {
+				avatar.Background(tk.Well)
+				avatar.Children(func() {
+					avatarImage(c, svg, 52)
+				})
+			} else {
+				avatar.Children(func() {
+					text(c, initial(a.Prog.Settings.Name), 21, 700, tk.InkText)
+				})
+			}
+			smallTip(c, tk, avatar, "换头像")
+			if avatar.Clicked() {
+				a.avatarPickOpen = !a.avatarPickOpen
+				c.Invalidate()
+			}
 
 			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
 				field := ui.Box(c).FillWidth().Height(30)
@@ -67,10 +81,19 @@ func (a *App) identityCard(c *ui.Context, tk design.Palette) {
 					design.SizeCaption, 500, tk.Muted)
 			})
 
+			if btn, clicked := tagButton(c, tk, "avatar-choose", "换头像", nil); clicked {
+				a.avatarPickOpen = !a.avatarPickOpen
+				c.Invalidate()
+			} else {
+				_ = btn
+			}
 			if a.Prog.Streak > 0 {
 				pill(c, tk, itoa(a.Prog.Streak)+" 天", lucide.Flame(), tk.Warm, tk.WarmTint)
 			}
 		})
+		if a.avatarPickOpen {
+			a.avatarPicker(c, tk)
+		}
 
 		// The rank's progress is a hairline, not a ring: the page has one
 		// circle already, and a second one made the card a dashboard.

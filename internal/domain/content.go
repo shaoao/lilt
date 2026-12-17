@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"lilt/internal/cache"
 )
 
 // A word book is a file.
@@ -146,24 +148,41 @@ var (
 	// words is every word in every book, once, in the order the shelf
 	// meets them.
 	words []Word
-	byID  = map[string]*Word{}
+	// byID maps a headword to its index in words. Indices rather than
+	// pointers keep the table half the size and the heap free of 14 000
+	// interior pointers for the collector to scan.
+	byID = map[string]uint16{}
 
-	// wordBooks is which books teach a word. The books share most of their
-	// vocabulary, so this is also how a book's progress is counted.
-	wordBooks = map[string][]string{}
+	// wordBookMask is which books teach a word, as one bit per book in
+	// bookIDs order. The books share most of their vocabulary, so this is
+	// also how a book's progress is counted.
+	wordBookMask []uint64
+	bookIDs      []string
+	bookIndex    = map[string]int{}
 
-	// bookList keeps each book's words in its own order, which is the order
-	// its lessons walk.
-	bookList = map[string][]string{}
+	// bookList keeps each book's words in its own order as indices into
+	// words, which is the order its lessons walk. Sixteen-bit indices
+	// hold thirty-five thousand entries in seventy kilobytes where the
+	// old string slices spent three megabytes.
+	bookList    = map[string][]uint16{}
+	bookIDCache = map[string][]string{}
 
-	poolsByLevel [7][]Word
-	poolsByPOS   [7]map[string][]Word
+	// The pools are indices as well: a distractor is copied out when it
+	// is picked, not kept in seven duplicate copies of the vocabulary.
+	poolsByLevel [7][]uint16
+	poolsByPOS   [7]map[string][]uint16
 
 	Units         []Unit
 	dicts         []Dict
-	allLessons    []Lesson
+	allLessons    []*Lesson
 	byLesson      = map[string]*Lesson{}
-	lessonsByBook = map[string][]Lesson{}
+	lessonsByBook = map[string][]*Lesson{}
+	// The value views are what callers read: a lesson copied out of the
+	// slice the course actually holds. They cost a few hundred kilobytes
+	// and keep every page on the same plain []Lesson it already walked.
+	allLessonsVals    []Lesson
+	lessonsByBookVals = map[string][]Lesson{}
+	allWordIdx        []uint16
 
 	// bookBytes is how big each book's file is, so the shelf can say what a
 	// book costs before it is opened — the same fact for a built-in book, a
@@ -226,12 +245,67 @@ func UserBookDir() string { return userBookDir }
 // OnlineBookDir is the cache the online shelf writes a studied book into.
 func OnlineBookDir() string { return onlineBookDir }
 
-// loadBookDocs reads every book file: the built-in shelf first, then the
-// learner's own folder. A file that will not parse is skipped rather than
-// fatal — one broken book must not cost the other twelve.
-func loadBookDocs() []bookDoc {
-	var out []bookDoc
-	index := map[string]int{}
+// bookMeta is what a shelf scan needs to know about a file before its
+// thirty-five hundred word entries are decoded: enough to identify the book,
+// name it on the shelf and know whether a later folder replaces it. Skipping
+// the words here is what keeps only one book's decoded entries alive at a
+// time in load.
+type bookMeta struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Group  string `json:"group"`
+	Sub    string `json:"sub"`
+	Source string `json:"source"`
+	Level  int    `json:"level"`
+}
+
+// bookSource is one file that may provide a book. read is called lazily so
+// the scan never holds every book's JSON in memory at once.
+type bookSource struct {
+	meta   bookMeta
+	origin string
+	size   int
+	path   string
+	read   func() ([]byte, error)
+}
+
+func readBookMeta(b []byte) (bookMeta, bool) {
+	var m bookMeta
+	if err := json.Unmarshal(b, &m); err != nil {
+		return bookMeta{}, false
+	}
+	return m, true
+}
+
+func normBookMeta(m bookMeta, name string) bookMeta {
+	if m.ID == "" {
+		m.ID = strings.TrimSuffix(name, ".json")
+	}
+	if m.Name == "" {
+		m.Name = m.ID
+	}
+	if m.Group == "" {
+		m.Group = "我的"
+	}
+	if m.Level < 1 || m.Level > 6 {
+		m.Level = 3
+	}
+	return m
+}
+
+// scanBookSources lists every book file — the built-in shelf first, then the
+// online cache, then the learner's own folder — reading only each file's
+// metadata. Words stay on disk (or in the embedded filesystem) until the
+// winning copy of a book is actually decoded.
+func scanBookSources() ([]string, map[string][]bookSource) {
+	var order []string
+	sources := map[string][]bookSource{}
+	add := func(m bookMeta, origin string, size int, path string, read func() ([]byte, error)) {
+		if _, seen := sources[m.ID]; !seen {
+			order = append(order, m.ID)
+		}
+		sources[m.ID] = append(sources[m.ID], bookSource{meta: m, origin: origin, size: size, path: path, read: read})
+	}
 
 	entries, err := bookFS.ReadDir("books")
 	if err == nil {
@@ -247,12 +321,15 @@ func loadBookDocs() []bookDoc {
 			if err != nil {
 				continue
 			}
-			if d, ok := decodeBook(b, name); ok {
-				index[d.ID] = len(out)
-				out = append(out, d)
-				bookBytes[d.ID] = len(b)
-				bookOrigin[d.ID] = OriginBuiltin
+			m, ok := readBookMeta(b)
+			if !ok {
+				continue
 			}
+			m = normBookMeta(m, name)
+			fileName := name
+			add(m, OriginBuiltin, len(b), "", func() ([]byte, error) {
+				return bookFS.ReadFile("books/" + fileName)
+			})
 		}
 	}
 
@@ -279,25 +356,23 @@ func loadBookDocs() []bookDoc {
 		}
 		sort.Strings(names)
 		for _, name := range names {
-			b, err := os.ReadFile(filepath.Join(dir, name))
+			path := filepath.Join(dir, name)
+			b, err := os.ReadFile(path)
 			if err != nil {
 				continue
 			}
-			d, ok := decodeBook(b, name)
+			m, ok := readBookMeta(b)
 			if !ok {
 				continue
 			}
-			if i, ok := index[d.ID]; ok {
-				out[i] = d
-			} else {
-				index[d.ID] = len(out)
-				out = append(out, d)
-			}
-			bookBytes[d.ID] = len(b)
-			bookOrigin[d.ID] = origin
+			m = normBookMeta(m, name)
+			p := path
+			add(m, origin, len(b), p, func() ([]byte, error) {
+				return os.ReadFile(p)
+			})
 		}
 	}
-	return out
+	return order, sources
 }
 
 // decodeBook reads one file into a book, filling in what a hand-written file
@@ -336,45 +411,95 @@ func init() {
 // The tables are rebuilt from scratch rather than added to, so a reload can
 // never leave a word from a folder that is no longer read behind.
 func load() {
-	words, byID = nil, map[string]*Word{}
-	wordBooks, bookList = map[string][]string{}, map[string][]string{}
-	poolsByLevel, poolsByPOS = [7][]Word{}, [7]map[string][]Word{}
+	words = make([]Word, 0, 15000)
+	byID = make(map[string]uint16, 15000)
+	wordBookMask = make([]uint64, 0, 15000)
+	bookIDs, bookIndex = nil, map[string]int{}
+	bookList, bookIDCache = map[string][]uint16{}, map[string][]string{}
+	poolsByLevel, poolsByPOS = [7][]uint16{}, [7]map[string][]uint16{}
 	Units, dicts, allLessons = nil, nil, nil
-	byLesson, lessonsByBook = map[string]*Lesson{}, map[string][]Lesson{}
+	byLesson, lessonsByBook = map[string]*Lesson{}, map[string][]*Lesson{}
+	allLessonsVals, lessonsByBookVals = nil, map[string][]Lesson{}
+	allWordIdx = nil
 	bookBytes = map[string]int{}
 	bookOrigin = map[string]string{}
 
-	docs := loadBookDocs()
+	order, sources := scanBookSources()
+	if len(order) == 0 {
+		return
+	}
+	docs := loadWords(order, sources)
 	if len(docs) == 0 {
 		return
 	}
-	gradeWords(docs)
 	buildCourse(docs)
 	fillLessonIndex()
 	buildPools()
 	dicts = buildDicts(docs)
 }
 
-// gradeWords folds every book's words into one vocabulary.
-//
+// loadWords decodes each book's winning file, folds its entries into the
+// shared vocabulary, and drops the parsed file before the next one is read.
 // A word's level is the easiest book that asks for it: a word 中考 already
 // wants is a level-1 word even if GRE lists it too. That is what makes a
 // distractor plausible — it comes from the same shelf height as the answer —
 // and it needs no frequency table of its own, because the shelf already says
 // which words are for beginners.
-func gradeWords(docs []bookDoc) {
-	at := map[string]int{}
-	for _, d := range docs {
-		for _, bw := range d.Words {
+func loadWords(order []string, sources map[string][]bookSource) []bookDoc {
+	out := make([]bookDoc, 0, len(order))
+	for _, id := range order {
+		cands := sources[id]
+		var (
+			doc  bookDoc
+			src  bookSource
+			have bool
+		)
+		// The highest-priority file that actually decodes into a book wins;
+		// a broken override falls back to the copy it replaced instead of
+		// silently removing the book from the shelf.
+		for i := len(cands) - 1; i >= 0; i-- {
+			b, err := cands[i].read()
+			if err != nil {
+				continue
+			}
+			d, ok := decodeBook(b, cands[i].meta.ID+".json")
+			if !ok {
+				continue
+			}
+			d.Name, d.Group, d.Sub, d.Source, d.Level =
+				cands[i].meta.Name, cands[i].meta.Group, cands[i].meta.Sub, cands[i].meta.Source, cands[i].meta.Level
+			doc, src, have = d, cands[i], true
+			break
+		}
+		if !have {
+			continue
+		}
+		bookBytes[doc.ID] = src.size
+		bookOrigin[doc.ID] = src.origin
+		if src.origin == OriginOnline && src.path != "" {
+			// A book studied from the online shelf is cache: opening it
+			// keeps it fresh so the month-old sweep leaves it alone.
+			cache.Touch(src.path)
+		}
+		bookIndex[doc.ID] = len(bookIDs)
+		bookIDs = append(bookIDs, doc.ID)
+		bitIdx := len(bookIDs) - 1
+		var bit uint64
+		if bitIdx < 64 {
+			bit = uint64(1) << uint(bitIdx)
+		}
+
+		list := make([]uint16, 0, len(doc.Words))
+		seen := make(map[uint16]bool, len(doc.Words))
+		for _, bw := range doc.Words {
 			en := strings.ToLower(strings.TrimSpace(bw.W))
 			if en == "" || strings.TrimSpace(bw.ZH) == "" {
 				continue
 			}
-			bookList[d.ID] = append(bookList[d.ID], en)
-			if i, ok := at[en]; ok {
+			if i, ok := byID[en]; ok {
 				w := &words[i]
-				if d.Level < w.Level {
-					w.Level = d.Level
+				if doc.Level < w.Level {
+					w.Level = doc.Level
 				}
 				if w.IPA == "" {
 					w.IPA = bw.IPA
@@ -385,35 +510,33 @@ func gradeWords(docs []bookDoc) {
 				if w.Example == "" && bw.EX != "" {
 					w.Example, w.ExampleZH = bw.EX, bw.EXZH
 				}
+				if !seen[i] {
+					seen[i] = true
+					list = append(list, i)
+					if bit != 0 {
+						wordBookMask[i] |= bit
+					}
+				}
 				continue
 			}
-			at[en] = len(words)
+			if len(words) >= 65535 {
+				break
+			}
+			i := uint16(len(words))
 			words = append(words, Word{
 				EN: en, IPA: bw.IPA, ZH: strings.TrimSpace(bw.ZH), POS: bw.POS,
-				Level: clampLevel(d.Level), Example: bw.EX, ExampleZH: bw.EXZH,
+				Level: clampLevel(doc.Level), Example: bw.EX, ExampleZH: bw.EXZH,
 			})
+			byID[en] = i
+			wordBookMask = append(wordBookMask, bit)
+			seen[i] = true
+			list = append(list, i)
 		}
+		bookList[doc.ID] = list
+		doc.Words = nil
+		out = append(out, doc)
 	}
-	byID = make(map[string]*Word, len(words))
-	for i := range words {
-		byID[words[i].EN] = &words[i]
-	}
-	// A book's list may name a word twice if its file does; the second copy
-	// would teach nothing, and a duplicate on a matching board is a board
-	// that cannot be finished.
-	for id, list := range bookList {
-		seen := make(map[string]bool, len(list))
-		clean := make([]string, 0, len(list))
-		for _, en := range list {
-			if seen[en] {
-				continue
-			}
-			seen[en] = true
-			clean = append(clean, en)
-			wordBooks[en] = append(wordBooks[en], id)
-		}
-		bookList[id] = clean
-	}
+	return out
 }
 
 func clampLevel(l int) int {
@@ -442,7 +565,7 @@ func buildCourse(docs []bookDoc) {
 		// The path is dealt from difficulty, not from the file's order: easy
 		// words first, a hard one only now and then, and every sitting starts
 		// with the easiest word it holds.
-		list := StudyOrder(bookList[d.ID], d.ID)
+		list := StudyOrder(BookWordIDs(d.ID), d.ID)
 		var (
 			unit *Unit
 			step int
@@ -528,9 +651,21 @@ func fillLessonIndex() {
 			lesson.Unit = unit.Index
 			lesson.Level = unit.Level
 			byLesson[lesson.ID] = lesson
-			lessonsByBook[unit.Book] = append(lessonsByBook[unit.Book], *lesson)
+			lessonsByBook[unit.Book] = append(lessonsByBook[unit.Book], lesson)
+			allLessons = append(allLessons, lesson)
 		}
-		allLessons = append(allLessons, unit.Lessons...)
+	}
+	allLessonsVals = make([]Lesson, len(allLessons))
+	for i, l := range allLessons {
+		allLessonsVals[i] = *l
+	}
+	lessonsByBookVals = make(map[string][]Lesson, len(lessonsByBook))
+	for book, ls := range lessonsByBook {
+		vals := make([]Lesson, len(ls))
+		for i, l := range ls {
+			vals[i] = *l
+		}
+		lessonsByBookVals[book] = vals
 	}
 }
 
@@ -578,9 +713,9 @@ func buildDicts(docs []bookDoc) []Dict {
 	}
 	for i := range out {
 		d := &out[i]
-		for _, en := range bookList[d.ID] {
+		for _, idx := range bookList[d.ID] {
 			d.Words++
-			d.Stages[stageSlot(MustWord(en).Level)]++
+			d.Stages[stageSlot(words[idx].Level)]++
 		}
 	}
 	for _, u := range Units {
@@ -650,7 +785,7 @@ func DictOf(u Unit) (Dict, bool) { return DictByID(u.Book) }
 
 // LessonsIn lists one book's lessons in the order it walks them, which is the
 // list the path and the next lesson both read.
-func LessonsIn(book string) []Lesson { return lessonsByBook[book] }
+func LessonsIn(book string) []Lesson { return lessonsByBookVals[book] }
 
 // WordCount is how many distinct words the shelf holds, across every book.
 func WordCount() int { return len(words) }
@@ -666,15 +801,71 @@ func BookWordsPreview(id string, n int) []Word {
 		list = list[:n]
 	}
 	out := make([]Word, 0, len(list))
-	for _, en := range list {
-		out = append(out, MustWord(en))
+	for _, idx := range list {
+		out = append(out, words[idx])
 	}
 	return out
 }
 
 // BookWordIDs lists a book's words in the order it walks them, as ids.
-// The slice is the book's own and must not be changed.
-func BookWordIDs(id string) []string { return bookList[id] }
+// The slice is cached for the book and must not be changed.
+func BookWordIDs(id string) []string {
+	if ids, ok := bookIDCache[id]; ok {
+		return ids
+	}
+	list := bookList[id]
+	if len(list) == 0 {
+		return nil
+	}
+	ids := make([]string, len(list))
+	for i, idx := range list {
+		ids[i] = words[idx].EN
+	}
+	bookIDCache[id] = ids
+	return ids
+}
+
+// bookTeaches reports whether book id holds the word at index i.
+func bookTeaches(book string, i uint16) bool {
+	bi, ok := bookIndex[book]
+	if !ok {
+		return false
+	}
+	if bi < 64 {
+		return wordBookMask[i]&(1<<uint(bi)) != 0
+	}
+	for _, idx := range bookList[book] {
+		if idx == i {
+			return true
+		}
+	}
+	return false
+}
+
+// WordBooks lists the ids of the books that teach a word. It is derived from
+// the book masks rather than kept as another map of slices.
+func WordBooks(id string) []string {
+	i, ok := byID[id]
+	if !ok {
+		return nil
+	}
+	var out []string
+	for bi, book := range bookIDs {
+		if bi < 64 {
+			if wordBookMask[i]&(1<<uint(bi)) != 0 {
+				out = append(out, book)
+			}
+			continue
+		}
+		for _, idx := range bookList[book] {
+			if idx == i {
+				out = append(out, book)
+				break
+			}
+		}
+	}
+	return out
+}
 
 // BookBytes is the size of the book's file on disk, or of the embedded file
 // for a built-in book.
@@ -682,11 +873,11 @@ func BookBytes(id string) int { return bookBytes[id] }
 
 // Lookup returns the word with that headword.
 func Lookup(term string) (Word, bool) {
-	w, ok := byID[term]
+	i, ok := byID[term]
 	if !ok {
 		return Word{}, false
 	}
-	return *w, true
+	return words[i], true
 }
 
 // MustWord returns the word with that headword, or an empty one.
@@ -752,11 +943,11 @@ func LessonByID(id string) (Lesson, bool) {
 }
 
 // AllLessons lists every lesson in the order the path shows them.
-func AllLessons() []Lesson { return allLessons }
+func AllLessons() []Lesson { return allLessonsVals }
 
 // LessonIndex is the lesson's place along the whole path, from zero.
 func LessonIndex(id string) int {
-	for i, l := range AllLessons() {
+	for i, l := range allLessons {
 		if l.ID == id {
 			return i
 		}
@@ -776,7 +967,7 @@ func NextLesson(id string) (Lesson, bool) {
 				continue
 			}
 			if i+1 < len(ls) {
-				return ls[i+1], true
+				return *ls[i+1], true
 			}
 			return Lesson{}, false
 		}
@@ -817,13 +1008,16 @@ func Tokens(sentence string) []string {
 // buildPools fills the indexes the distractors are drawn from.
 func buildPools() {
 	for lv := range poolsByPOS {
-		poolsByPOS[lv] = map[string][]Word{}
+		poolsByPOS[lv] = map[string][]uint16{}
 		poolsByLevel[lv] = poolsByLevel[lv][:0]
 	}
-	for _, w := range words {
+	allWordIdx = make([]uint16, len(words))
+	for i := range words {
+		allWordIdx[i] = uint16(i)
+		w := words[i]
 		lv := clampLevel(w.Level)
-		poolsByLevel[lv] = append(poolsByLevel[lv], w)
-		poolsByPOS[lv][w.POS] = append(poolsByPOS[lv][w.POS], w)
+		poolsByLevel[lv] = append(poolsByLevel[lv], uint16(i))
+		poolsByPOS[lv][w.POS] = append(poolsByPOS[lv][w.POS], uint16(i))
 	}
 }
 
@@ -838,10 +1032,10 @@ func buildPools() {
 // the learner's hand.
 func Distractors(w Word, n int, seed int) []Word {
 	lv := clampLevel(w.Level)
-	tries := [][]Word{
+	tries := [][]uint16{
 		poolsByPOS[lv][w.POS],
 		poolsByLevel[lv],
-		words,
+		allWordIdx,
 	}
 	for _, pool := range tries {
 		if out := sample(pool, w, n, seed); len(out) == n {
@@ -851,7 +1045,7 @@ func Distractors(w Word, n int, seed int) []Word {
 	// Nothing indexed was wide enough, which only happens at the very edges
 	// of the vocabulary; widen by level until something fits.
 	for _, delta := range []int{1, 2, 6} {
-		var pool []Word
+		var pool []uint16
 		for l := max(1, lv-delta); l <= min(6, lv+delta); l++ {
 			pool = append(pool, poolsByLevel[l]...)
 		}
@@ -862,9 +1056,9 @@ func Distractors(w Word, n int, seed int) []Word {
 	return nil
 }
 
-// sample walks a pool with a stride and keeps the first n words that are not
-// the answer itself and do not share its gloss.
-func sample(pool []Word, w Word, n int, seed int) []Word {
+// sample walks a pool of indices with a stride and keeps the first n words
+// that are not the answer itself and do not share its gloss.
+func sample(pool []uint16, w Word, n int, seed int) []Word {
 	size := len(pool)
 	if size < n {
 		return nil
@@ -874,7 +1068,7 @@ func sample(pool []Word, w Word, n int, seed int) []Word {
 	step := 1 + (seed*13+5)%max(1, size-1)
 	seen := map[string]bool{w.EN: true}
 	for k := 0; k < size && len(out) < n; k++ {
-		o := pool[(start+k*step)%size]
+		o := words[pool[(start+k*step)%size]]
 		if seen[o.EN] || o.ZH == w.ZH {
 			continue
 		}

@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"lilt/internal/listening"
 	"lilt/internal/speecher"
 )
@@ -223,9 +225,10 @@ func TestListenFollowToggleKeepsHighlightFrame(t *testing.T) {
 	}
 }
 
-// 全部文章 follows the recording even when the sentence list's 朗读跟随
-// toggle is off, and selecting it turns the toggle on so the page agrees.
-func TestListenFullArticleAlwaysFollows(t *testing.T) {
+// 全部文章 obeys the 朗读跟随 toggle: plain while it is off, washing the
+// words as the recording reaches them once it is turned on, and plain again
+// when it is turned back off.
+func TestListenFullArticleRespectsFollowToggle(t *testing.T) {
 	setExtraCache(t)
 	a, tt := newTestApp(t)
 	a.screen = ScreenListening
@@ -257,11 +260,58 @@ func TestListenFullArticleAlwaysFollows(t *testing.T) {
 	if !ok || r.W <= 0 || r.H <= 0 {
 		t.Fatalf("word not found in full article: %+v ok=%v", r, ok)
 	}
-	// The line containing "Second" is at the playhead, so its words carry
-	// the follow wash even though ListenFollow is off.
-	im := tt.Image()
-	if n := tintPixels(im, int(r.Y-r.H), int(r.Y+2*r.H)); n == 0 {
-		t.Fatalf("full article did not follow with the toggle off (tint=%d r=%+v lit=%.2f)", n, r, a.listenTimeline().lit(1, 0, a.listenPos))
+	y0, y1 := int(r.Y-r.H), int(r.Y+2*r.H)
+	wordTint := func() int {
+		im := tt.Image()
+		x0, x1 := max(0, int(r.X-2)), int(r.X+r.W+2)
+		n := 0
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1 && x < im.Bounds().Max.X; x++ {
+				rr, g, bl, _ := im.At(x, y).RGBA()
+				r8, g8, b8 := rr>>8, g>>8, bl>>8
+				if b8 > g8+6 && b8 > 150 && r8 > 120 && r8 < 240 && b8 < 250 {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	// With the toggle off, the word at the playhead must carry no follow wash.
+	if n := wordTint(); n > 0 {
+		t.Fatalf("full article followed with the toggle off (tint=%d)", n)
+	}
+	if err := tt.Click("朗读跟随"); err != nil {
+		t.Fatalf("click 朗读跟随 on: %v", err)
+	}
+	tt.Frame()
+	if !a.Prog.Settings.ListenFollow {
+		t.Fatal("click did not turn 朗读跟随 on")
+	}
+	// The wash fades in and out over the crossfade rather than snapping.
+	tint := wordTint()
+	for i := 0; i < 10 && tint == 0; i++ {
+		tt.Advance(70 * time.Millisecond)
+		tt.Frame()
+		tint = wordTint()
+	}
+	if tint == 0 {
+		t.Fatalf("full article did not follow after toggling on (tint=%d)", tint)
+	}
+	if err := tt.Click("朗读跟随"); err != nil {
+		t.Fatalf("click 朗读跟随 off: %v", err)
+	}
+	tt.Frame()
+	if a.Prog.Settings.ListenFollow {
+		t.Fatal("second click did not turn 朗读跟随 off")
+	}
+	tint = wordTint()
+	for i := 0; i < 10 && tint > 0; i++ {
+		tt.Advance(70 * time.Millisecond)
+		tt.Frame()
+		tint = wordTint()
+	}
+	if tint > 0 {
+		t.Fatalf("full article still followed after toggling off (tint=%d)", tint)
 	}
 }
 
@@ -324,5 +374,114 @@ func TestReadingFollowToggleDuringPlaybackKeepsWash(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Fatalf("passage word %q disappeared after toggling", want)
 		}
+	}
+}
+
+// In 全部文章, hovering a word always shows the same theme-coloured block the
+// reading passage shows, whether or not 朗读跟随 is on, and the hand cursor
+// without opening the card.
+func TestListenFullArticleHoverShowsAccentBlock(t *testing.T) {
+	setExtraCache(t)
+	for _, follow := range []bool{false, true} {
+		a, tt := newTestApp(t)
+		a.screen = ScreenListening
+		a.listenView = 2
+		a.listenBook = listenBookOnline
+		a.listenLesson = 0
+		a.listenLoading = false
+		a.listenOnline = []speecher.ListeningLesson{{Slug: "clip", Level: "a1", Title: "Clip", Secs: 10}}
+		a.listenOnlineLoaded = true
+		a.listenLines = []listening.Line{
+			{At: 0, Text: "First line here."},
+			{At: 2 * time.Second, Text: "Second line here."},
+		}
+		a.listenDuration = 6 * time.Second
+		a.listenPos = 2500 * time.Millisecond
+		a.listenText = listenTextAll
+		a.listenTextShown = listenTextAll
+		a.Prog.Settings.Accent = "klein"
+		a.Prog.Settings.ListenFollow = follow
+		a.Prog.Settings.ListenLookup = true
+		tt.SetSize(1180, 1000)
+		tt.Frame()
+		r, ok := tt.Find("Second")
+		if !ok || r.W <= 0 || r.H <= 0 {
+			t.Fatalf("word not found: %+v", r)
+		}
+		x0, x1 := max(0, int(r.X-2)), int(r.X+r.W+2)
+		y0, y1 := max(0, int(r.Y-2)), int(r.Y+r.H+2)
+		accentPixels := func() int {
+			im := tt.Image()
+			b := im.Bounds()
+			n := 0
+			for y := y0; y < min(y1, b.Max.Y); y++ {
+				for x := x0; x < min(x1, b.Max.X); x++ {
+					rr, g, bl, _ := im.At(x, y).RGBA()
+					r8, g8, b8 := rr>>8, g>>8, bl>>8
+					if b8 > r8+12 && b8 > g8+6 && b8 > 40 {
+						n++
+					}
+				}
+			}
+			return n
+		}
+		if n := accentPixels(); n > 0 {
+			t.Fatalf("follow=%v: word tinted before hovering (n=%d)", follow, n)
+		}
+		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		tt.Frame()
+		n := accentPixels()
+		for i := 0; i < 10 && n == 0; i++ {
+			tt.Advance(80 * time.Millisecond)
+			tt.Frame()
+			n = accentPixels()
+		}
+		if n == 0 {
+			t.Fatalf("follow=%v: hovering the word showed no accent block", follow)
+		}
+		if a.lookupOn {
+			t.Fatalf("follow=%v: hover opened the lookup card before a click", follow)
+		}
+	}
+}
+
+// Clicking 生词面板 must not take keyboard focus: Space on the player stays
+// play/pause instead of pressing the panel button again.
+func TestSpaceAfterWordsPanelClickDoesNotTogglePanel(t *testing.T) {
+	setExtraCache(t)
+	a, tt := newTestApp(t)
+	a.screen = ScreenListening
+	a.listenView = 2
+	a.listenBook = listenBookOnline
+	a.listenLesson = 0
+	a.listenLoading = false
+	a.listenOnline = []speecher.ListeningLesson{{Slug: "clip", Level: "a1", Title: "Clip", Secs: 10}}
+	a.listenOnlineLoaded = true
+	a.listenLines = []listening.Line{{At: 0, Text: "A sentence here."}}
+	a.listenDuration = 6 * time.Second
+	a.listenPos = 500 * time.Millisecond
+	a.listenText = listenTextEnglish
+	a.listenTextShown = listenTextEnglish
+	a.listenWordsOpen = false
+	a.listenWordsInit = true
+	a.Prog.Settings.ListenLevels = true
+	a.Prog.Settings.ListenLookup = true
+	a.Prog.Settings.ListenFollow = true
+	tt.SetSize(1180, 1000)
+	tt.Frame()
+	if err := tt.Click("生词面板"); err != nil {
+		t.Fatalf("click 生词面板: %v", err)
+	}
+	tt.Frame()
+	if !a.listenWordsOpen {
+		t.Fatal("clicking 生词面板 did not open the panel")
+	}
+	if tt.Focused("生词面板") {
+		t.Fatal("clicking 生词面板 left keyboard focus on the button")
+	}
+	tt.Key(0, ui.KeySpace)
+	tt.Frame()
+	if !a.listenWordsOpen {
+		t.Fatal("Space pressed the words panel button again instead of staying on playback control")
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
+	"lilt/internal/cache"
 	"lilt/internal/design"
 	"lilt/internal/dictionary"
 	"lilt/internal/listening"
@@ -826,7 +827,7 @@ func (a *App) listenOnlinePage(c *ui.Context, tk design.Palette) {
 			switch {
 			case a.listenOnlineLoading && len(a.listenOnline) == 0:
 				a.loadingPanel(c, tk, ink, "正在准备在线听力…",
-					"从 speecher.org 读取分级目录，内容只在线加载，不占用本地空间。")
+					"从 speecher.org 读取分级目录；近期听过的录音与原文会缓存在本地，总量不超过 100 MB。")
 			case a.listenOnlineErr != "" && len(a.listenOnline) == 0:
 				box := card(c, tk).FillWidth().Padding(22).Gap(10)
 				box.Children(func() {
@@ -903,7 +904,7 @@ func (a *App) listenOnlinePage(c *ui.Context, tk design.Palette) {
 			}
 
 			ui.Column(c).Gap(3).PaddingTop(2).Children(func() {
-				text(c, "录音、原文与理解题来自 speecher.org，在线播放，不保存到本地。",
+				text(c, "录音、原文与理解题来自 speecher.org，在线播放；用过的会缓存在本地，总量不超过 100 MB，一个月未用会自动清理。",
 					design.SizeMicro, 400, tk.Faint)
 				text(c, "播放页里可以切换英音 / 美音、答题并查看原文翻译。",
 					design.SizeMicro, 400, tk.Faint)
@@ -955,8 +956,9 @@ func (a *App) listenOnlineSection(c *ui.Context, tk design.Palette, ink listenIn
 				row := ui.ButtonBase(c).Key("onl:" + l.Slug).FillWidth().Height(62).
 					PaddingX(12).Radius(9).Row().AlignItems(ui.Center).Gap(12).
 					Cursor(ui.CursorPointer)
-				cur := a.screen == ScreenListening && a.listenView == 2 &&
-					a.listenBook == listenBookOnline && a.listenLesson == idx
+				// The lesson the learner last opened is marked on the shelf too,
+				// so returning to the list still shows where they left off.
+				cur := a.listenBook == listenBookOnline && a.listenLesson == idx
 				bg := ui.Transparent
 				if cur {
 					bg = ink.tint
@@ -987,8 +989,11 @@ func (a *App) listenOnlineSection(c *ui.Context, tk design.Palette, ink listenIn
 							}
 						})
 					})
-					ui.Icon(c, pickIcon(lucide.Play(), lucide.CirclePlay(), cur)).
-						FontSize(16).TextColor(pick(ink.text(tk), tk.Faint, cur))
+					if cur {
+						ui.Icon(c, lucide.Check()).FontSize(16).TextColor(ink.text(tk))
+					} else {
+						ui.Icon(c, lucide.CirclePlay()).FontSize(16).TextColor(tk.Faint)
+					}
 				})
 				a.moreReveal(c, row, n, 8)
 				if row.Clicked() {
@@ -1172,6 +1177,7 @@ func ensureImportAudio(ctx context.Context, imp listening.Imported, on func(done
 		return "", errors.New("没有听力数据目录")
 	}
 	if st, err := os.Stat(dst); err == nil && st.Size() > 0 {
+		cache.Touch(dst)
 		return dst, nil
 	}
 	if len(imp.Sentences) == 0 {
@@ -1194,6 +1200,7 @@ func ensureImportAudio(ctx context.Context, imp listening.Imported, on func(done
 	if err := speecher.WriteJoinedMP3(dst, parts); err != nil {
 		return "", err
 	}
+	cache.EnforceSoon()
 	return dst, nil
 }
 
@@ -1658,7 +1665,7 @@ func (a *App) listenQuizInline(c *ui.Context, tk design.Palette, ink listenInk) 
 					ui.Column(c).FillWidth().Gap(6).PaddingLeft(36).Children(func() {
 						for ci, choice := range q.Choices {
 							ci, choice := ci, choice
-							row := ui.ButtonBase(c).Key(fmt.Sprintf("quiz:%d:%d", qi, ci)).
+							row := tap(c).Key(fmt.Sprintf("quiz:%d:%d", qi, ci)).
 								FillWidth().Height(42).PaddingX(12).Radius(10).
 								Row().AlignItems(ui.Center).Gap(10).Cursor(ui.CursorPointer)
 							row.Label(choice)

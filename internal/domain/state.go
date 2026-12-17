@@ -42,6 +42,9 @@ type Settings struct {
 	Goal int `json:"goal"`
 	// Name is what the profile calls the learner.
 	Name string `json:"name"`
+	// Avatar is the chosen built-in portrait key. Empty is the default
+	// monogram with the learner's initial.
+	Avatar string `json:"avatar,omitempty"`
 	// Book is the word list the path is showing.
 	Book string `json:"book"`
 	// SkipKnown lets a book walk past a lesson whose words the learner
@@ -996,7 +999,8 @@ func Load(path string, now time.Time) (*Progress, error) {
 func (p *Progress) DueIDsIn(book string, now time.Time, limit int) []string {
 	out := make([]string, 0, min(limit, 16))
 	for _, id := range p.ensure(now).due {
-		if !slices.Contains(wordBooks[id], book) {
+		idx, ok := byID[id]
+		if !ok || !bookTeaches(book, idx) {
 			continue
 		}
 		out = append(out, id)

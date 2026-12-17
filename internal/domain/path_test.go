@@ -9,7 +9,7 @@ import (
 // order and nothing else. A word lost here would be a word no sitting ever
 // teaches.
 func TestStudyOrderKeepsEveryWord(t *testing.T) {
-	ids := bookList["gaokao3500"]
+	ids := BookWordIDs("gaokao3500")
 	if len(ids) < 40 {
 		t.Fatalf("gaokao3500 has %d words, wanted a full book", len(ids))
 	}

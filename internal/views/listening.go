@@ -527,8 +527,9 @@ func (a *App) listenBookPage(c *ui.Context, tk design.Palette) {
 						row := ui.ButtonBase(c).Key("nce-lesson:" + itoa(b.Number) + ":" + itoa(i)).
 							FillWidth().Height(52).PaddingX(12).Radius(9).Row().
 							AlignItems(ui.Center).Gap(12).Cursor(ui.CursorPointer)
-						current := a.screen == ScreenListening && a.listenView == 2 &&
-							a.listenBook == b.Number && a.listenLesson == i
+						// The lesson the learner last had open stays marked on the
+						// list itself, not only inside the player's picker.
+						current := a.listenBook == b.Number && a.listenLesson == i
 						rowBG := ui.Transparent
 						if current {
 							rowBG = ink.tint
@@ -555,8 +556,11 @@ func (a *App) listenBookPage(c *ui.Context, tk design.Palette) {
 							text(c, sizeText(l.Bytes), design.SizeMicro, 400, tk.Faint).
 								Width(52).Shrink(0).TextAlign(ui.End)
 							ui.Box(c).Width(16).Shrink(0).Children(func() {
-								ui.Icon(c, pickIcon(lucide.Play(), lucide.CirclePlay(), current)).
-									FontSize(15).TextColor(pick(ink.text(tk), tk.Faint, current))
+								if current {
+									ui.Icon(c, lucide.Check()).FontSize(16).TextColor(ink.text(tk))
+								} else {
+									ui.Icon(c, lucide.CirclePlay()).FontSize(15).TextColor(tk.Faint)
+								}
 							})
 						})
 						if row.Clicked() {
@@ -890,7 +894,7 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 								}
 								a.listenLessonPickButton(c, tk, a.listenBook, pickIdx)
 								if a.Prog.Settings.ListenLevels && a.listenText != listenTextAll {
-									wordsBtn, clicked := iconButton(c, tk, lucide.Bookmark(), 14, 30,
+									wordsBtn, clicked := tapIconButton(c, tk, lucide.Bookmark(), 14, 30,
 										pick(tk.Muted, tk.Text, a.listenWordsOpen))
 									wordsBtn.Label("生词面板")
 									tip := "生词面板"
@@ -932,10 +936,10 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 									a.listenLyrics(c, tk, ink)
 								}
 							} else {
-								a.listenLoadingCard(c, tk, ink)
+								flow(func() { a.listenLoadingCard(c, tk, ink) })
 							}
 						} else if a.listenErr != "" {
-							a.listenErrorCard(c, tk)
+							flow(func() { a.listenErrorCard(c, tk) })
 						} else if a.listenText == listenTextAll {
 							// 全部文章: the whole transcript as one readable
 							// block with every word a target for lookup, above
@@ -1352,6 +1356,11 @@ func (a *App) listenLessonMenu(c *ui.Context, tk design.Palette) {
 									ui.Icon(c, lucide.BadgeCheck()).FontSize(12).TextColor(tk.Success)
 								}
 							}
+							if on {
+								ui.Box(c).Width(18).Shrink(0).Center().Children(func() {
+									ui.Icon(c, lucide.Check()).FontSize(15).TextColor(tk.Text)
+								})
+							}
 						})
 						if row.Clicked() {
 							a.listenMenu = listenMenuNone
@@ -1404,9 +1413,6 @@ func (a *App) listenMenuItems() []listenMenuItem {
 					a.listenText = i
 					if i == listenTextAll {
 						a.listenWordsOpen = false
-						// 全文 always follows the voice, and the 朗读跟随
-						// chip (and the reading page) should say so too.
-						a.Prog.Settings.ListenFollow = true
 					}
 					a.Prog.Settings.ListenText = i
 					a.Prog.Settings.ListenTextSet = true
@@ -1559,7 +1565,7 @@ func (a *App) listenLoadingCard(c *ui.Context, tk design.Palette, ink listenInk)
 		note = "首次合成后会保存到离线内容里，下次打开不用再等。"
 	case listenBookOnline:
 		title = "正在在线加载听力录音…"
-		note = "在线播放，不保存到本地，也不占用磁盘空间。"
+		note = "在线播放；听完会缓存在本地，缓存总量不超过 100 MB，旧内容会自动清理。"
 	}
 	if finishing {
 		title = "加载完成"
@@ -1871,6 +1877,9 @@ func (a *App) listenFullArticleFlow(c *ui.Context, tk design.Palette, ink listen
 // recording, using the same cadence as the sentence list. The whole-article
 // view always follows, so it always asks for animation frames while playing.
 func (a *App) listenFullFollowTick(c *ui.Context) {
+	if !a.Prog.Settings.ListenFollow {
+		return
+	}
 	if a.listenPlayer != nil && (a.listenPlayer.Playing() || !a.listenHoldUntil.IsZero()) {
 		c.AnimationFrame()
 	}
@@ -1884,9 +1893,8 @@ func (a *App) listenFullArticleInner(c *ui.Context, tk design.Palette, ink liste
 			text(c, "全部文章 · "+itoa(len(a.listenLines))+" 句", design.SizeCaption, 600,
 				ink.text(tk))
 		})
-		// 全部文章 always follows the recording: the whole transcript is a
-		// reading-aid view, so the word being said lights up whether or not
-		// 朗读跟随 was switched on for the sentence list.
+		// 全部文章 follows the recording only while 朗读跟随 is on, so the
+		// toggle and the page always agree.
 		a.listenFollowFull(c, tk, ink)
 		ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
 			ui.Icon(c, lucide.MousePointerClick()).FontSize(11).TextColor(tk.Faint)
@@ -1895,17 +1903,24 @@ func (a *App) listenFullArticleInner(c *ui.Context, tk design.Palette, ink liste
 	})
 }
 
-// listenFollowFull is 全部文章 with 朗读跟随: the whole transcript is one
-// flowing paragraph and each word lights with an animated background as
-// the recording reaches it. Words already heard keep a soft wash, the one
-// being said fills in, and words still ahead stay plain.
+// listenFollowFull is 全部文章: the whole transcript is one flowing
+// paragraph where every word is a click target. With 朗读跟随 on, each word
+// lights with an animated background as the recording reaches it: words
+// already heard keep a soft wash, the one being said fills in, and words
+// still ahead stay plain. With the toggle off the paragraph stays plain,
+// but a hovered or opened word still takes the theme's accent block, the
+// same way a reading passage does.
 func (a *App) listenFollowFull(c *ui.Context, tk design.Palette, ink listenInk) ui.Element {
 	const size, leading = float32(17), float32(1.74)
+	follow := a.Prog.Settings.ListenFollow
 	row := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Start).AlignContent(ui.Start).Gap(size * 0.28)
 	now := a.listenNow()
 	tl := a.listenTimeline()
 	cur := a.listenDisplayLine()
 	litOf := func(li, first, last int) float32 {
+		if !follow {
+			return 0
+		}
 		if li < cur {
 			return 1
 		}
@@ -1929,13 +1944,19 @@ func (a *App) listenFollowFull(c *ui.Context, tk design.Palette, ink listenInk) 
 		}
 		return sum / float32(n)
 	}
-	wash := func(e ui.Element, p float32) ui.Element {
+	wash := func(e ui.Element, key string, p float32) ui.Element {
+		e = e.Radius(5).Padding(2.5, 4).MarginBottom(2)
 		bg := ui.Transparent
-		if p > 0 {
+		open := a.lookupOn && a.lookupClick && a.lookupKey == key
+		switch {
+		case open:
+			bg = withAlpha(tk.Accent, 0.24)
+		case e.Hovered():
+			bg = withAlpha(tk.Accent, 0.14)
+		case follow && p > 0:
 			bg = withAlpha(ink.bright, 0.30*p)
 		}
-		return e.Radius(5).Padding(2.5, 4).MarginBottom(2).
-			Background(e.AnimateColor("bg", bg, design.Cross))
+		return e.Background(e.AnimateColor("follow-wash", bg, design.Cross))
 	}
 	row.Children(func() {
 		for li, l := range a.listenLines {
@@ -1949,15 +1970,17 @@ func (a *App) listenFollowFull(c *ui.Context, tk design.Palette, ink listenInk) 
 				baseKey := "lfull:" + itoa(li) + ":" + itoa(wi)
 				if n, hit, ok := domain.ResolvePhrase(fields[wi:]); ok {
 					span := strings.Join(fields[wi:wi+n], " ")
+					lookupKey := "listen-full:" + itoa(li) + ":" + itoa(wi)
 					w := text(c, span, size, 400, tk.Text).LineHeight(leading).Key(baseKey)
-					w = a.clickHit(c, tk, hit, "listen-full:"+itoa(li)+":"+itoa(wi), w)
-					w = wash(w, litOf(li, wi, wi+n-1))
+					w = a.clickHit(c, tk, hit, lookupKey, w)
+					w = wash(w, lookupKey, litOf(li, wi, wi+n-1))
 					wi += n
 					continue
 				}
+				lookupKey := "listen-full:" + itoa(li) + ":" + itoa(wi)
 				w := text(c, fields[wi], size, 400, tk.Text).LineHeight(leading).Key(baseKey)
-				w = a.clickWord(c, tk, fields[wi], "listen-full:"+itoa(li)+":"+itoa(wi), w)
-				w = wash(w, litOf(li, wi, wi))
+				w = a.clickWord(c, tk, fields[wi], lookupKey, w)
+				w = wash(w, lookupKey, litOf(li, wi, wi))
 				wi++
 			}
 		}

@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.78"
+const Version = "0.1.79"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,22 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.79",
+		Date:    "2026-12-18",
+		Changes: []Change{
+			{"优化", "缓存统一控制在 100 MB 以内并加过期清理：在线课程与词书、NCE 录音与字幕、导入文章语音共用一份 100 MB 预算，超出时先删最久未用的，一个月未再打开的内容自动清理；常看的课程仍直接打开，读完即刷新保留时间。"},
+			{"优化", "运行内存大幅下降：词库改用紧凑索引与共享词表，阅读目录与课程索引按值复用，启动后把临时页归还系统；驻留内存从 200 MB 以上降到约 80 MB，首次开窗的瞬时峰值也压到 150 MB 以内。"},
+			{"修复", "在线精讲加载与出错卡片恢复 760 宽居中，不再被撑到整个页面。"},
+			{"修复", "「朗读跟随」开关两态彻底生效：关闭后不再按播放头涂色，字幕、全部文章与阅读页都服从开关；悬浮与查词的主题色块仍保留。"},
+			{"修复", "点击生词面板等听力学页按钮不再抢键盘焦点，空格始终只控制播放与暂停。"},
+			{"修复", "在线精讲「全部文章」悬浮单词时显示与阅读页一致的主题色块与手型光标，点击后才弹出查词卡片。"},
+			{"优化", "正在听的课与正在读的文章在列表中用主题底色和对号标出，方便认出当前进度。"},
+			{"新功能", "内置 20 个手绘涂鸦头像：我的页点头像即可从面板挑选，立即换到顶栏与我的页；默认仍是姓名首字母。"},
+			{"优化", "切换应用面板的四个图标换成手绘插画头像，与可选头像不重复，全部内置且体积很小。"},
+			{"修复", "手绘主题的强调色固定为陶土橙并在设置页标注，不再显示可改的调色板；其他浅色与深色主题的强调色整体加深，更易辨认。"},
+		},
+	},
 	{
 		Version: "0.1.78",
 		Date:    "2026-12-17",

@@ -11,6 +11,8 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
+	rdebug "runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +20,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"lilt/internal/cache"
 	"lilt/internal/design"
 	"lilt/internal/domain"
 	"lilt/internal/listening"
@@ -34,34 +37,47 @@ func main() {
 	// the learner's own. The second one is created on first run so the
 	// folder exists to be found, rather than being a path only the source
 	// code mentions.
-	if dir := booksPath(); dir != "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+	bookDir := booksPath()
+	if bookDir != "" {
+		if err := os.MkdirAll(bookDir, 0o755); err != nil {
 			log.Printf("lilt: no book folder: %v", err)
-		} else {
-			domain.SetUserBookDir(dir)
+			bookDir = ""
 		}
 	}
 	// The online shelf keeps a book it has opened here, so a book studied
 	// from the network is on the shelf next launch without being downloaded.
-	if dir := onlinePath(); dir != "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+	onlineDir := onlinePath()
+	if onlineDir != "" {
+		if err := os.MkdirAll(onlineDir, 0o755); err != nil {
 			log.Printf("lilt: no online cache: %v", err)
-		} else {
-			domain.SetOnlineBookDir(dir)
+			onlineDir = ""
 		}
 	}
 	// 听力 keeps the lessons it has fetched here, beside the word books, so a
 	// lesson heard once is here offline next time.
-	if dir := listeningPath(); dir != "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+	listenDir := listeningPath()
+	if listenDir != "" {
+		if err := os.MkdirAll(listenDir, 0o755); err != nil {
 			log.Printf("lilt: no listening cache: %v", err)
+			listenDir = ""
 		} else {
-			listening.SetCacheDir(dir)
-			speecher.SetCacheDir(dir)
+			listening.SetCacheDir(listenDir)
+			speecher.SetCacheDir(listenDir)
 			// Keep the folder out of Spotlight and say what it is, so the
 			// learner's downloads read as data worth keeping.
 			listening.Protect()
 		}
+	}
+	// The fetch caches share one 100 MB budget and a month's expiry. The
+	// online shelf and the listening folder are cache; the learner's own
+	// books (bookDir) are not touched here.
+	cache.SetRoots(listenDir, onlineDir)
+	cache.Enforce()
+	if bookDir != "" {
+		domain.SetUserBookDir(bookDir)
+	}
+	if onlineDir != "" {
+		domain.SetOnlineBookDir(onlineDir)
 	}
 
 	now := time.Now()
@@ -79,8 +95,18 @@ func main() {
 	app.IMEAuto = os.Getenv("LILT_CAPTURE") == ""
 	// The online listening and reading catalogues are large pages; fetching
 	// them while the learner is still on the home page makes the first visit
-	// to either library instant.
-	app.PrewarmOnline()
+	// to either library instant. The two shelves are already on screen from
+	// the built-in snapshot, so the fetch waits a moment: the first frame
+	// and its GPU surfaces are the startup's peak, and the page's decode
+	// should not pile onto it.
+	time.AfterFunc(2500*time.Millisecond, app.PrewarmOnline)
+	// Once the first frame and the catalogue fetch have settled, hand the
+	// transient pages they touched back to the system: the app is meant to
+	// sit at a modest footprint while it idles on the home page.
+	time.AfterFunc(5*time.Second, func() {
+		runtime.GC()
+		rdebug.FreeOSMemory()
+	})
 	sfx.Start()
 
 	mygo.App.OnQuit(func() {
@@ -294,8 +320,17 @@ func debug(win *mygo.Window, app *views.App) {
 	if ac := os.Getenv("LILT_ACCENT"); ac != "" {
 		app.DebugAccent(ac)
 	}
+	if av := os.Getenv("LILT_AVATAR"); av != "" {
+		app.DebugAvatar(av)
+	}
+	if slug := os.Getenv("LILT_READSLUG"); slug != "" {
+		app.DebugReadingCurrent(slug)
+	}
 	if screen := os.Getenv("LILT_SCREEN"); screen != "" {
 		app.DebugShow(screen)
+	}
+	if os.Getenv("LILT_AVATARPICK") != "" {
+		app.DebugAvatarPick()
 	}
 	if mode := os.Getenv("LILT_TYPE_MODE"); mode != "" {
 		m, _ := strconv.Atoi(mode)

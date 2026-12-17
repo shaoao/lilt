@@ -90,7 +90,7 @@ func (a *App) setAppearance(c *ui.Context, tk design.Palette) {
 			return
 		}
 		if a.appearance == "sketch" {
-			text(c, "手绘主题是奶油纸、墨线、手写字与铅笔涂鸦：卡片带手抖描边，顶栏的明暗按钮暂时收起；默认陶土橙强调色，也可自选。",
+			text(c, "手绘主题是奶油纸、墨线、手写字与铅笔涂鸦：卡片带手抖描边，顶栏的明暗按钮暂时收起；强调色固定为陶土橙。",
 				design.SizeMicro, 400, tk.Faint)
 			return
 		}
@@ -121,6 +121,17 @@ func (a *App) setAccent(c *ui.Context, tk design.Palette) {
 				design.SizeMicro, 400, tk.Faint)
 			return
 		}
+		if tk.Sketch {
+			ui.Row(c).FillWidth().Gap(18).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).Size(14, 14).Radius(7).Background(tk.Accent)
+					text(c, "陶土橙", design.SizeCaption, 500, tk.Muted)
+				})
+			})
+			text(c, "手绘主题的强调色固定为陶土橙；切回其他外观后可以自选强调色。",
+				design.SizeMicro, 400, tk.Faint)
+			return
+		}
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(9).Children(func() {
 			for _, acc := range design.Accents {
 				a.accentDot(c, tk, acc.Key, acc.Name)
@@ -141,7 +152,7 @@ func (a *App) setAccent(c *ui.Context, tk design.Palette) {
 // few colours the learner picked. It opens with a short drop and leaves on
 // a copy, so it feels like a drawer rather than a page.
 func (a *App) accentPicker(c *ui.Context, tk design.Palette) {
-	if tk.Festive || a.accentPopAt.W <= 0 {
+	if tk.Festive || tk.Sketch || a.accentPopAt.W <= 0 {
 		return
 	}
 	winW, winH := c.Size()

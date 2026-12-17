@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"lilt/internal/cache"
 )
 
 // client speaks to the CDN without the environment's proxy. A machine whose
@@ -246,10 +248,12 @@ func EnsureCtx(ctx context.Context, rel string, on func(done, total int64)) (str
 		return "", err
 	}
 	if st, err := os.Stat(path); err == nil && st.Size() > 0 {
+		cache.Touch(path)
 		markHave(rel)
 		return path, nil
 	}
 	if adoptLegacy(rel, path) {
+		cache.Touch(path)
 		markHave(rel)
 		return path, nil
 	}
@@ -266,6 +270,7 @@ func EnsureCtx(ctx context.Context, rel string, on func(done, total int64)) (str
 		return "", err
 	}
 	markHave(rel)
+	enforceCache()
 	return path, nil
 }
 
@@ -289,11 +294,13 @@ func EnsureTextCtx(ctx context.Context, rel string) ([]byte, error) {
 		return nil, err
 	}
 	if b, err := os.ReadFile(path); err == nil && len(b) > 0 {
+		cache.Touch(path)
 		markHave(rel)
 		return b, nil
 	}
 	if adoptLegacy(rel, path) {
 		if b, err := os.ReadFile(path); err == nil && len(b) > 0 {
+			cache.Touch(path)
 			markHave(rel)
 			return b, nil
 		}
@@ -306,7 +313,19 @@ func EnsureTextCtx(ctx context.Context, rel string) ([]byte, error) {
 	_ = os.WriteFile(path+".tmp", body, 0o644)
 	_ = os.Rename(path+".tmp", path)
 	markHave(rel)
+	enforceCache()
 	return body, nil
+}
+
+// enforceCache sweeps the shared cache budget and drops the remembered
+// file states when something was evicted, so a download the sweep removed
+// is not still marked as kept on the page.
+func enforceCache() {
+	if cache.EnforceSoon() > 0 {
+		haveMu.Lock()
+		have = map[string]bool{}
+		haveMu.Unlock()
+	}
 }
 
 // escapePath quotes each segment of a repository path, because the folder
