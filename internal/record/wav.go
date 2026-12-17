@@ -253,3 +253,85 @@ func ReadAllWAV(path string, maxSec float64) ([]byte, error) {
 	}
 	return WrapPCM(pcm), nil
 }
+
+// BoostWAV raises the level of a mono 16-bit WAV for playback. A close
+// microphone take is often quiet; this normalises it toward targetRMS,
+// bounded by maxGain and by a safe peak, and fades the first and last few
+// milliseconds so the slice does not click.
+func BoostWAV(wav []byte, targetRMS, maxGain float32) []byte {
+	if len(wav) < 44 || string(wav[0:4]) != "RIFF" || string(wav[8:12]) != "WAVE" {
+		return wav
+	}
+	off, n := -1, 0
+	pos := 12
+	for pos+8 <= len(wav) {
+		id := string(wav[pos : pos+4])
+		sz := int(binary.LittleEndian.Uint32(wav[pos+4 : pos+8]))
+		body := pos + 8
+		if id == "data" {
+			off = body
+			n = len(wav) - body
+			if sz > 0 && body+sz <= len(wav) {
+				n = sz
+			}
+			break
+		}
+		pos = body + sz + sz&1
+	}
+	if off < 0 || n < 2 {
+		return wav
+	}
+	n -= n % 2
+	samples := n / 2
+	if samples <= 0 {
+		return wav
+	}
+	var sum float64
+	peak := 0.0
+	for i := 0; i < samples; i++ {
+		v := float64(int16(binary.LittleEndian.Uint16(wav[off+2*i:])))
+		sum += v * v
+		if a := math.Abs(v); a > peak {
+			peak = a
+		}
+	}
+	if peak <= 0 {
+		return wav
+	}
+	rms := math.Sqrt(sum / float64(samples))
+	gain := float64(1)
+	if rms > 0 {
+		gain = float64(targetRMS) * 32768 / rms
+	}
+	if lim := 0.97 * 32768 / peak; gain > lim {
+		gain = lim
+	}
+	if mg := float64(maxGain); gain > mg {
+		gain = mg
+	}
+	if gain < 1.05 {
+		return wav
+	}
+	out := make([]byte, len(wav))
+	copy(out, wav)
+	fade := int(float64(SampleRate) * 0.004)
+	if fade > samples/2 {
+		fade = samples / 2
+	}
+	for i := 0; i < samples; i++ {
+		v := float64(int16(binary.LittleEndian.Uint16(wav[off+2*i:]))) * gain
+		if i < fade {
+			v *= float64(i) / float64(fade)
+		}
+		if r := samples - 1 - i; r < fade {
+			v *= float64(r) / float64(fade)
+		}
+		if v > 32767 {
+			v = 32767
+		} else if v < -32768 {
+			v = -32768
+		}
+		binary.LittleEndian.PutUint16(out[off+2*i:], uint16(int16(v)))
+	}
+	return out
+}

@@ -758,6 +758,10 @@ type App struct {
 	listenSegsFor   int
 	listenWordsOpen bool
 	listenWordsInit bool
+	// listenFollowTL maps the current lesson's words to the recording's
+	// clock, so 朗读跟随 stays in step with the voice (title included).
+	listenFollowTL     *followTimeline
+	listenHoldFollowTL *followTimeline
 	// listenResume says a lesson was open when the learner left for another
 	// Lilt page, and listenResumePos is where the audio was. Coming back
 	// reopens the same lesson at the same place instead of leaving an empty
@@ -986,6 +990,7 @@ type App struct {
 	readAudioDur      time.Duration
 	readAudioGen      int
 	readAudioLoadCh   chan readAudioLoaded
+	readFollowTL      *followTimeline
 	readPron          readPronState
 	readPronCh        chan pronEvent
 	readShelfAt       time.Time
@@ -1054,6 +1059,9 @@ type listenLoaded struct {
 	gen    int
 	player *audio.Player
 	lines  []listening.Line
+	// follow is the word-by-word clock of the recording, aligned with the
+	// loudness envelope so the title and pauses do not push it ahead.
+	follow *followTimeline
 	// textDone marks the subtitle answer, even when the lesson has no
 	// subtitles at all: it is how the page knows to stop waiting.
 	textDone bool
@@ -1099,6 +1107,7 @@ type listenAccentResult struct {
 	accent   string
 	player   *audio.Player
 	duration time.Duration
+	follow   *followTimeline
 	pos      time.Duration
 	play     bool
 	err      string
@@ -1110,6 +1119,7 @@ type readAudioLoaded struct {
 	gen      int
 	player   *audio.Player
 	duration time.Duration
+	follow   *followTimeline
 	err      string
 	swap     bool
 	pos      time.Duration

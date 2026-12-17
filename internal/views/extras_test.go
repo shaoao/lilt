@@ -441,6 +441,13 @@ func TestReadingSpeedMenuChangesPlaybackRate(t *testing.T) {
 	a.applyReadLesson(a.readLesson)
 	tt.SetSize(1180, 1000)
 	tt.Frame()
+	if tt.HasText("1×") {
+		t.Fatalf("speed chip is visible before the recording is loaded")
+	}
+	// Starting the recording (here: its fetch is in flight) is what brings
+	// the compact speed chip in.
+	a.readAudioBusy = true
+	tt.Frame()
 	if err := tt.Click("1×"); err != nil {
 		t.Fatalf("click speed chip: %v", err)
 	}

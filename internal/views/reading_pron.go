@@ -996,6 +996,7 @@ func (a *App) readPronPlayOwn(idx int) {
 				err: fmt.Errorf("这段录音已经不可用了：%v", err)})
 			return
 		}
+		data = record.BoostWAV(data, 0.14, 10)
 		pl, err := openListenAudioBytes(data)
 		if err != nil {
 			a.postPronEvent(pronEvent{kind: pronEvAudio, audioGen: gen,
@@ -1340,13 +1341,12 @@ func (a *App) readPronButton(c *ui.Context, tk design.Palette, ink listenInk) {
 	if b.Clicked() {
 		a.readTogglePron(c)
 	}
-	if p.hasScore && p.res.Total > 0 {
-		pill(c, tk, itoa(p.res.Correct)+" / "+itoa(p.res.Total), nil, ink.text(tk), ink.tint)
-	}
 }
 
-// readPronStatusRow shows what the check is doing, its errors and the retry
-// for a failed full re-check.
+// readPronStatusRow shows what the check is doing, its progress score, its
+// errors and the retry for a failed full re-check. The score lives here
+// beside the recording state instead of in the toolbar, so it only appears
+// while a check is running (or has just finished).
 func (a *App) readPronStatusRow(c *ui.Context, tk design.Palette, ink listenInk) {
 	p := &a.readPron
 	if p.err != "" {
@@ -1362,8 +1362,9 @@ func (a *App) readPronStatusRow(c *ui.Context, tk design.Palette, ink listenInk)
 			}
 		})
 	}
-	if p.phase == pronPhasePreparing || p.phase == pronPhaseRecording ||
-		p.phase == pronPhaseChecking || p.phase == pronPhaseFinishing {
+	active := p.phase == pronPhasePreparing || p.phase == pronPhaseRecording ||
+		p.phase == pronPhaseChecking || p.phase == pronPhaseFinishing
+	if active {
 		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
 			spinner(c, tk, ink.text(tk), 12)
 			msg := ""
@@ -1384,8 +1385,30 @@ func (a *App) readPronStatusRow(c *ui.Context, tk design.Palette, ink listenInk)
 				}
 			}
 			text(c, msg, design.SizeCaption, 500, tk.Muted)
+			if p.hasScore && p.res.Total > 0 {
+				a.readPronScorePill(c, tk, ink)
+			}
+		})
+		return
+	}
+	if p.phase == pronPhaseDone && p.hasScore && p.res.Total > 0 {
+		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, lucide.CircleCheck()).FontSize(13).TextColor(tk.Success)
+			text(c, "检查完成", design.SizeCaption, 500, tk.Muted)
+			a.readPronScorePill(c, tk, ink)
 		})
 	}
+}
+
+// readPronScorePill is the "correct / total" capsule, arriving with a small
+// spring when the first checked words come back.
+func (a *App) readPronScorePill(c *ui.Context, tk design.Palette, ink listenInk) {
+	p := &a.readPron
+	if !p.hasScore || p.res.Total <= 0 {
+		return
+	}
+	pl := pill(c, tk, itoa(p.res.Correct)+" / "+itoa(p.res.Total), nil, ink.text(tk), ink.tint)
+	design.Enter(c, pl, "pron-score", ui.Pose{Y: 3, Scale: 0.86, Fade: 1}, design.Settle)
 }
 
 // readPronMistake is one word to work on, with the word's index in the text.
@@ -1411,7 +1434,10 @@ func readPronMistakesOf(ops []speecher.PronOp) []readPronMistake {
 	return out
 }
 
-// readPronMistakes renders the 待改进的单词 list below the passage.
+// readPronMistakes renders the 待改进的单词 list below the passage as a
+// two-column grid of word cards. Each card holds the word, what was heard,
+// and the two replay actions; the grid fills the width so no half of the
+// card is left empty, and cards deal in one after another.
 func (a *App) readPronMistakes(c *ui.Context, tk design.Palette, ink listenInk) {
 	p := &a.readPron
 	if p.phase != pronPhaseDone || !p.hasRes || len(p.ops) == 0 {
@@ -1425,61 +1451,108 @@ func (a *App) readPronMistakes(c *ui.Context, tk design.Palette, ink listenInk) 
 	if tk.Dark {
 		red = ui.RGB(255, 77, 106)
 	}
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		text(c, "待改进的单词", design.SizeHeadline, 650, tk.Text)
-		card(c, tk).FillWidth().Padding(14, 16).Gap(10).Children(func() {
-			for n, m := range list {
-				m := m
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Wrap().Gap(8).Children(func() {
-					text(c, m.want, design.SizeBody, 700, red)
-					ref := ui.ButtonBase(c).Key("read-pron-ref:" + itoa(n)).Height(30).PaddingX(10).
-						Radius(8).Row().AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer)
-					refBg := tk.Well
-					if ref.Hovered() {
-						refBg = hoverWash(tk)
-					}
-					ref.Background(ref.AnimateColor("bg", refBg, design.Cross))
-					if tk.Sketch {
-						skOutline(ref, 8, withAlpha(tk.Ink, 0.45), 1.25, skSeed("pron-ref")+float32(n)*0.7)
-					}
-					pressPose(ref)
-					ref.Children(func() {
-						ui.Icon(c, lucide.Volume2()).FontSize(12).TextColor(ink.text(tk))
-						text(c, "正确", design.SizeMicro, 600, tk.Text)
-					})
-					if ref.Clicked() {
-						a.readPronSpeakWord(m.want)
-					}
-					if m.kind == "wrong" {
-						if _, _, ok := p.pronWhereWord(m.idx); ok {
-							mine := ui.ButtonBase(c).Key("read-pron-mine:" + itoa(n)).Height(30).PaddingX(10).
-								Radius(8).Row().AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer)
-							mBg := tk.Well
-							if mine.Hovered() {
-								mBg = hoverWash(tk)
-							}
-							mine.Background(mine.AnimateColor("bg", mBg, design.Cross))
-							if tk.Sketch {
-								skOutline(mine, 8, withAlpha(ink.bright, 0.55), 1.25, skSeed("pron-mine")+float32(n)*0.9)
-							}
-							pressPose(mine)
-							mine.Children(func() {
-								ui.Icon(c, lucide.Mic()).FontSize(12).TextColor(ink.text(tk))
-								text(c, "我的发音", design.SizeMicro, 600, tk.Text)
-							})
-							if mine.Clicked() {
-								a.readPronPlayOwn(m.idx)
-							}
-						}
-					}
-					if m.got != "" {
-						text(c, "听到的是："+m.got, design.SizeMicro, 400, tk.Faint).Italic()
-					}
+	run := uint64(p.gen)*7 + uint64(len(list))
+	ui.Column(c).FillWidth().Gap(10).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			text(c, "待改进的单词", design.SizeHeadline, 650, tk.Text)
+			chip(c, tk, itoa(len(list))+" 个", nil, red, withAlpha(red, 0.12))
+			ui.Spacer(c).Grow(1)
+			if p.refining {
+				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+					spinner(c, tk, tk.Faint, 10)
+					text(c, "正在定位具体单词…", design.SizeMicro, 400, tk.Faint)
 				})
 			}
-			if p.refining {
-				text(c, "正在定位具体单词…", design.SizeMicro, 400, tk.Faint)
+		})
+		card(c, tk).FillWidth().Padding(12).Children(func() {
+			ui.Grid(c).FillWidth().Columns(2).Gap(8).Children(func() {
+				for n, m := range list {
+					n, m := n, m
+					a.readPronMistakeTile(c, tk, ink, m, n, list, red, run)
+				}
+			})
+		})
+	})
+}
+
+// readPronMistakeTile is one word card of 待改进的单词: the word in red, the
+// small tag saying whether it was misread or skipped, what the recogniser
+// heard (if anything), and the two replay buttons.
+func (a *App) readPronMistakeTile(c *ui.Context, tk design.Palette, ink listenInk,
+	m readPronMistake, n int, list []readPronMistake, red ui.Color, run uint64) {
+	p := &a.readPron
+	tile := ui.Column(c).FillWidth().Padding(10, 12).Radius(11).Gap(6).Key("pron-tile:" + itoa(n))
+	bg := tk.Well
+	if tile.Hovered() {
+		bg = hoverWash(tk)
+	}
+	tile.Background(tile.AnimateColor("bg", bg, design.Cross))
+	if tk.Sketch {
+		skOutline(tile, 10, withAlpha(tk.Ink, 0.32), 1.25, skSeed("pron-tile:"+itoa(n))+0.7)
+	}
+	tile.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+			text(c, m.want, design.SizeCallout, 700, red).Grow(1).Basis(0).
+				MaxLines(1).Ellipsis("…")
+			kind := "读错"
+			kindCol := red
+			if m.kind == "miss" {
+				kind = "漏读"
+				kindCol = tk.Faint
+			}
+			chip(c, tk, kind, nil, kindCol, withAlpha(kindCol, 0.10))
+		})
+		if m.got != "" {
+			text(c, "听到的是："+m.got, design.SizeMicro, 400, tk.Faint).
+				Italic().MaxLines(1).Ellipsis("…")
+		}
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+			// 正确: the site's TTS pronounces the word.
+			ref := ui.ButtonBase(c).Key("read-pron-ref:" + itoa(n)).Height(28).PaddingX(9).
+				Radius(8).Row().AlignItems(ui.Center).Gap(4).Cursor(ui.CursorPointer)
+			refBg := tk.Surface
+			if ref.Hovered() {
+				refBg = hoverWash(tk)
+			}
+			ref.Background(ref.AnimateColor("bg", refBg, design.Cross))
+			if tk.Sketch {
+				skOutline(ref, 8, withAlpha(tk.Ink, 0.42), 1.25, skSeed("pron-ref")+float32(n)*0.7)
+			}
+			pressPose(ref)
+			ref.Children(func() {
+				ui.Icon(c, lucide.Volume2()).FontSize(12).TextColor(ink.text(tk))
+				text(c, "正确", design.SizeMicro, 600, tk.Text)
+			})
+			if ref.Clicked() {
+				a.readPronSpeakWord(m.want)
+			}
+			if m.kind == "wrong" {
+				if _, _, ok := p.pronWhereWord(m.idx); ok {
+					mine := ui.ButtonBase(c).Key("read-pron-mine:" + itoa(n)).Height(28).PaddingX(9).
+						Radius(8).Row().AlignItems(ui.Center).Gap(4).Cursor(ui.CursorPointer)
+					mBg := tk.Surface
+					if mine.Hovered() {
+						mBg = hoverWash(tk)
+					}
+					mine.Background(mine.AnimateColor("bg", mBg, design.Cross))
+					if tk.Sketch {
+						skOutline(mine, 8, withAlpha(ink.bright, 0.55), 1.25, skSeed("pron-mine")+float32(n)*0.9)
+					}
+					pressPose(mine)
+					mine.Children(func() {
+						ui.Icon(c, lucide.Mic()).FontSize(12).TextColor(ink.text(tk))
+						text(c, "我的发音", design.SizeMicro, 600, tk.Text)
+					})
+					if mine.Clicked() {
+						a.readPronPlayOwn(m.idx)
+					}
+				}
 			}
 		})
 	})
+	// A short deal-in, staggered across the grid, so the list arrives as
+	// something handed to the reader rather than popping in all at once.
+	if n < 12 {
+		stagger(tile, run, n)
+	}
 }

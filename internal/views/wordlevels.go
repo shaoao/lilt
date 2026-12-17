@@ -113,6 +113,36 @@ func (a *App) listenSegments() [][]domain.Segment {
 func (a *App) listenWordsReset() {
 	a.listenSegs = nil
 	a.listenSegsFor = 0
+	a.listenFollowTL = nil
+}
+
+// listenTimeline returns the current lesson's word clock. Online lessons
+// arrive with an envelope-aligned timeline; local lessons with an LRC file
+// have exact line times and fill each line by word weight.
+func (a *App) listenTimeline() *followTimeline {
+	if a.listenFollowTL != nil {
+		return a.listenFollowTL
+	}
+	if len(a.listenLines) == 0 || a.listenDuration <= 0 {
+		return nil
+	}
+	timed := false
+	for _, l := range a.listenLines {
+		if l.At > 0 {
+			timed = true
+			break
+		}
+	}
+	if timed {
+		a.listenFollowTL = buildLineTimeline(a.listenLines, a.listenDuration)
+	} else {
+		texts := make([]string, len(a.listenLines))
+		for i, l := range a.listenLines {
+			texts[i] = l.Text
+		}
+		a.listenFollowTL = buildFollowTimeline("", texts, nil, a.listenDuration)
+	}
+	return a.listenFollowTL
 }
 
 // listenLevelLine draws one subtitle line as words. The words of the line
@@ -464,20 +494,25 @@ func (a *App) listenFollowWords(c *ui.Context, tk design.Palette, ink listenInk,
 		}
 	}
 	cur := a.listenDisplayLine()
+	now := a.listenNow()
+	tl := a.listenTimeline()
 	lit := float32(0)
-	if index >= 0 && index < cur {
-		lit = float32(total)
-	} else if index == cur && total > 0 {
-		start := a.listenLines[index].At
-		end := a.listenDuration
-		if index+1 < len(a.listenLines) && a.listenLines[index+1].At > start {
-			end = a.listenLines[index+1].At
-		}
-		if end > start && a.listenDuration > 0 {
-			p := float32(a.listenNow()-start) / float32(end-start)
-			lit = min(1, max(0, p)) * float32(total)
-		} else if a.listenNow() >= start {
+	if tl == nil {
+		// No clock yet: fall back to the line's share of its span.
+		if index >= 0 && index < cur {
 			lit = float32(total)
+		} else if index == cur && total > 0 {
+			start := a.listenLines[index].At
+			end := a.listenDuration
+			if index+1 < len(a.listenLines) && a.listenLines[index+1].At > start {
+				end = a.listenLines[index+1].At
+			}
+			if end > start && a.listenDuration > 0 {
+				p := float32(now-start) / float32(end-start)
+				lit = min(1, max(0, p)) * float32(total)
+			} else if now >= start {
+				lit = float32(total)
+			}
 		}
 	}
 	wordi := 0
@@ -488,7 +523,17 @@ func (a *App) listenFollowWords(c *ui.Context, tk design.Palette, ink listenInk,
 				text(c, plain, size, weight, col)
 				continue
 			}
-			litP := min(1, max(0, lit-float32(wordi)))
+			var litP float32
+			if tl != nil {
+				switch {
+				case index >= 0 && index < cur:
+					litP = 1
+				case index == cur:
+					litP = tl.lit(index, wordi, now)
+				}
+			} else {
+				litP = min(1, max(0, lit-float32(wordi)))
+			}
 			wordi++
 			base := ui.Transparent
 			if on && a.Prog.Settings.ListenLevels && a.listenLevelOn(seg.Level) {

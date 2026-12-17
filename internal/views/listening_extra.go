@@ -1111,6 +1111,32 @@ func alignListenLines(lines []listening.Line, dur time.Duration) {
 	}
 }
 
+// applyTimelineAt writes a follow timeline's line starts onto subtitles
+// that have no timestamps of their own, so the current sentence and the
+// word-by-word wash agree with the voice, title included.
+func applyTimelineAt(lines []listening.Line, tl *followTimeline) {
+	if tl == nil || len(lines) == 0 {
+		return
+	}
+	if len(tl.LineStarts) < len(lines)+1 {
+		return
+	}
+	prev := time.Duration(0)
+	for i := range lines {
+		a, b := tl.LineStarts[i], tl.LineStarts[i+1]
+		if a < b && a < len(tl.Words) {
+			at := tl.Words[a].Start
+			if at < prev {
+				at = prev
+			}
+			lines[i].At = at
+			prev = at
+		} else {
+			lines[i].At = prev
+		}
+	}
+}
+
 // openListenAudioBytes opens an mp3 that was fetched into memory, so an
 // online recording plays without ever being written to disk.
 func openListenAudioBytes(data []byte) (*audio.Player, error) {
@@ -1310,7 +1336,8 @@ func (a *App) listenOpenOnline(idx int, pos time.Duration) {
 		if a.Prog.Settings.ListenHeard == nil || !a.Prog.Settings.ListenHeard[l.Slug] {
 			a.markListenOnline(l.Slug, false)
 		}
-		a.deliverListen(listenLoaded{gen: gen, player: p, duration: p.Duration()})
+		dur := p.Duration()
+		a.deliverListen(listenLoaded{gen: gen, player: p, duration: dur})
 
 		// Show the English transcript and the questions as soon as the
 		// recording is ready. The Chinese half is a silent follow-up, so a
@@ -1318,7 +1345,11 @@ func (a *App) listenOpenOnline(idx int, pos time.Duration) {
 		// card while the sentences are already known.
 		sentences := speecher.SplitSentences(lesson.Body)
 		zh := make([]string, len(sentences))
-		dur := p.Duration()
+		// Align the sentences with the recording's loudness envelope: the
+		// clip reads the lesson title before the first sentence, which the
+		// old even spread counted as text.
+		env := speechEnvelope(data)
+		tl := buildFollowTimeline(l.Title, sentences, env, dur)
 		makeLines := func() []listening.Line {
 			lines := make([]listening.Line, len(sentences))
 			for i, s := range sentences {
@@ -1328,11 +1359,11 @@ func (a *App) listenOpenOnline(idx int, pos time.Duration) {
 				}
 				lines[i] = listening.Line{Text: s, Chinese: lineZh}
 			}
-			alignListenLines(lines, dur)
+			applyTimelineAt(lines, tl)
 			return lines
 		}
 		a.deliverListen(listenLoaded{
-			gen: gen, lines: makeLines(), textDone: true, quiz: lesson.Questions,
+			gen: gen, lines: makeLines(), follow: tl, textDone: true, quiz: lesson.Questions,
 		})
 		go func() {
 			tctx, tcancel := context.WithTimeout(context.Background(), 45*time.Second)
@@ -1343,7 +1374,7 @@ func (a *App) listenOpenOnline(idx int, pos time.Duration) {
 			}
 			copy(zh, got)
 			a.deliverListen(listenLoaded{
-				gen: gen, lines: makeLines(), textDone: true, translationUpdate: true,
+				gen: gen, lines: makeLines(), follow: tl, textDone: true, translationUpdate: true,
 			})
 		}()
 	}()
@@ -1366,6 +1397,9 @@ func (a *App) listenAccentChip(c *ui.Context, tk design.Palette, ink listenInk) 
 		Background(tk.Well)
 	if b.Hovered() && !a.listenAccentBusy {
 		b.Background(b.AnimateColor("bg", hoverWash(tk), design.Cross))
+	}
+	if tk.Sketch {
+		skOutline(b, 9, withAlpha(tk.Ink, 0.42), 1.35, skSeed("listen-accent")+1.9)
 	}
 	b.Label("切换口音")
 	smallTip(c, tk, b, "切换英音 / 美音")
@@ -1391,9 +1425,14 @@ func (a *App) listenAccentChip(c *ui.Context, tk design.Palette, ink listenInk) 
 		if play {
 			a.listenPlayer.Pause()
 		}
-		slug := ""
+		slug, title := "", ""
 		if a.listenLesson >= 0 && a.listenLesson < len(a.listenOnline) {
 			slug = a.listenOnline[a.listenLesson].Slug
+			title = a.listenOnline[a.listenLesson].Title
+		}
+		texts := make([]string, len(a.listenLines))
+		for i, l := range a.listenLines {
+			texts[i] = l.Text
 		}
 		a.listenAccent = next
 		a.listenAccentBusy = true
@@ -1414,8 +1453,13 @@ func (a *App) listenAccentChip(c *ui.Context, tk design.Palette, ink listenInk) 
 					err: "录音读不出来：" + err.Error()}
 				return
 			}
+			dur := p.Duration()
+			var tl *followTimeline
+			if len(texts) > 0 {
+				tl = buildFollowTimeline(title, texts, speechEnvelope(data), dur)
+			}
 			a.listenAccentCh <- listenAccentResult{gen: gen, accent: next, player: p,
-				duration: p.Duration(), pos: pos, play: play}
+				duration: dur, follow: tl, pos: pos, play: play}
 		}()
 		c.Invalidate()
 		return
@@ -1470,9 +1514,16 @@ func (a *App) applyListenAccent(c *ui.Context, r listenAccentResult) {
 	a.listenDuration = r.duration
 	a.listenPos = r.pos
 	if len(a.listenLines) > 0 {
-		// The other accent runs a different length; spread the sentences
-		// over the new recording so the highlight stays with the voice.
-		alignListenLines(a.listenLines, r.duration)
+		// The other accent runs a different length and its own pauses;
+		// re-align the words with the new recording so the highlight stays
+		// with the voice.
+		if r.follow != nil {
+			a.listenFollowTL = r.follow
+			applyTimelineAt(a.listenLines, r.follow)
+		} else {
+			a.listenFollowTL = nil
+			alignListenLines(a.listenLines, r.duration)
+		}
 		a.listenScrollLine = -1
 	}
 	if r.pos > 0 && r.pos < r.duration {
@@ -1605,6 +1656,18 @@ func (a *App) listenQuizInline(c *ui.Context, tk design.Palette, ink listenInk) 
 							row.Background(row.AnimateColor("bg", bg, design.Cross))
 							row.BorderColor(row.AnimateColor("border", border, design.Cross))
 							row.Border(1, ui.Transparent)
+							if tk.Sketch {
+								col := withAlpha(tk.Ink, 0.38)
+								switch {
+								case a.listenQuizChecked && ci == q.Correct:
+									col = withAlpha(tk.Success, 0.78)
+								case a.listenQuizChecked && chosen:
+									col = withAlpha(tk.Error, 0.78)
+								case chosen:
+									col = withAlpha(ink.bright, 0.75)
+								}
+								skOutline(row, 10, col, 1.35, skSeed(fmt.Sprintf("quiz:%d:%d", qi, ci))+0.6)
+							}
 							pressPose(row)
 							row.Children(func() {
 								ui.Box(c).Size(24, 24).Radius(12).Center().Shrink(0).

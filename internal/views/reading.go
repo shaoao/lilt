@@ -174,6 +174,7 @@ func (a *App) pollRead(c *ui.Context) {
 				a.readAudioPlayer = r.player
 				a.readAudioDur = r.duration
 				a.readAudioPos = r.pos
+				a.readFollowTL = r.follow
 				a.readAudioErr = ""
 				if r.accent != "" {
 					a.readAudioAccent = r.accent
@@ -194,6 +195,7 @@ func (a *App) pollRead(c *ui.Context) {
 			a.readAudioPlayer = r.player
 			a.readAudioDur = r.duration
 			a.readAudioPos = 0
+			a.readFollowTL = r.follow
 			a.readAudioErr = ""
 			r.player.SetPreservesPitch(true)
 			r.player.SetSpeed(a.readAudioSpeed)
@@ -206,7 +208,11 @@ func (a *App) pollRead(c *ui.Context) {
 	if a.readAudioPlayer != nil {
 		a.readAudioPos = a.readAudioPlayer.Position()
 		if a.readAudioPlayer.Playing() {
-			c.After(90 * time.Millisecond)
+			if a.Prog.Settings.ListenFollow {
+				c.AnimationFrame()
+			} else {
+				c.After(90 * time.Millisecond)
+			}
 		}
 		if a.readAudioDur <= 0 {
 			a.readAudioDur = a.readAudioPlayer.Duration()
@@ -334,6 +340,7 @@ func (a *App) readStartAudio(c *ui.Context) {
 	if accent == "" {
 		accent = "gb"
 	}
+	title, body := a.readLesson.Title, a.readLesson.Body
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 170*time.Second)
 		defer cancel()
@@ -347,7 +354,9 @@ func (a *App) readStartAudio(c *ui.Context) {
 			a.readAudioLoadCh <- readAudioLoaded{gen: gen, err: "录音读不出来：" + err.Error()}
 			return
 		}
-		a.readAudioLoadCh <- readAudioLoaded{gen: gen, player: p, duration: p.Duration()}
+		dur := p.Duration()
+		tl := buildFollowTimeline(title, []string{body}, speechEnvelope(data), dur)
+		a.readAudioLoadCh <- readAudioLoaded{gen: gen, player: p, duration: dur, follow: tl}
 	}()
 	c.Invalidate()
 }
@@ -379,6 +388,7 @@ func (a *App) readSwapAudio(c *ui.Context, prev, next string) {
 	a.readAudioGen++
 	gen := a.readAudioGen
 	slug := a.readSlug
+	title, body := a.readLesson.Title, a.readLesson.Body
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 170*time.Second)
 		defer cancel()
@@ -394,8 +404,10 @@ func (a *App) readSwapAudio(c *ui.Context, prev, next string) {
 				play: play, err: "录音读不出来：" + err.Error()}
 			return
 		}
+		dur := p.Duration()
+		tl := buildFollowTimeline(title, []string{body}, speechEnvelope(data), dur)
 		a.readAudioLoadCh <- readAudioLoaded{gen: gen, swap: true, prev: prev, accent: next,
-			player: p, duration: p.Duration(), pos: pos, play: play}
+			player: p, duration: dur, follow: tl, pos: pos, play: play}
 	}()
 	c.Invalidate()
 }
@@ -410,6 +422,7 @@ func (a *App) readStopAudio() {
 	}
 	a.readAudioPos = 0
 	a.readAudioDur = 0
+	a.readFollowTL = nil
 }
 
 // readSeek moves the article recording to a fraction of its length.
@@ -907,7 +920,11 @@ func (a *App) readControls(c *ui.Context, tk design.Palette, ink listenInk) {
 		}
 
 		// Accent segmented
-		ui.Row(c).Padding(2).Radius(10).Background(tk.Well).Gap(1).Children(func() {
+		accGroup := ui.Row(c).Padding(2).Radius(10).Background(tk.Well).Gap(1)
+		if tk.Sketch {
+			skOutline(accGroup, 10, withAlpha(tk.Ink, 0.42), 1.35, skSeed("read-acc")+1.7)
+		}
+		accGroup.Children(func() {
 			for _, acc := range []string{"gb", "us"} {
 				acc := acc
 				on := a.readAudioAccent == acc
@@ -949,32 +966,44 @@ func (a *App) readControls(c *ui.Context, tk design.Palette, ink listenInk) {
 				c.Invalidate()
 			})
 
-		// Playback speed
-		sp := tap(c).Key("read-speed").Height(36).PaddingX(11).Radius(10).
-			Row().AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer)
-		spBg := tk.Well
-		if a.readSpeedOpen {
-			spBg = tk.Raised
-		} else if sp.Hovered() {
-			spBg = hoverWash(tk)
-		}
-		sp.Background(sp.AnimateColor("bg", spBg, design.Cross))
-		sp.Label("播放速度")
-		smallTip(c, tk, sp, "播放速度")
-		pressPose(sp)
-		sp.Children(func() {
-			ui.Icon(c, lucide.CircleGauge()).FontSize(13).TextColor(tk.Muted)
-			text(c, speedText(a.readAudioSpeed), design.SizeCaption, 600, tk.Text)
-		})
-		if sp.Clicked() {
+		// Playback speed: only while a recording is being loaded or played,
+		// and kept to its compact chip. It arrives with a small spring when
+		// the player opens.
+		if a.readAudioPlayer != nil || a.readAudioBusy {
+			sp := tap(c).Key("read-speed").Height(36).PaddingX(10).Radius(10).
+				Row().AlignItems(ui.Center).Gap(3).Cursor(ui.CursorPointer)
+			spBg := tk.Well
 			if a.readSpeedOpen {
-				a.readSpeedOpen = false
-			} else {
-				a.readSpeedOpen = true
-				a.readSpeedAt = sp.Bounds()
-				a.readSpeedAt0 = time.Now()
+				spBg = tk.Raised
+			} else if sp.Hovered() {
+				spBg = hoverWash(tk)
 			}
-			c.Invalidate()
+			sp.Background(sp.AnimateColor("bg", spBg, design.Cross))
+			if tk.Sketch {
+				col := withAlpha(tk.Ink, 0.42)
+				if a.readSpeedOpen {
+					col = withAlpha(ink.text(tk), 0.6)
+				}
+				skOutline(sp, 10, col, 1.35, skSeed("read-speed")+2.1)
+			}
+			sp.Label("播放速度")
+			smallTip(c, tk, sp, "播放速度")
+			pressPose(sp)
+			sp.Children(func() {
+				text(c, speedText(a.readAudioSpeed), design.SizeCaption, 650, tk.Text)
+				ui.Icon(c, lucide.ChevronDown()).FontSize(10).TextColor(tk.Faint)
+			})
+			design.Enter(c, sp, "speed-in", ui.Pose{Y: 4, Scale: 0.9, Fade: 1}, design.Settle)
+			if sp.Clicked() {
+				if a.readSpeedOpen {
+					a.readSpeedOpen = false
+				} else {
+					a.readSpeedOpen = true
+					a.readSpeedAt = sp.Bounds()
+					a.readSpeedAt0 = time.Now()
+				}
+				c.Invalidate()
+			}
 		}
 
 		// 朗读跟随: the passage lights word by word as the recording plays.
@@ -988,7 +1017,11 @@ func (a *App) readControls(c *ui.Context, tk design.Palette, ink listenInk) {
 		ui.Spacer(c).Grow(1)
 
 		// Font size
-		ui.Row(c).Padding(2).Radius(10).Background(tk.Well).Gap(1).Children(func() {
+		fontGroup := ui.Row(c).Padding(2).Radius(10).Background(tk.Well).Gap(1)
+		if tk.Sketch {
+			skOutline(fontGroup, 10, withAlpha(tk.Ink, 0.42), 1.35, skSeed("read-font")+1.4)
+		}
+		fontGroup.Children(func() {
 			sm := tap(c).Key("read-font-sm").Width(32).Height(28).Radius(8).Center().
 				Cursor(ui.CursorPointer)
 			sm.Label("缩小字号")
@@ -1099,6 +1132,13 @@ func (a *App) readModeToggle(c *ui.Context, tk design.Palette, ink listenInk,
 		bg = hoverWash(tk)
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	if tk.Sketch {
+		col := withAlpha(tk.Ink, 0.42)
+		if active {
+			col = withAlpha(ink.text(tk), 0.58)
+		}
+		skOutline(b, 10, col, 1.35, skSeed(key)+2.4)
+	}
 	b.Label(label)
 	pressPose(b)
 	b.Children(func() {
@@ -1199,6 +1239,8 @@ func (a *App) readPassage(c *ui.Context, tk design.Palette, ink listenInk) {
 		}
 		base := 0
 		follow := a.Prog.Settings.ListenFollow
+		pos := a.readFollowPos()
+		tl := a.readFollowTL
 		frac := a.readFollowFrac()
 		totalW := float32(0)
 		for _, para := range a.readParas {
@@ -1214,6 +1256,8 @@ func (a *App) readPassage(c *ui.Context, tk design.Palette, ink listenInk) {
 				switch {
 				case len(marks) > 0:
 					a.readPassageMarked(c, tk, para, fs, "readw:"+itoa(i), base, marks)
+				case follow && tl != nil:
+					a.readPassageTimed(c, tk, ink, para, fs, "readw:"+itoa(i), base, tl, pos)
 				case follow:
 					a.readPassageFollow(c, tk, ink, para, fs, "readw:"+itoa(i), baseW, totalW, frac)
 				default:
@@ -1258,6 +1302,72 @@ func (a *App) readFollowFrac() float32 {
 		return 0
 	}
 	return min(1, max(0, float32(pos)/float32(dur)))
+}
+
+// readFollowPos is where the article recording is right now.
+func (a *App) readFollowPos() time.Duration {
+	if p := a.readAudioPlayer; p != nil {
+		return p.Position()
+	}
+	return a.readAudioPos
+}
+
+// readPassageTimed draws one paragraph with the 朗读跟随 wash driven by the
+// recording's word timeline. The title the recording reads first has already
+// been left out of the timeline, and pauses between sentences do not advance
+// it, so the wash lands on the word the voice is actually saying. Every word
+// keeps its lookup click.
+func (a *App) readPassageTimed(c *ui.Context, tk design.Palette, ink listenInk, para string, fs float32,
+	key string, base int, tl *followTimeline, pos time.Duration) {
+	wash := func(e ui.Element, lit float32) ui.Element {
+		bg := ui.Transparent
+		if lit > 0 {
+			bg = withAlpha(ink.bright, 0.30*lit)
+		}
+		return e.Radius(4).Padding(1, 2).Background(e.AnimateColor("bg", bg, design.Cross))
+	}
+	litOf := func(gi int) float32 {
+		if gi < 0 || gi >= len(tl.Words) {
+			return 0
+		}
+		sp := tl.Words[gi]
+		if sp.End <= sp.Start {
+			if pos >= sp.Start {
+				return 1
+			}
+			return 0
+		}
+		if pos <= sp.Start {
+			return 0
+		}
+		if pos >= sp.End {
+			return 1
+		}
+		return float32(pos-sp.Start) / float32(sp.End-sp.Start)
+	}
+	row := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Start).AlignContent(ui.Start).Gap(fs * 0.28)
+	row.Children(func() {
+		fields := strings.Fields(para)
+		for i := 0; i < len(fields); {
+			if n, hit, ok := domain.ResolvePhrase(fields[i:]); ok {
+				var lit float32
+				for k := 0; k < n; k++ {
+					lit += litOf(base + i + k)
+				}
+				lit /= float32(n)
+				span := strings.Join(fields[i:i+n], " ")
+				w := text(c, span, fs, 400, tk.Text).LineHeight(1.64).Key(key + ":fw" + itoa(i))
+				w = a.clickHit(c, tk, hit, key+":"+itoa(i), w)
+				w = wash(w, lit)
+				i += n
+				continue
+			}
+			w := text(c, fields[i], fs, 400, tk.Text).LineHeight(1.64).Key(key + ":fw" + itoa(i))
+			w = a.clickWord(c, tk, fields[i], key+":"+itoa(i), w)
+			w = wash(w, litOf(base+i))
+			i++
+		}
+	})
 }
 
 // readPassageFollow draws one paragraph with the 朗读跟随 wash: words the
@@ -1419,6 +1529,18 @@ func (a *App) readQuiz(c *ui.Context, tk design.Palette, ink listenInk) {
 						row.Background(row.AnimateColor("bg", bg, design.Cross))
 						row.BorderColor(row.AnimateColor("border", border, design.Cross))
 						row.Border(1, ui.Transparent)
+						if tk.Sketch {
+							col := withAlpha(tk.Ink, 0.38)
+							switch {
+							case a.readChecked && ci == q.Correct:
+								col = withAlpha(tk.Success, 0.78)
+							case a.readChecked && chosen:
+								col = withAlpha(tk.Error, 0.78)
+							case chosen:
+								col = withAlpha(ink.bright, 0.75)
+							}
+							skOutline(row, 10, col, 1.35, skSeed("readq:"+itoa(qi)+":"+itoa(ci))+0.6)
+						}
 						pressPose(row)
 						row.Children(func() {
 							ui.Box(c).Size(24, 24).Radius(12).Center().Shrink(0).

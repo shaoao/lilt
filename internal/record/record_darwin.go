@@ -27,8 +27,13 @@ import (
 var (
 	fwOnce   sync.Once
 	fwErr    error
-	msgVoid  func(objc.ID, objc.SEL, ...any)
 	selCache sync.Map // string -> objc.SEL
+
+	// keepBlocks holds every permission block for the life of the process.
+	// Releasing one from inside the system's permission callback is what
+	// crashed earlier builds; a single block per run costs nothing.
+	keepBlocksMu sync.Mutex
+	keepBlocks   []objc.Block
 )
 
 // sel returns a cached selector for an Objective-C message name.
@@ -56,17 +61,10 @@ func loadFrameworks() error {
 			fwErr = errors.New("系统缺少录音组件（AVFAudio）")
 			return
 		}
-		lib, err := purego.Dlopen("/usr/lib/libobjc.A.dylib", purego.RTLD_LAZY|purego.RTLD_GLOBAL)
-		if err != nil {
+		if _, err := purego.Dlopen("/usr/lib/libobjc.A.dylib", purego.RTLD_LAZY|purego.RTLD_GLOBAL); err != nil {
 			fwErr = errors.New("系统缺少 Objective-C 运行库")
 			return
 		}
-		addr, err := purego.Dlsym(lib, "objc_msgSend")
-		if err != nil {
-			fwErr = errors.New("系统缺少 Objective-C 消息入口")
-			return
-		}
-		purego.RegisterFunc(&msgVoid, addr)
 		if objc.GetClass("AVCaptureDevice") == 0 || objc.GetClass("AVAudioRecorder") == 0 {
 			fwErr = errors.New("系统没有可用的录音设备接口")
 		}
@@ -74,9 +72,20 @@ func loadFrameworks() error {
 	return fwErr
 }
 
-// nsString makes an autoreleased NSString. The caller drains its pool.
+// nsString makes an autoreleased NSString. The caller drains its pool, and
+// must stay on the same OS thread as the pool while doing so.
 func nsString(s string) objc.ID {
 	return objc.ID(objc.GetClass("NSString")).Send(sel("stringWithUTF8String:"), cstr(s))
+}
+
+// nsStringOwned makes an NSString the caller owns. It needs no pool.
+func nsStringOwned(s string) objc.ID {
+	cls := objc.ID(objc.GetClass("NSString"))
+	obj := cls.Send(sel("alloc"))
+	if obj == 0 {
+		return 0
+	}
+	return obj.Send(sel("initWithUTF8String:"), cstr(s))
 }
 
 // goString copies an NSString into Go memory.
@@ -102,18 +111,27 @@ func goString(s objc.ID) string {
 // Authorize asks the system for microphone access when it has not been
 // decided yet and waits for the learner's answer. It may block while the
 // permission sheet is up, so the reading page runs it off the frame loop.
+//
+// The calling goroutine is locked to its OS thread: every Objective-C
+// autorelease pool belongs to the thread that made it, and a goroutine that
+// parks while the permission sheet is up could otherwise resume on another
+// thread and drain the wrong pool.
 func Authorize() error {
 	if err := loadFrameworks(); err != nil {
 		return err
 	}
-	pool := objc.ID(objc.GetClass("NSAutoreleasePool")).Send(sel("alloc"))
-	pool = objc.Send[objc.ID](pool, sel("init"))
-	defer msgVoid(pool, sel("drain"))
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
 	dev := objc.GetClass("AVCaptureDevice")
 	if dev == 0 {
 		return errors.New("系统没有可用的麦克风接口")
 	}
-	media := nsString("soun") // AVMediaTypeAudio
+	media := nsStringOwned("soun") // AVMediaTypeAudio
+	if media == 0 {
+		return errors.New("系统没有可用的麦克风接口")
+	}
+	defer media.Send(sel("release"))
 	status := objc.Send[int64](objc.ID(dev), sel("authorizationStatusForMediaType:"), media)
 	switch status {
 	case 3: // authorized
@@ -142,7 +160,10 @@ func requestMicAccess(dev, media objc.ID) (granted, answered bool) {
 		default:
 		}
 	})
-	msgVoid(dev, sel("requestAccessForMediaType:completionHandler:"), media, block)
+	keepBlocksMu.Lock()
+	keepBlocks = append(keepBlocks, block)
+	keepBlocksMu.Unlock()
+	dev.Send(sel("requestAccessForMediaType:completionHandler:"), media, block)
 	runtime.KeepAlive(media)
 	runtime.KeepAlive(block)
 	timer := time.NewTimer(45 * time.Second)
@@ -181,6 +202,9 @@ func Begin() (*Session, error) {
 	if err := loadFrameworks(); err != nil {
 		return nil, err
 	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
 	dir, err := os.MkdirTemp("", "lilt-pron-*")
 	if err != nil {
 		return nil, errors.New("无法创建临时录音文件")
@@ -189,7 +213,7 @@ func Begin() (*Session, error) {
 
 	pool := objc.ID(objc.GetClass("NSAutoreleasePool")).Send(sel("alloc"))
 	pool = objc.Send[objc.ID](pool, sel("init"))
-	defer msgVoid(pool, sel("drain"))
+	defer pool.Send(sel("drain"))
 
 	url := objc.ID(objc.GetClass("NSURL")).Send(sel("fileURLWithPath:"), nsString(path))
 	if url == 0 {
@@ -199,7 +223,7 @@ func Begin() (*Session, error) {
 	settings := objc.ID(objc.GetClass("NSMutableDictionary")).Send(sel("dictionary"))
 	setInt := func(key string, v int32) {
 		num := objc.ID(objc.GetClass("NSNumber")).Send(sel("numberWithInt:"), v)
-		msgVoid(settings, sel("setObject:forKey:"), num, nsString(key))
+		settings.Send(sel("setObject:forKey:"), num, nsString(key))
 	}
 	// kAudioFormatLinearPCM = 'lpcm'
 	setInt("AVFormatIDKey", 0x6c70636d)
@@ -225,14 +249,15 @@ func Begin() (*Session, error) {
 		_ = os.RemoveAll(dir)
 		return nil, errors.New(msg)
 	}
+	rec.Send(sel("setDelegate:"), objc.ID(0))
 	prepared := objc.Send[bool](rec, sel("prepareToRecord"))
 	if !prepared {
-		msgVoid(rec, sel("release"))
+		rec.Send(sel("release"))
 		_ = os.RemoveAll(dir)
 		return nil, errors.New("录音器没有准备好")
 	}
 	if !objc.Send[bool](rec, sel("record")) {
-		msgVoid(rec, sel("release"))
+		rec.Send(sel("release"))
 		_ = os.RemoveAll(dir)
 		return nil, errors.New("麦克风没有开始录音，请检查输入设备")
 	}
@@ -256,8 +281,8 @@ func (s *Session) Stop() {
 	rec := s.rec
 	s.rec = 0
 	s.mu.Unlock()
-	msgVoid(rec, sel("stop"))
-	msgVoid(rec, sel("release"))
+	rec.Send(sel("stop"))
+	rec.Send(sel("release"))
 }
 
 // Remove stops the recording and deletes the temporary folder.
@@ -279,8 +304,7 @@ func (s *Session) Remove() {
 	}
 }
 
-// waitRecording is a tiny helper for tests and callers that want to know
-// whether the system says it is still recording.
+// recording reports whether the system says it is still recording.
 func (s *Session) recording() bool {
 	if s == nil {
 		return false

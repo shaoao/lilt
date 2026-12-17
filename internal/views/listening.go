@@ -15,6 +15,7 @@ import (
 	"github.com/lobehub/lobe-mygo/pkg/lucide"
 
 	"lilt/internal/design"
+	"lilt/internal/domain"
 	"lilt/internal/listening"
 )
 
@@ -756,6 +757,8 @@ func (a *App) listenSwapTick(c *ui.Context) {
 	// The new lesson is cut from its own text; the panel stays as the learner
 	// left it and fills with the new lesson's words.
 	a.listenWordsReset()
+	a.listenFollowTL = a.listenHoldFollowTL
+	a.listenHoldFollowTL = nil
 	// Start the fade back up from the bottom, wherever the clock has got to.
 	a.listenSwapAt = time.Now().Add(-170 * time.Millisecond)
 	a.listenSwapIn = false
@@ -841,54 +844,71 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 		work.Children(func() {
 			// A wrapper owns the horizontal centring: inside a row, AlignSelf
 			// would centre the lesson vertically instead.
+			_, winH := c.Size()
+			onlineQuiz := a.listenBook == listenBookOnline && len(a.listenQuiz) > 0
+			fillH := max(float32(260), winH-titleBarHeight(c)-188)
+			subH := max(float32(320), fillH*0.72)
 			ui.Column(c).Grow(1).Basis(0).MinHeight(0).FillWidth().
 				AlignSelf(ui.Stretch).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).Basis(0).MinHeight(0).MaxWidth(760).
-					FillWidth().PaddingX(28).PaddingTop(8).PaddingBottom(14).Gap(10).Children(func() {
-
-					head := ui.Column(c).FillWidth().Gap(0)
-					head.Opacity(swapK)
-					head.Children(func() {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-							ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
-								text(c, hinfo.sub, design.SizeMicro, 600, tk.Faint)
-								text(c, hinfo.display+"  "+hinfo.title, design.SizeHeadline, 700, tk.Text).
-									MaxLines(1).Ellipsis("…")
+				col := ui.Column(c).Grow(1).Basis(0).MinHeight(0).FillWidth().
+					PaddingTop(8).PaddingBottom(14).Gap(10)
+				// A lesson with questions scrolls the page all the way out to
+				// the right edge of the stage: the scrollbar belongs to the
+				// window, not to the middle of it, so it is easy to grab. The
+				// reading column keeps its own 760 width inside the scroll.
+				if !onlineQuiz {
+					col = col.MaxWidth(760).PaddingX(28)
+				}
+				col.Children(func() {
+					top := ui.Column(c).FillWidth().Gap(10)
+					if onlineQuiz {
+						top = top.MaxWidth(760).PaddingX(28)
+					}
+					top.AlignSelf(ui.Center).Children(func() {
+						head := ui.Column(c).FillWidth().Gap(0)
+						head.Opacity(swapK)
+						head.Children(func() {
+							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+								ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
+									text(c, hinfo.sub, design.SizeMicro, 600, tk.Faint)
+									text(c, hinfo.display+"  "+hinfo.title, design.SizeHeadline, 700, tk.Text).
+										MaxLines(1).Ellipsis("…")
+								})
+								if a.listenBook <= 4 {
+									if b, ok := listening.BookByNumber(hinfo.book); ok &&
+										hinfo.idx >= 0 && hinfo.idx < len(b.Lessons) && listening.Has(b.Lessons[hinfo.idx].MP3) {
+										chip(c, tk, "已离线", lucide.BadgeCheck(), tk.Success, tk.SuccessTint)
+									}
+								}
+								if a.listenBook == listenBookOnline {
+									a.listenQuizJump(c, tk, ink)
+									a.listenAccentChip(c, tk, ink)
+								}
+								pickIdx := a.listenLesson
+								if !a.listenSwapHold.IsZero() {
+									pickIdx = a.listenSwapFromLesson
+								}
+								a.listenLessonPickButton(c, tk, a.listenBook, pickIdx)
+								if a.Prog.Settings.ListenLevels && a.listenText != listenTextAll {
+									wordsBtn, clicked := iconButton(c, tk, lucide.Bookmark(), 14, 30,
+										pick(tk.Muted, tk.Text, a.listenWordsOpen))
+									wordsBtn.Label("生词面板")
+									tip := "生词面板"
+									if a.listenWordsOpen {
+										tip = "隐藏生词面板"
+									}
+									smallTip(c, tk, wordsBtn, tip)
+									if clicked {
+										a.listenWordsOpen = !a.listenWordsOpen
+									}
+								}
 							})
-							if a.listenBook <= 4 {
-								if b, ok := listening.BookByNumber(hinfo.book); ok &&
-									hinfo.idx >= 0 && hinfo.idx < len(b.Lessons) && listening.Has(b.Lessons[hinfo.idx].MP3) {
-									chip(c, tk, "已离线", lucide.BadgeCheck(), tk.Success, tk.SuccessTint)
-								}
-							}
-							if a.listenBook == listenBookOnline {
-								a.listenQuizJump(c, tk, ink)
-								a.listenAccentChip(c, tk, ink)
-							}
-							pickIdx := a.listenLesson
-							if !a.listenSwapHold.IsZero() {
-								pickIdx = a.listenSwapFromLesson
-							}
-							a.listenLessonPickButton(c, tk, a.listenBook, pickIdx)
-							if a.Prog.Settings.ListenLevels && a.listenText != listenTextAll {
-								wordsBtn, clicked := iconButton(c, tk, lucide.Bookmark(), 14, 30,
-									pick(tk.Muted, tk.Text, a.listenWordsOpen))
-								wordsBtn.Label("生词面板")
-								tip := "生词面板"
-								if a.listenWordsOpen {
-									tip = "隐藏生词面板"
-								}
-								smallTip(c, tk, wordsBtn, tip)
-								if clicked {
-									a.listenWordsOpen = !a.listenWordsOpen
-								}
-							}
 						})
+
+						a.listenTransport(c, tk, ink)
 					})
 
-					a.listenTransport(c, tk, ink)
-
-					body := ui.Column(c).Grow(1).Basis(0).MinHeight(0)
+					body := ui.Column(c).Grow(1).Basis(0).MinHeight(0).FillWidth()
 					body.Opacity(swapK)
 					body.Children(func() {
 						// An online lesson with questions has two scrolls,
@@ -896,10 +916,13 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 						// inside their own box, and the page around that box
 						// scrolls down to the 听力理解 questions. A wheel over the
 						// box moves the subtitles; a wheel outside it moves the page.
-						_, winH := c.Size()
-						fillH := max(float32(260), winH-titleBarHeight(c)-188)
-						subH := max(float32(280), fillH*0.64)
-						onlineQuiz := a.listenBook == listenBookOnline && len(a.listenQuiz) > 0
+						flow := func(build func()) {
+							inner := ui.Column(c).FillWidth().Gap(12)
+							if onlineQuiz {
+								inner = inner.MaxWidth(760).PaddingX(28).AlignSelf(ui.Center)
+							}
+							inner.Children(build)
+						}
 						if a.listenLoading {
 							// While a lesson is being swapped, the lesson on screen
 							// stays drawn under the fade; the download card would only
@@ -918,10 +941,10 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 							// block with every word a target for lookup, above
 							// the online lesson's questions when it has them.
 							if onlineQuiz {
-								play := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
+								play := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).FillWidth().
 									TrackScroll(&a.listenPlayScroll)
 								play.Children(func() {
-									ui.Column(c).FillWidth().Gap(12).Children(func() {
+									flow(func() {
 										a.listenFullArticleFlow(c, tk, ink, subH)
 										a.listenQuizInline(c, tk, ink)
 									})
@@ -931,10 +954,10 @@ func (a *App) listenPlayerPage(c *ui.Context, tk design.Palette) {
 								a.listenFullArticle(c, tk, ink)
 							}
 						} else if onlineQuiz {
-							play := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
+							play := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).FillWidth().
 								TrackScroll(&a.listenPlayScroll)
 							play.Children(func() {
-								ui.Column(c).FillWidth().Gap(12).Children(func() {
+								flow(func() {
 									a.listenLyricsFlow(c, tk, ink, subH)
 									a.listenQuizInline(c, tk, ink)
 								})
@@ -968,6 +991,13 @@ func (a *App) listenLessonPickButton(c *ui.Context, tk design.Palette, book, idx
 		bg = hoverWash(tk)
 	}
 	btn.Background(btn.AnimateColor("bg", bg, design.Cross))
+	if tk.Sketch {
+		col := withAlpha(tk.Ink, 0.42)
+		if open {
+			col = withAlpha(listenColors(tk, book).text(tk), 0.58)
+		}
+		skOutline(btn, 9, col, 1.35, skSeed("listen-lessons")+2.2)
+	}
 	btn.Label("选择课次")
 	smallTip(c, tk, btn, "选择课次")
 	pressPose(btn)
@@ -1809,6 +1839,7 @@ func (a *App) listenFullArticle(c *ui.Context, tk design.Palette, ink listenInk)
 	scroll.Children(func() {
 		a.listenFullArticleInner(c, tk, ink)
 	})
+	a.listenFullFollowTick(c)
 }
 
 // listenFullArticleFlow is the full transcript in its own scroll above an
@@ -1828,6 +1859,19 @@ func (a *App) listenFullArticleFlow(c *ui.Context, tk design.Palette, ink listen
 	scroll.Children(func() {
 		a.listenFullArticleInner(c, tk, ink)
 	})
+	a.listenFullFollowTick(c)
+}
+
+// listenFullFollowTick keeps frames coming while the follow wash is on in
+// 全部文章, using the same cadence as the sentence list.
+func (a *App) listenFullFollowTick(c *ui.Context) {
+	if a.listenPlayer != nil && (a.listenPlayer.Playing() || !a.listenHoldUntil.IsZero()) {
+		if a.Prog.Settings.ListenFollow {
+			c.AnimationFrame()
+		} else {
+			c.After(60 * time.Millisecond)
+		}
+	}
 }
 
 func (a *App) listenFullArticleInner(c *ui.Context, tk design.Palette, ink listenInk) {
@@ -1849,12 +1893,94 @@ func (a *App) listenFullArticleInner(c *ui.Context, tk design.Palette, ink liste
 			text(c, "全部文章 · "+itoa(len(a.listenLines))+" 句", design.SizeCaption, 600,
 				ink.text(tk))
 		})
-		a.englishLineClickLead(c, tk, b.String(), 17, 400, tk.Text, "listen-full", 1.74)
+		if a.Prog.Settings.ListenFollow {
+			a.listenFollowFull(c, tk, ink)
+		} else {
+			a.englishLineClickLead(c, tk, b.String(), 17, 400, tk.Text, "listen-full", 1.74)
+		}
 		ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
 			ui.Icon(c, lucide.MousePointerClick()).FontSize(11).TextColor(tk.Faint)
 			text(c, "点击单词查词", design.SizeMicro, 400, tk.Faint)
 		})
 	})
+}
+
+// listenFollowFull is 全部文章 with 朗读跟随: the whole transcript is one
+// flowing paragraph and each word lights with an animated background as
+// the recording reaches it. Words already heard keep a soft wash, the one
+// being said fills in, and words still ahead stay plain.
+func (a *App) listenFollowFull(c *ui.Context, tk design.Palette, ink listenInk) ui.Element {
+	const size, leading = float32(17), float32(1.74)
+	row := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Start).AlignContent(ui.Start).Gap(size * 0.28)
+	now := a.listenNow()
+	tl := a.listenTimeline()
+	cur := a.listenDisplayLine()
+	litOf := func(li, first, last int) float32 {
+		if tl == nil {
+			switch {
+			case li < cur:
+				return 1
+			case li > cur:
+				return 0
+			}
+			return 0
+		}
+		if li < cur {
+			return 1
+		}
+		if li > cur {
+			return 0
+		}
+		s1, ok1 := tl.span(li, first)
+		s2, ok2 := tl.span(li, last)
+		if !ok1 || !ok2 {
+			return 0
+		}
+		if now <= s1.Start {
+			return 0
+		}
+		if now >= s2.End {
+			return 1
+		}
+		if s2.End <= s1.Start {
+			return 0
+		}
+		return float32(now-s1.Start) / float32(s2.End-s1.Start)
+	}
+	wash := func(e ui.Element, p float32) ui.Element {
+		bg := ui.Transparent
+		if p > 0 {
+			bg = withAlpha(ink.bright, 0.30*p)
+		}
+		return e.Radius(5).Padding(2.5, 4).MarginBottom(2).
+			Background(e.AnimateColor("bg", bg, design.Cross))
+	}
+	row.Children(func() {
+		for li, l := range a.listenLines {
+			li := li
+			textLine := l.Text
+			if textLine == "" {
+				textLine = l.Chinese
+			}
+			fields := strings.Fields(textLine)
+			for wi := 0; wi < len(fields); {
+				baseKey := "lfull:" + itoa(li) + ":" + itoa(wi)
+				if n, hit, ok := domain.ResolvePhrase(fields[wi:]); ok {
+					span := strings.Join(fields[wi:wi+n], " ")
+					w := text(c, span, size, 400, tk.Text).LineHeight(leading).Key(baseKey)
+					w = a.clickHit(c, tk, hit, "listen-full:"+itoa(li)+":"+itoa(wi), w)
+					w = wash(w, litOf(li, wi, wi+n-1))
+					wi += n
+					continue
+				}
+				w := text(c, fields[wi], size, 400, tk.Text).LineHeight(leading).Key(baseKey)
+				w = a.clickWord(c, tk, fields[wi], "listen-full:"+itoa(li)+":"+itoa(wi), w)
+				w = wash(w, litOf(li, wi, wi))
+				wi++
+			}
+		}
+	})
+	return row
 }
 
 // listenTextFade is the subtitle mode change as one short dip: the block
@@ -2363,6 +2489,9 @@ func (a *App) applyListenLoad(r listenLoaded, now time.Time) {
 			// half has arrived. Keep the sentence, playhead and scroll where
 			// the learner left them and swap the translation underneath.
 			a.listenLines = r.lines
+			if r.follow != nil {
+				a.listenFollowTL = r.follow
+			}
 			return
 		}
 		if a.listenBook == listenBookImports {
@@ -2391,6 +2520,7 @@ func (a *App) applyListenLoad(r listenLoaded, now time.Time) {
 			// at the bottom of the dip for its turn.
 			a.listenHoldPending = true
 			a.listenHoldLines = r.lines
+			a.listenHoldFollowTL = r.follow
 			a.listenHoldLocked, a.listenHoldFollow = line, line
 		} else {
 			a.listenLines = r.lines
@@ -2400,6 +2530,7 @@ func (a *App) applyListenLoad(r listenLoaded, now time.Time) {
 			a.listenTextShown = a.listenText
 			a.listenTextAt = time.Time{}
 			a.listenWordsReset()
+			a.listenFollowTL = r.follow
 		}
 	}
 	// A lesson reopened after a trip to another page starts where it was

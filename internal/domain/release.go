@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.75"
+const Version = "0.1.76"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,18 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.76",
+		Date:    "2026-12-17",
+		Changes: []Change{
+			{"修复", "点击「检查发音」授予麦克风权限后闪退：录音权限回调固定在主线程并保留回调对象，所有录音线程操作都锁定 OS 线程。"},
+			{"优化", "朗读跟随改为按录音响度包络对齐：先读标题再读正文、跳过静音与句间停顿，在线精听、全部文章与阅读正文都能逐词准确跟上。"},
+			{"新功能", "听力「全部文章」也支持朗读跟随，朗读时整段文章逐词渐变点亮。"},
+			{"优化", "「待改进的单词」改为两列词卡网格，显示读错/漏读标签、听到的词与正确/我的发音按钮，逐张弹入；进度胶囊移到录音状态行，仅在检查发音时出现。"},
+			{"优化", "回放「我的发音」自动提升音量；阅读倍速按钮仅在加载或播放录音时以紧凑样式弹簧出现。"},
+			{"优化", "选择题选项、阅读工具栏分段与按钮、听力头部「听力理解」「英音」「选择课次」等补齐手绘描边；听力字幕框加高，理解题页面滚动条贴到窗口最右侧。"},
+		},
+	},
 	{
 		Version: "0.1.75",
 		Date:    "2026-12-17",
