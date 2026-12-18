@@ -243,3 +243,91 @@ func TestAvatarPickerFlows(t *testing.T) {
 		t.Fatal("legacy portrait key did not render")
 	}
 }
+
+// On 收起 the rows under the chooser must ride up with it. Before the fix
+// they snapped to their resting place on the very first frame, while the
+// panel's exit copy was still fading — the two came apart and read as a
+// stutter. Now the rows carry avatarFollow, so their y moves through
+// intermediate positions and only settles once the panel has collapsed.
+func TestAvatarCloseRowsRideUp(t *testing.T) {
+	design.SetStill(false)
+	defer design.SetStill(true)
+	a, tt := newTestApp(t)
+	a.screen = ScreenProfile
+	tt.Frame()
+	if err := tt.Click("我的头像"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Advance(avatarPanelOpen + 40*time.Millisecond)
+	tt.Frame()
+	open, ok := tt.Find("认识的词")
+	if !ok {
+		t.Fatal("the figure row is not on the open page")
+	}
+
+	if err := tt.Click("收起"); err != nil {
+		t.Fatal(err)
+	}
+	// One short step in: the row has moved up but is not yet home.
+	tt.Advance(40 * time.Millisecond)
+	tt.Frame()
+	mid, ok := tt.Find("认识的词")
+	if !ok {
+		t.Fatal("the figure row vanished during the close")
+	}
+	if !(mid.Y < open.Y && mid.Y > open.Y-400) {
+		t.Fatalf("row did not glide up with the panel: open=%v, step=%v", open.Y, mid.Y)
+	}
+
+	// Several steps later it is still moving, not parked at the final spot.
+	tt.Advance(60 * time.Millisecond)
+	tt.Frame()
+	later, _ := tt.Find("认识的词")
+	if !(later.Y < mid.Y) {
+		t.Fatalf("row stopped moving before the panel finished: step=%v, later=%v", mid.Y, later.Y)
+	}
+
+	tt.Advance(avatarPanelClose + 120*time.Millisecond)
+	tt.Frame()
+	settled, ok := tt.Find("认识的词")
+	if !ok {
+		t.Fatal("the figure row is not on the resting page")
+	}
+	if settled.Y >= later.Y {
+		t.Fatalf("row did not finish rising: later=%v, settled=%v", later.Y, settled.Y)
+	}
+	if a.avatarPickOpen || tt.HasText("收起") {
+		t.Fatal("chooser did not close")
+	}
+}
+
+// With reduced motion the rows jump straight to rest: no compositor copy
+// and no position glide, matching the rest of the app's Still behaviour.
+func TestAvatarCloseStillHasNoGlide(t *testing.T) {
+	design.SetStill(true)
+	defer design.SetStill(false)
+	a, tt := newTestApp(t)
+	a.screen = ScreenProfile
+	tt.Frame()
+	if err := tt.Click("我的头像"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	open, _ := tt.Find("认识的词")
+	if err := tt.Click("收起"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	just, _ := tt.Find("认识的词")
+	// It jumps straight to rest on the first frame, with no in-between.
+	if just.Y == open.Y {
+		t.Fatalf("Still mode kept the row at the open spot: %v", open.Y)
+	}
+	tt.Advance(avatarPanelClose + 120*time.Millisecond)
+	tt.Frame()
+	later, _ := tt.Find("认识的词")
+	if later.Y != just.Y {
+		t.Fatalf("Still mode glided the row: after=%v, later=%v", just.Y, later.Y)
+	}
+}

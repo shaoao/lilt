@@ -237,6 +237,9 @@ func (a *App) toggleAvatarPicker(c *ui.Context) {
 // closeAvatarPicker drops the chooser from the page. The panel's compositor
 // transition then plays a copy of its last frame out: the page is built
 // just once without it, never once per frame, so the retreat stays smooth.
+// The panel collapses upward (top edge fixed, bottom rising) while the rows
+// below it ride up by the same distance, so content and animation stay in
+// step instead of the rows jumping home before the panel has finished.
 func (a *App) closeAvatarPicker(c *ui.Context) {
 	if !a.avatarPickOpen {
 		return
@@ -275,7 +278,27 @@ const (
 	// portrait lands: long enough to read as work, short enough not to
 	// feel like a wait.
 	avatarPickLoad = 420 * time.Millisecond
+
+	// The chooser and the rows beneath it share these timings so they move
+	// as one piece: the panel fades in over avatarPanelOpen, collapses away
+	// over avatarPanelClose, and the rows glide the same distance alongside.
+	avatarPanelOpen  = 320 * time.Millisecond
+	avatarPanelClose = 200 * time.Millisecond
 )
+
+// avatarFollow returns the transition for the rows under the chooser. They
+// slide down as the panel opens and ride back up as it retracts, at the same
+// duration and easing as the panel, so the gap beneath it closes smoothly
+// instead of the rows jumping home before the panel has finished leaving.
+func (a *App) avatarFollow() ui.ElementTransition {
+	if design.Still() {
+		return ui.ElementTransition{Duration: -1}
+	}
+	if a.avatarPickOpen {
+		return ui.ElementTransition{Position: true, Duration: avatarPanelOpen, Ease: ui.EaseOut}
+	}
+	return ui.ElementTransition{Position: true, Duration: avatarPanelClose, Ease: ui.EaseInOut}
+}
 
 // avatarPicker is the chooser on 我的: two style tabs (Doodle first, Ink
 // second), a gender filter written only with the symbols, and a grid of
@@ -304,17 +327,21 @@ func (a *App) avatarPicker(c *ui.Context, tk design.Palette) {
 		panel = skFrame(panel, tk, 14)
 	}
 	if !design.Still() {
-		// The whole box drops in as it fades up, then lifts away as it
-		// fades out. Both run on the compositor's copy of the last frame,
-		// so no page rebuild happens while it moves, however many faces
-		// are inside: that is what keeps the retreat smooth.
+		// The whole box drops in as it fades up. On the way out it
+		// collapses upward: its top edge stays put while its bottom rises
+		// and fades, so it takes its own space away as it goes. The rows
+		// below carry avatarFollow, sliding up by exactly that space over
+		// the same 200 ms. Both run on the compositor's copy of the last
+		// frame, so no page rebuild happens while anything moves, however
+		// many faces are inside: that is what keeps the retreat smooth and
+		// the content in step with it.
 		panel.Transition(ui.ElementTransition{
-			Duration:     320 * time.Millisecond,
+			Duration:     avatarPanelOpen,
 			Ease:         ui.EaseOut,
-			ExitDuration: 200 * time.Millisecond,
+			ExitDuration: avatarPanelClose,
 			ExitEase:     ui.EaseInOut,
 			Enter:        &ui.Motion{Y: -14, Opacity: 0},
-			Exit:         &ui.Motion{Y: -12, Opacity: 0},
+			Exit:         &ui.Motion{Collapse: true, Opacity: 0},
 		})
 	}
 	panel.Children(func() {
