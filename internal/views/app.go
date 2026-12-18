@@ -574,20 +574,15 @@ type App struct {
 	// tapping the portrait. avatarPickTab is its family tab (0 Doodle,
 	// 1 Ink) and avatarPickSex its symbol filter (0 all, 1 ♂, 2 ♀).
 	// avatarPickLoading spins the tapped face's ring for avatarPickLoad
-	// before avatarPickChoice lands. avatarPickClosing keeps the panel in
-	// the column for SheetExit while its height folds away and the page
-	// below glides up; avatarPickH remembers its resting height to fold
-	// from and avatarPickCloseH the height that fold starts at.
+	// before avatarPickChoice lands. Opening and closing both run as the
+	// panel's compositor transition, so nothing but Open is kept while it
+	// leaves: the page is built once without it and never rebuilt again.
 	avatarPickOpen    bool
 	avatarPickTab     int
 	avatarPickSex     int
 	avatarPickLoading bool
-	avatarPickClosing bool
 	avatarPickChoice  string
 	avatarPickAt      time.Time
-	avatarPickCloseAt time.Time
-	avatarPickH       float32
-	avatarPickCloseH  float32
 
 	// viewNano is the wall time of the last View, read by the idle
 	// housekeeper to return freed pages when nothing is moving.
@@ -1361,10 +1356,9 @@ func (a *App) releasePage() {
 	a.wordsKey = ""
 	a.lookupOn = false
 	a.hoverKey, a.hoverSaid = "", ""
-	a.avatarPickOpen, a.avatarPickClosing = false, false
+	a.avatarPickOpen = false
 	a.avatarPickTab, a.avatarPickSex = 0, 0
 	a.avatarPickLoading, a.avatarPickChoice = false, ""
-	a.avatarPickH, a.avatarPickCloseH = 0, 0
 	trimAvatarCache("")
 	a.chipRun = nil
 	a.bankPress, a.bankActive = false, false
@@ -2634,9 +2628,7 @@ func (a *App) DebugAvatar(key string) {
 
 func (a *App) DebugAvatarPick() {
 	a.avatarPickOpen = true
-	a.avatarPickClosing = false
 	a.avatarPickLoading = false
-	a.avatarPickH, a.avatarPickCloseH = 0, 0
 }
 
 // DebugAvatarTab picks the chooser's family tab and DebugAvatarSex its

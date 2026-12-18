@@ -86,7 +86,7 @@ func (a *App) identityCard(c *ui.Context, tk design.Palette) {
 				pill(c, tk, itoa(a.Prog.Streak)+" 天", lucide.Flame(), tk.Warm, tk.WarmTint)
 			}
 		})
-		if a.avatarPickOpen || a.avatarPickClosing {
+		if a.avatarPickOpen {
 			a.avatarPicker(c, tk)
 		}
 

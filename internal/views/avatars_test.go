@@ -205,13 +205,15 @@ func TestAvatarPickerFlows(t *testing.T) {
 		t.Fatalf("click 收起: %v", err)
 	}
 	tt.Frame()
-	if a.avatarPickOpen || !a.avatarPickClosing || a.Prog.Settings.Avatar != before {
-		t.Fatal("收起 did not start the chooser's fold away cleanly")
+	// The panel stops being built at once; its exit is a compositor copy,
+	// so no frame rebuilds the page while it lifts away.
+	if a.avatarPickOpen || a.Prog.Settings.Avatar != before {
+		t.Fatal("收起 did not close the chooser cleanly")
 	}
-	tt.Advance(design.SheetExit + 30*time.Millisecond)
+	tt.Advance(260*time.Millisecond + 30*time.Millisecond)
 	tt.Frame()
-	if a.avatarPickOpen || a.avatarPickClosing {
-		t.Fatal("收起 did not finish closing the chooser")
+	if a.avatarPickOpen {
+		t.Fatal("收起 reopened the chooser")
 	}
 	if tt.HasText("收起") {
 		t.Fatal("the chooser was still on the page after 收起")

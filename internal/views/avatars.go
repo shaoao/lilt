@@ -228,17 +228,15 @@ func (a *App) toggleAvatarPicker(c *ui.Context) {
 		return
 	}
 	a.avatarPickOpen = true
-	a.avatarPickClosing = false
 	a.avatarPickTab = 0
 	a.avatarPickSex = avatarSexAll
 	a.avatarPickLoading = false
 	a.avatarPickChoice = ""
-	a.avatarPickH, a.avatarPickCloseH = 0, 0
 }
 
-// closeAvatarPicker starts the chooser's retreat: the panel folds its
-// height away over design.SheetExit while the rank bar and the figures
-// under it glide up with it, then it is removed and the SVG cache trimmed.
+// closeAvatarPicker drops the chooser from the page. The panel's compositor
+// transition then plays a copy of its last frame out: the page is built
+// just once without it, never once per frame, so the retreat stays smooth.
 func (a *App) closeAvatarPicker(c *ui.Context) {
 	if !a.avatarPickOpen {
 		return
@@ -246,19 +244,14 @@ func (a *App) closeAvatarPicker(c *ui.Context) {
 	a.avatarPickOpen = false
 	a.avatarPickLoading = false
 	a.avatarPickChoice = ""
-	a.avatarPickCloseAt = c.Now()
-	a.avatarPickCloseH = a.avatarPickH
-	a.avatarPickClosing = a.avatarPickCloseH > 1
-	if !a.avatarPickClosing {
-		a.avatarPickTab, a.avatarPickSex = 0, avatarSexAll
-		trimAvatarCache(a.Prog.Settings.Avatar)
-	}
+	a.avatarPickTab, a.avatarPickSex = 0, avatarSexAll
+	trimAvatarCache(a.Prog.Settings.Avatar)
 }
 
 // pickAvatar starts the short load on a tapped portrait: its ring spins
 // while the choice is applied, then the chooser retreats.
 func (a *App) pickAvatar(c *ui.Context, key string) {
-	if a.avatarPickLoading || a.avatarPickClosing {
+	if a.avatarPickLoading {
 		return
 	}
 	a.avatarPickLoading = true
@@ -282,11 +275,6 @@ const (
 	// portrait lands: long enough to read as work, short enough not to
 	// feel like a wait.
 	avatarPickLoad = 420 * time.Millisecond
-
-	// avatarPickGap is the profile card's column gap; the folding panel
-	// cancels it as it closes, so removing the panel from the column moves
-	// nothing below it.
-	avatarPickGap = 20
 )
 
 // avatarPicker is the chooser on 我的: two style tabs (Doodle first, Ink
@@ -294,32 +282,14 @@ const (
 // faces. 收起 sits at the right end of the filter row; every face carries
 // its gender mark, the chosen one a ring and a tick, and the one being
 // applied a spinning ring until it lands. Both tabs and filters re-enter
-// the grid with a short slide.
+// the grid with a short slide; the box itself drops in and lifts away as
+// one piece on the compositor, so even 40 faces move smoothly.
 func (a *App) avatarPicker(c *ui.Context, tk design.Palette) {
-	if !a.avatarPickOpen && !a.avatarPickClosing {
+	if !a.avatarPickOpen {
 		return
 	}
-	now := c.Now()
-	closing := a.avatarPickClosing
-	var fold float32
-	if closing {
-		elapsed := now.Sub(a.avatarPickCloseAt)
-		if elapsed >= design.SheetExit || a.avatarPickCloseH <= 1 {
-			a.avatarPickClosing = false
-			a.avatarPickCloseH = 0
-			a.avatarPickTab, a.avatarPickSex = 0, avatarSexAll
-			trimAvatarCache(a.Prog.Settings.Avatar)
-			return
-		}
-		t := float32(elapsed) / float32(design.SheetExit)
-		t = max(0, min(t, 1))
-		// Ease out, so the fold leaves at once and settles gently, the
-		// same curve its entrance takes in.
-		fold = 1 - (1-t)*(1-t)*(1-t)
-		c.Invalidate()
-		c.After(time.Until(a.avatarPickCloseAt.Add(design.SheetExit)))
-	} else if a.avatarPickLoading {
-		if now.Sub(a.avatarPickAt) >= avatarPickLoad {
+	if a.avatarPickLoading {
+		if c.Now().Sub(a.avatarPickAt) >= avatarPickLoad {
 			a.commitAvatarPick(c)
 			return
 		}
@@ -333,30 +303,19 @@ func (a *App) avatarPicker(c *ui.Context, tk design.Palette) {
 	if tk.Sketch {
 		panel = skFrame(panel, tk, 14)
 	}
-	if closing {
-		// The panel folds its own height away in the column: the content
-		// stays laid out and is clipped as the box shrinks, the gap under
-		// it cancels in step, and everything below glides up with it.
-		rem := 1 - fold
-		panel.Transition(ui.ElementTransition{Duration: -1})
-		panel.Height(a.avatarPickCloseH*rem).
-			MarginTop(-avatarPickGap*fold).
-			ClipInset(0, 0, 0, 0, 14).
-			Opacity(rem)
-	} else {
-		if !design.Still() {
-			// The whole panel pops in as one box: a spring from a little
-			// lower and smaller, settling into place as it fades up. It
-			// runs on the compositor, so opening never rebuilds the page
-			// frame by frame and nothing around it moves.
-			panel.Transition(ui.ElementTransition{
-				Animation: &ui.Animation{Spring: ui.SpringOptions{Duration: 380 * time.Millisecond, Bounce: 0.12}},
-				Enter:     &ui.Motion{Y: 16, Scale: 0.94, Opacity: 0},
-			})
-		}
-		if h := panel.LayoutBounds().H; h > 1 {
-			a.avatarPickH = h
-		}
+	if !design.Still() {
+		// The whole box drops in as it fades up, then lifts away as it
+		// fades out. Both run on the compositor's copy of the last frame,
+		// so no page rebuild happens while it moves, however many faces
+		// are inside: that is what keeps the retreat smooth.
+		panel.Transition(ui.ElementTransition{
+			Duration:     320 * time.Millisecond,
+			Ease:         ui.EaseOut,
+			ExitDuration: 200 * time.Millisecond,
+			ExitEase:     ui.EaseInOut,
+			Enter:        &ui.Motion{Y: -14, Opacity: 0},
+			Exit:         &ui.Motion{Y: -12, Opacity: 0},
+		})
 	}
 	panel.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
@@ -375,7 +334,7 @@ func (a *App) avatarPicker(c *ui.Context, tk design.Palette) {
 					bg := ui.Transparent
 					if sel {
 						bg = withAlpha(tk.Accent, 0.16)
-					} else if b.Hovered() && !closing {
+					} else if b.Hovered() {
 						bg = tk.Surface
 					}
 					b.Background(b.AnimateColor("bg", bg, design.Cross))
@@ -386,7 +345,7 @@ func (a *App) avatarPicker(c *ui.Context, tk design.Palette) {
 						}
 						text(c, g, 12, weight, fg)
 					})
-					if b.Clicked() && !sel && !closing && !a.avatarPickLoading {
+					if b.Clicked() && !sel && !a.avatarPickLoading {
 						a.avatarPickSex = i
 						c.Invalidate()
 					}
@@ -394,13 +353,13 @@ func (a *App) avatarPicker(c *ui.Context, tk design.Palette) {
 			})
 			closeB := tap(c).Key("avatar-pick-close").Height(26).PaddingX(9).Radius(13).
 				Center().Cursor(ui.CursorPointer)
-			if closeB.Hovered() && !closing {
+			if closeB.Hovered() {
 				closeB.Background(tk.Surface)
 			}
 			closeB.Children(func() {
 				text(c, "收起", design.SizeMicro, 500, tk.Muted)
 			})
-			if closeB.Clicked() && !closing {
+			if closeB.Clicked() {
 				a.closeAvatarPicker(c)
 				c.Invalidate()
 			}
@@ -413,7 +372,7 @@ func (a *App) avatarPicker(c *ui.Context, tk design.Palette) {
 		text(c, desc, 11, 400, tk.Faint)
 
 		grid := ui.Row(c).Key("avatar-grid:" + itoa(style) + ":" + itoa(a.avatarPickSex)).
-			FillWidth().Wrap().Gap(10)
+			FillWidth().Wrap().Gap(10).Justify(ui.SpaceBetween)
 		grid.Children(func() {
 			if style == 0 && a.avatarPickSex == avatarSexAll {
 				a.avatarDefaultTile(c, tk)
@@ -432,13 +391,11 @@ func (a *App) avatarPicker(c *ui.Context, tk design.Palette) {
 				a.avatarChoiceTile(c, tk, o)
 			}
 		})
-		if !closing {
-			from := ui.Pose{X: -8, Y: 6, Scale: 0.99, Fade: 1}
-			if style == 1 {
-				from.X = 8
-			}
-			design.Enter(c, grid, "avatar-grid", from, design.Settle)
+		from := ui.Pose{X: -8, Y: 6, Scale: 0.99, Fade: 1}
+		if style == 1 {
+			from.X = 8
 		}
+		design.Enter(c, grid, "avatar-grid", from, design.Settle)
 	})
 }
 
@@ -451,7 +408,7 @@ func (a *App) avatarStyleTab(c *ui.Context, tk design.Palette, tab int, label, s
 	bg := ui.Transparent
 	if sel {
 		bg = tk.Accent
-	} else if b.Hovered() && !a.avatarPickClosing {
+	} else if b.Hovered() {
 		bg = tk.Raised
 	}
 	b.Background(b.AnimateColor("bg", bg, design.Cross))
@@ -471,7 +428,7 @@ func (a *App) avatarStyleTab(c *ui.Context, tk design.Palette, tab int, label, s
 		}
 		text(c, itoa(count), 10, 600, fg).Opacity(0.66)
 	})
-	if b.Clicked() && !sel && !a.avatarPickClosing && !a.avatarPickLoading {
+	if b.Clicked() && !sel && !a.avatarPickLoading {
 		a.avatarPickTab = tab
 		c.Invalidate()
 	}
@@ -482,8 +439,8 @@ func (a *App) avatarStyleTab(c *ui.Context, tk design.Palette, tab int, label, s
 // gender mark at its lower right; the empty key is the default monogram. A
 // tile whose portrait is being applied shows a spinning ring in its place.
 func (a *App) avatarTile(c *ui.Context, tk design.Palette, key, label, glyph string, sel bool, pick func()) ui.Element {
-	loading := a.avatarPickLoading && a.avatarPickChoice == key && !a.avatarPickClosing
-	locked := a.avatarPickLoading || a.avatarPickClosing
+	loading := a.avatarPickLoading && a.avatarPickChoice == key
+	locked := a.avatarPickLoading
 	outer := ui.Box(c).Size(54, 54).Shrink(0)
 	outer.Children(func() {
 		tile := tap(c).Key("avatar-pick:"+key).Size(54, 54).Radius(27).Center().Cursor(ui.CursorPointer)
