@@ -86,30 +86,25 @@ func (a *App) identityCard(c *ui.Context, tk design.Palette) {
 				pill(c, tk, itoa(a.Prog.Streak)+" 天", lucide.Flame(), tk.Warm, tk.WarmTint)
 			}
 		})
-		if a.avatarPickOpen {
-			a.avatarPicker(c, tk)
-		}
 
 		// The rank's progress is a hairline, not a ring: the page has one
-		// circle already, and a second one made the card a dashboard.
-		// These rows carry avatarFollow so they ride up with the chooser as
-		// it collapses, instead of snapping home while it is still fading.
-		levelBar := ui.Column(c).Key("profile-level-bar").Gap(6)
-		levelBar.Transition(a.avatarFollow())
-		levelBar.Children(func() {
+		// circle already, and a second one made the card a dashboard. The
+		// chooser is now a modal sheet above the page, so these rows keep
+		// their place whether it is open or not.
+		ui.Column(c).Gap(6).Children(func() {
 			bar(c, tk, float32(into)/float32(max(1, need)), "level")
 			text(c, "再用 "+itoa(max(0, need-into))+" 经验升到 "+itoa(level+1)+" 级",
 				design.SizeCaption, 400, tk.Faint)
 		})
 
-		a.figureRow(c, tk, a.avatarFollow(), []figure{
+		a.figureRow(c, tk, []figure{
 			{itoa(a.Prog.KnownCount()), "认识的词"},
 			{itoa(a.Prog.Streak), "连续天数"},
 			{itoa(a.Prog.DoneCount()), "学完课"},
 			{itoa(a.Prog.StudyMinutes()) + " 分钟", "累计学习"},
 		})
 		if a.Prog.LostStreak > 0 {
-			a.restoreRow(c, tk, a.avatarFollow())
+			a.restoreRow(c, tk)
 		}
 	})
 }
@@ -117,10 +112,9 @@ func (a *App) identityCard(c *ui.Context, tk design.Palette) {
 // restoreRow is the one quiet way back for a broken flame: how many days
 // went out, and how many full sittings bring them back. It is one line of
 // text, not a second dashboard.
-func (a *App) restoreRow(c *ui.Context, tk design.Palette, follow ui.ElementTransition) {
-	row := ui.Row(c).Key("profile-restore-row").FillWidth().Padding(12, 14).Radius(12).
+func (a *App) restoreRow(c *ui.Context, tk design.Palette) {
+	row := ui.Row(c).FillWidth().Padding(12, 14).Radius(12).
 		Background(tk.WarmTint).AlignItems(ui.Center).Gap(10)
-	row.Transition(follow)
 	row.Children(func() {
 		ui.Icon(c, lucide.Flame()).FontSize(16).TextColor(tk.Warm)
 		ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
@@ -141,10 +135,8 @@ type figure struct {
 
 // figureRow is four numbers across the card: the page's first line of data,
 // set in the same type as the rest of it rather than in boxes of its own.
-func (a *App) figureRow(c *ui.Context, tk design.Palette, follow ui.ElementTransition, figs []figure) {
-	row := ui.Row(c).Key("profile-figure-row").FillWidth()
-	row.Transition(follow)
-	row.Children(func() {
+func (a *App) figureRow(c *ui.Context, tk design.Palette, figs []figure) {
+	ui.Row(c).FillWidth().Children(func() {
 		for _, f := range figs {
 			size := float32(24)
 			if n := len([]rune(f.value)); n > 8 {

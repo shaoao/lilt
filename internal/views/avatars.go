@@ -221,34 +221,36 @@ func avatarImage(c *ui.Context, svg *ui.SVG, size float32) ui.Element {
 	return box
 }
 
-// toggleAvatarPicker opens or closes the chooser under the profile portrait.
+// toggleAvatarPicker opens or closes the modal chooser. Opening stamps the
+// clock so the sheet can spring in; closing keeps the chooser mounted for
+// the length of its retreat so the compositor can play the exit on a copy.
 func (a *App) toggleAvatarPicker(c *ui.Context) {
-	if a.avatarPickOpen {
+	if a.avatarPickOpen || a.avatarPickClosing {
 		a.closeAvatarPicker(c)
 		return
 	}
 	a.avatarPickOpen = true
+	a.avatarPickClosing = false
+	a.avatarPickAt = c.Now()
 	a.avatarPickTab = 0
 	a.avatarPickSex = avatarSexAll
 	a.avatarPickLoading = false
 	a.avatarPickChoice = ""
 }
 
-// closeAvatarPicker drops the chooser from the page. The panel's compositor
-// transition then plays a copy of its last frame out: the page is built
-// just once without it, never once per frame, so the retreat stays smooth.
-// The panel collapses upward (top edge fixed, bottom rising) while the rows
-// below it ride up by the same distance, so content and animation stay in
-// step instead of the rows jumping home before the panel has finished.
+// closeAvatarPicker starts the modal sheet's retreat. Open goes false at
+// once, but Closing holds a keyed copy on screen for SheetExit; every part
+// of the exit is a compositor pose, so no frame rebuilds the page while it
+// leaves, however many faces are inside.
 func (a *App) closeAvatarPicker(c *ui.Context) {
-	if !a.avatarPickOpen {
+	if !a.avatarPickOpen || a.avatarPickClosing {
 		return
 	}
 	a.avatarPickOpen = false
+	a.avatarPickClosing = true
+	a.avatarPickCloseAt = c.Now()
 	a.avatarPickLoading = false
 	a.avatarPickChoice = ""
-	a.avatarPickTab, a.avatarPickSex = 0, avatarSexAll
-	trimAvatarCache(a.Prog.Settings.Avatar)
 }
 
 // pickAvatar starts the short load on a tapped portrait: its ring spins
@@ -259,7 +261,7 @@ func (a *App) pickAvatar(c *ui.Context, key string) {
 	}
 	a.avatarPickLoading = true
 	a.avatarPickChoice = key
-	a.avatarPickAt = c.Now()
+	a.avatarPickLoadAt = c.Now()
 }
 
 // commitAvatarPick saves the chosen portrait and closes the chooser.
@@ -278,73 +280,91 @@ const (
 	// portrait lands: long enough to read as work, short enough not to
 	// feel like a wait.
 	avatarPickLoad = 420 * time.Millisecond
-
-	// The chooser and the rows beneath it share these timings so they move
-	// as one piece: the panel fades in over avatarPanelOpen, collapses away
-	// over avatarPanelClose, and the rows glide the same distance alongside.
-	avatarPanelOpen  = 320 * time.Millisecond
-	avatarPanelClose = 200 * time.Millisecond
 )
 
-// avatarFollow returns the transition for the rows under the chooser. They
-// slide down as the panel opens and ride back up as it retracts, at the same
-// duration and easing as the panel, so the gap beneath it closes smoothly
-// instead of the rows jumping home before the panel has finished leaving.
-func (a *App) avatarFollow() ui.ElementTransition {
-	if design.Still() {
-		return ui.ElementTransition{Duration: -1}
-	}
-	if a.avatarPickOpen {
-		return ui.ElementTransition{Position: true, Duration: avatarPanelOpen, Ease: ui.EaseOut}
-	}
-	return ui.ElementTransition{Position: true, Duration: avatarPanelClose, Ease: ui.EaseInOut}
-}
-
-// avatarPicker is the chooser on 我的: two style tabs (Doodle first, Ink
-// second), a gender filter written only with the symbols, and a grid of
-// faces. 收起 sits at the right end of the filter row; every face carries
-// its gender mark, the chosen one a ring and a tick, and the one being
-// applied a spinning ring until it lands. Both tabs and filters re-enter
-// the grid with a short slide; the box itself drops in and lifts away as
-// one piece on the compositor, so even 40 faces move smoothly.
-func (a *App) avatarPicker(c *ui.Context, tk design.Palette) {
-	if !a.avatarPickOpen {
+// avatarPickerPanel is the chooser as a modal sheet over the profile page.
+// It uses the same frosted scrim and compositor spring as every other sheet
+// in the app: the page behind blurs, the window drops in with a little mass
+// and settles, and the whole retreat plays on a static copy. No frame of
+// either motion rebuilds the page or re-parses the portraits, so even forty
+// hand-drawn faces in the sketch theme move smoothly.
+func (a *App) avatarPickerPanel(c *ui.Context, tk design.Palette) {
+	if !a.avatarPickOpen && !a.avatarPickClosing {
 		return
 	}
-	if a.avatarPickLoading {
-		if c.Now().Sub(a.avatarPickAt) >= avatarPickLoad {
+	if a.avatarPickClosing {
+		if design.Still() || c.Now().Sub(a.avatarPickCloseAt) >= design.SheetExit {
+			a.avatarPickClosing = false
+			a.avatarPickTab, a.avatarPickSex = 0, avatarSexAll
+			trimAvatarCache(a.Prog.Settings.Avatar)
+			return
+		}
+		c.After(time.Until(a.avatarPickCloseAt.Add(design.SheetExit)))
+	}
+	if a.avatarPickOpen && a.avatarPickLoading {
+		if c.Now().Sub(a.avatarPickLoadAt) >= avatarPickLoad {
 			a.commitAvatarPick(c)
 			return
 		}
-		c.After(time.Until(a.avatarPickAt.Add(avatarPickLoad)))
+		c.After(time.Until(a.avatarPickLoadAt.Add(avatarPickLoad)))
 	}
+	close := func() { a.closeAvatarPicker(c) }
+	if c.KeyDown(ui.KeyEscape) && !a.avatarPickClosing {
+		close()
+		return
+	}
+
+	sheetScrim(c, tk, a.avatarPickClosing, true, close)
+	ui.Overlay(c, func() {
+		winW, winH := c.Size()
+		w := min(680, winW-40)
+		h := min(540, winH-80)
+		x := (winW - w) / 2
+		y := max(24, (winH-h)/2-8)
+		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(w).Height(h).
+			Radius(design.RadiusPanel).Modal()
+		panel.OnClick(func() {})
+		if !design.Still() {
+			panel.Transition(design.ExitTransition(design.CardPose))
+		}
+		// k is unused by windowSurface (the spring lives in windowPose's
+		// ui.Local state, driven by the compositor), so pass the resting
+		// value; the sheet's own clock is the tester-friendly c.Now().
+		windowSurface(c, tk, panel, 1, a.avatarPickClosing)
+		panel.Children(func() {
+			a.avatarPickerBody(c, tk, close)
+		})
+	})
+}
+
+// avatarPickerBody is the sheet's contents: a title bar with the two family
+// tabs and the symbol filter, a short description, and a scrollable grid of
+// faces. Every face carries its gender mark, the chosen one a ring and a
+// tick, and the one being applied a spinning ring until it lands.
+func (a *App) avatarPickerBody(c *ui.Context, tk design.Palette, close func()) {
 	style := a.avatarPickTab
 	if style != 1 {
 		style = 0
 	}
-	panel := ui.Column(c).Key("avatar-picker").FillWidth().Padding(14).Radius(14).Background(tk.Well).Gap(10)
-	if tk.Sketch {
-		panel = skFrame(panel, tk, 14)
-	}
-	if !design.Still() {
-		// The whole box drops in as it fades up. On the way out it
-		// collapses upward: its top edge stays put while its bottom rises
-		// and fades, so it takes its own space away as it goes. The rows
-		// below carry avatarFollow, sliding up by exactly that space over
-		// the same 200 ms. Both run on the compositor's copy of the last
-		// frame, so no page rebuild happens while anything moves, however
-		// many faces are inside: that is what keeps the retreat smooth and
-		// the content in step with it.
-		panel.Transition(ui.ElementTransition{
-			Duration:     avatarPanelOpen,
-			Ease:         ui.EaseOut,
-			ExitDuration: avatarPanelClose,
-			ExitEase:     ui.EaseInOut,
-			Enter:        &ui.Motion{Y: -14, Opacity: 0},
-			Exit:         &ui.Motion{Collapse: true, Opacity: 0},
+	// The title row stays put while the grid scrolls underneath it.
+	ui.Column(c).Shrink(0).Padding(18, 18, 12, 18).Gap(12).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
+				text(c, "换头像", design.SizeHeadline, 700, tk.Text)
+				text(c, "挑一个合心意的，即刻生效", design.SizeCaption, 400, tk.Faint)
+			})
+			cb := tap(c).Key("avatar-pick-close").Size(30, 30).Radius(15).Center().Cursor(ui.CursorPointer)
+			cb.Label("收起")
+			if cb.Hovered() {
+				cb.Background(tk.Surface)
+			}
+			cb.Children(func() {
+				ui.Icon(c, lucide.X()).FontSize(16).TextColor(tk.Muted)
+			})
+			if cb.Clicked() {
+				close()
+			}
 		})
-	}
-	panel.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			track := ui.Row(c).Padding(3).Radius(12).Background(tk.Surface).
 				Border(1, tk.Border).Gap(2)
@@ -378,28 +398,20 @@ func (a *App) avatarPicker(c *ui.Context, tk design.Palette) {
 					}
 				}
 			})
-			closeB := tap(c).Key("avatar-pick-close").Height(26).PaddingX(9).Radius(13).
-				Center().Cursor(ui.CursorPointer)
-			if closeB.Hovered() {
-				closeB.Background(tk.Surface)
-			}
-			closeB.Children(func() {
-				text(c, "收起", design.SizeMicro, 500, tk.Muted)
-			})
-			if closeB.Clicked() {
-				a.closeAvatarPicker(c)
-				c.Invalidate()
-			}
 		})
+	})
 
-		desc := "Doodle · " + itoa(len(doodleAvatars)) + " 个手绘涂鸦：奶油底色、软线稿与小道具"
-		if style == 1 {
-			desc = "Ink · " + itoa(len(inkAvatars)) + " 个墨线肖像：纯黑墨线、大色块与星芒"
-		}
+	desc := "Doodle · " + itoa(len(doodleAvatars)) + " 个手绘涂鸦：奶油底色、软线稿与小道具"
+	if style == 1 {
+		desc = "Ink · " + itoa(len(inkAvatars)) + " 个墨线肖像：纯黑墨线、大色块与星芒"
+	}
+	ui.Column(c).Shrink(0).PaddingX(18).PaddingBottom(4).Children(func() {
 		text(c, desc, 11, 400, tk.Faint)
+	})
 
-		grid := ui.Row(c).Key("avatar-grid:" + itoa(style) + ":" + itoa(a.avatarPickSex)).
-			FillWidth().Wrap().Gap(10).Justify(ui.SpaceBetween)
+	ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).Children(func() {
+		grid := ui.Row(c).Key("avatar-grid:"+itoa(style)+":"+itoa(a.avatarPickSex)).
+			FillWidth().Wrap().Gap(10).Justify(ui.SpaceBetween).Padding(18, 18, 18, 18)
 		grid.Children(func() {
 			if style == 0 && a.avatarPickSex == avatarSexAll {
 				a.avatarDefaultTile(c, tk)

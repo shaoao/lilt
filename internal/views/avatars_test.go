@@ -244,67 +244,68 @@ func TestAvatarPickerFlows(t *testing.T) {
 	}
 }
 
-// On 收起 the rows under the chooser must ride up with it. Before the fix
-// they snapped to their resting place on the very first frame, while the
-// panel's exit copy was still fading — the two came apart and read as a
-// stutter. Now the rows carry avatarFollow, so their y moves through
-// intermediate positions and only settles once the panel has collapsed.
-func TestAvatarCloseRowsRideUp(t *testing.T) {
+// The chooser is a modal sheet now, not a panel folded into the identity
+// card. That means the page underneath does not move at all while it is
+// open: the four numbers keep exactly the same y, and the sheet is drawn
+// above them. Closing must not drag the page around either.
+func TestAvatarSheetLeavesPageInPlace(t *testing.T) {
 	design.SetStill(false)
 	defer design.SetStill(true)
 	a, tt := newTestApp(t)
 	a.screen = ScreenProfile
 	tt.Frame()
+	// Let the profile cards' own RiseIn entrance finish before measuring,
+	// so the baseline is the resting page rather than a mid-spring frame.
+	tt.Advance(1200 * time.Millisecond)
+	tt.Frame()
+	rest, ok := tt.Find("认识的词")
+	if !ok {
+		t.Fatal("the figure row is not on the profile page")
+	}
+
 	if err := tt.Click("我的头像"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	tt.Advance(avatarPanelOpen + 40*time.Millisecond)
+	tt.Advance(380 * time.Millisecond)
 	tt.Frame()
 	open, ok := tt.Find("认识的词")
 	if !ok {
-		t.Fatal("the figure row is not on the open page")
+		t.Fatal("the figure row vanished while the sheet was open")
+	}
+	if open.Y != rest.Y {
+		t.Fatalf("opening the modal sheet moved the page: rest=%v, open=%v", rest.Y, open.Y)
 	}
 
 	if err := tt.Click("收起"); err != nil {
 		t.Fatal(err)
 	}
-	// One short step in: the row has moved up but is not yet home.
-	tt.Advance(40 * time.Millisecond)
 	tt.Frame()
+	// Open drops at once; Closing holds the sheet for the compositor exit.
+	if a.avatarPickOpen || !a.avatarPickClosing {
+		t.Fatal("收起 did not start the sheet's retreat")
+	}
 	mid, ok := tt.Find("认识的词")
 	if !ok {
 		t.Fatal("the figure row vanished during the close")
 	}
-	if !(mid.Y < open.Y && mid.Y > open.Y-400) {
-		t.Fatalf("row did not glide up with the panel: open=%v, step=%v", open.Y, mid.Y)
+	if mid.Y != rest.Y {
+		t.Fatalf("the modal sheet's exit moved the page: rest=%v, closing=%v", rest.Y, mid.Y)
 	}
 
-	// Several steps later it is still moving, not parked at the final spot.
-	tt.Advance(60 * time.Millisecond)
+	tt.Advance(design.SheetExit + 60*time.Millisecond)
 	tt.Frame()
-	later, _ := tt.Find("认识的词")
-	if !(later.Y < mid.Y) {
-		t.Fatalf("row stopped moving before the panel finished: step=%v, later=%v", mid.Y, later.Y)
+	if a.avatarPickOpen || a.avatarPickClosing {
+		t.Fatal("the sheet was not fully cleared after its exit")
 	}
-
-	tt.Advance(avatarPanelClose + 120*time.Millisecond)
-	tt.Frame()
-	settled, ok := tt.Find("认识的词")
-	if !ok {
-		t.Fatal("the figure row is not on the resting page")
-	}
-	if settled.Y >= later.Y {
-		t.Fatalf("row did not finish rising: later=%v, settled=%v", later.Y, settled.Y)
-	}
-	if a.avatarPickOpen || tt.HasText("收起") {
-		t.Fatal("chooser did not close")
+	if tt.HasText("换头像") {
+		t.Fatal("the sheet was still on screen after the exit")
 	}
 }
 
-// With reduced motion the rows jump straight to rest: no compositor copy
-// and no position glide, matching the rest of the app's Still behaviour.
-func TestAvatarCloseStillHasNoGlide(t *testing.T) {
+// Reduced motion clears the sheet immediately: no held frames, no glide,
+// matching the rest of the app's Still behaviour.
+func TestAvatarSheetStillHasNoRetreat(t *testing.T) {
 	design.SetStill(true)
 	defer design.SetStill(false)
 	a, tt := newTestApp(t)
@@ -314,20 +315,14 @@ func TestAvatarCloseStillHasNoGlide(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	open, _ := tt.Find("认识的词")
 	if err := tt.Click("收起"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	just, _ := tt.Find("认识的词")
-	// It jumps straight to rest on the first frame, with no in-between.
-	if just.Y == open.Y {
-		t.Fatalf("Still mode kept the row at the open spot: %v", open.Y)
+	if a.avatarPickOpen || a.avatarPickClosing {
+		t.Fatal("Still mode kept the chooser mounted after 收起")
 	}
-	tt.Advance(avatarPanelClose + 120*time.Millisecond)
-	tt.Frame()
-	later, _ := tt.Find("认识的词")
-	if later.Y != just.Y {
-		t.Fatalf("Still mode glided the row: after=%v, later=%v", just.Y, later.Y)
+	if tt.HasText("换头像") {
+		t.Fatal("Still mode left the sheet on screen")
 	}
 }

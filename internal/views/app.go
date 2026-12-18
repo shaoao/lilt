@@ -570,19 +570,23 @@ type App struct {
 	// it.
 	accentPop   bool
 	accentPopAt ui.Rect
-	// avatarPickOpen is the profile's avatar chooser, opened only by
-	// tapping the portrait. avatarPickTab is its family tab (0 Doodle,
-	// 1 Ink) and avatarPickSex its symbol filter (0 all, 1 ♂, 2 ♀).
+	// avatarPickOpen is the profile's avatar chooser, now a modal sheet
+	// over the page rather than a panel folded into the identity card.
+	// avatarPickClosing holds the sheet for the length of its retreat so
+	// the compositor can play the exit; avatarPickAt / avatarPickCloseAt
+	// time the entrance and exit. avatarPickTab is its family tab (0
+	// Doodle, 1 Ink) and avatarPickSex its symbol filter (0 all, 1 ♂, 2 ♀).
 	// avatarPickLoading spins the tapped face's ring for avatarPickLoad
-	// before avatarPickChoice lands. Opening and closing both run as the
-	// panel's compositor transition, so nothing but Open is kept while it
-	// leaves: the page is built once without it and never rebuilt again.
+	// before avatarPickChoice lands.
 	avatarPickOpen    bool
+	avatarPickClosing bool
 	avatarPickTab     int
 	avatarPickSex     int
 	avatarPickLoading bool
 	avatarPickChoice  string
 	avatarPickAt      time.Time
+	avatarPickLoadAt  time.Time
+	avatarPickCloseAt time.Time
 
 	// viewNano is the wall time of the last View, read by the idle
 	// housekeeper to return freed pages when nothing is moving.
@@ -1356,7 +1360,7 @@ func (a *App) releasePage() {
 	a.wordsKey = ""
 	a.lookupOn = false
 	a.hoverKey, a.hoverSaid = "", ""
-	a.avatarPickOpen = false
+	a.avatarPickOpen, a.avatarPickClosing = false, false
 	a.avatarPickTab, a.avatarPickSex = 0, 0
 	a.avatarPickLoading, a.avatarPickChoice = false, ""
 	trimAvatarCache("")
@@ -1457,6 +1461,7 @@ func (a *App) chrome(c *ui.Context, tk design.Palette) {
 	a.flameLostNotice(c, tk)
 	a.findPanel(c, tk)
 	a.weeklyPanel(c, tk)
+	a.avatarPickerPanel(c, tk)
 	a.humanCheckLayer(c, tk)
 }
 
@@ -2628,6 +2633,8 @@ func (a *App) DebugAvatar(key string) {
 
 func (a *App) DebugAvatarPick() {
 	a.avatarPickOpen = true
+	a.avatarPickClosing = false
+	a.avatarPickAt = time.Now()
 	a.avatarPickLoading = false
 }
 
