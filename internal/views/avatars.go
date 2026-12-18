@@ -22,6 +22,15 @@ var doodleAvatarFS embed.FS
 //go:embed inkavatars/*.svg
 var inkAvatarFS embed.FS
 
+// Folks is the third family: forty line-drawn portraits from the Inkfolk
+// gallery's folk style, one masculine and one feminine cut of twenty names.
+// They are static SVG (animation off) so a face stays still on the card.
+// The artwork is Inkfolk's, used under the MIT licence kept alongside the
+// files in folkavatars/LICENSE.txt.
+//
+//go:embed folkavatars/*.svg
+var folkAvatarFS embed.FS
+
 // The four small faces of the app switcher are Doodle portraits too, chosen
 // from portraits that are not offered in the avatar picker so an app's icon
 // and a person's portrait never look alike.
@@ -32,6 +41,7 @@ var appIconFS embed.FS
 const (
 	styleDoodle = "doodle"
 	styleInk    = "ink"
+	styleFolk   = "folk"
 
 	genderMale   = "m"
 	genderFemale = "f"
@@ -139,7 +149,28 @@ var inkAvatars = []avatarOption{
 	{"ink-taylor-f", "Taylor", styleInk, genderFemale, "taylor-f.svg"},
 }
 
-var avatarOptions = append(append([]avatarOption{}, doodleAvatars...), inkAvatars...)
+// folkAvatars is the third family: twenty names from the Inkfolk gallery,
+// each drawn twice — a masculine and a feminine folk — so the symbol filter
+// has a full set on either side.
+var folkAvatars = func() []avatarOption {
+	names := []struct{ key, name string }{
+		{"nora", "Nora"}, {"alex", "Alex"}, {"aria", "Aria"}, {"ellis", "Ellis"},
+		{"avery", "Avery"}, {"leo", "Leo"}, {"harper", "Harper"}, {"sam", "Sam"},
+		{"maya", "Maya"}, {"jordan", "Jordan"}, {"sasha", "Sasha"}, {"oliver", "Oliver"},
+		{"taylor", "Taylor"}, {"anas", "Anas"}, {"sara", "Sara"}, {"skyler", "Skyler"},
+		{"max", "Max"}, {"amir", "Amir"}, {"cleo", "Cleo"}, {"kai", "Kai"},
+	}
+	out := make([]avatarOption, 0, len(names)*2)
+	for _, n := range names {
+		out = append(out,
+			avatarOption{"folk-" + n.key + "-m", n.name, styleFolk, genderMale, n.key + "-m.svg"},
+			avatarOption{"folk-" + n.key + "-f", n.name, styleFolk, genderFemale, n.key + "-f.svg"},
+		)
+	}
+	return out
+}()
+
+var avatarOptions = append(append(append([]avatarOption{}, doodleAvatars...), inkAvatars...), folkAvatars...)
 
 var avatarIndex = func() map[string]avatarOption {
 	m := make(map[string]avatarOption, len(avatarOptions))
@@ -174,9 +205,12 @@ func avatarByKey(key string) *ui.SVG {
 	}
 	var b []byte
 	var err error
-	if o.Style == styleInk {
+	switch o.Style {
+	case styleInk:
 		b, err = inkAvatarFS.ReadFile("inkavatars/" + o.File)
-	} else {
+	case styleFolk:
+		b, err = folkAvatarFS.ReadFile("folkavatars/" + o.File)
+	default:
 		b, err = doodleAvatarFS.ReadFile("avatars/" + o.File)
 	}
 	if err != nil {
@@ -280,6 +314,10 @@ const (
 	// portrait lands: long enough to read as work, short enough not to
 	// feel like a wait.
 	avatarPickLoad = 420 * time.Millisecond
+
+	// avatarSheetExit holds the chooser's keyed copy on screen while its
+	// slightly longer retreat plays; it matches the panel's ExitDuration.
+	avatarSheetExit = design.SheetExit + 40*time.Millisecond
 )
 
 // avatarPickerPanel is the chooser as a modal sheet over the profile page.
@@ -293,13 +331,13 @@ func (a *App) avatarPickerPanel(c *ui.Context, tk design.Palette) {
 		return
 	}
 	if a.avatarPickClosing {
-		if design.Still() || c.Now().Sub(a.avatarPickCloseAt) >= design.SheetExit {
+		if design.Still() || c.Now().Sub(a.avatarPickCloseAt) >= avatarSheetExit {
 			a.avatarPickClosing = false
 			a.avatarPickTab, a.avatarPickSex = 0, avatarSexAll
 			trimAvatarCache(a.Prog.Settings.Avatar)
 			return
 		}
-		c.After(time.Until(a.avatarPickCloseAt.Add(design.SheetExit)))
+		c.After(time.Until(a.avatarPickCloseAt.Add(avatarSheetExit)))
 	}
 	if a.avatarPickOpen && a.avatarPickLoading {
 		if c.Now().Sub(a.avatarPickLoadAt) >= avatarPickLoad {
@@ -325,12 +363,21 @@ func (a *App) avatarPickerPanel(c *ui.Context, tk design.Palette) {
 			Radius(design.RadiusPanel).Modal()
 		panel.OnClick(func() {})
 		if !design.Still() {
-			panel.Transition(design.ExitTransition(design.CardPose))
+			panel.Transition(ui.ElementTransition{
+				ExitDuration: design.SheetExit + 40*time.Millisecond,
+				ExitEase:     ui.EaseOut,
+				Exit:         &ui.Motion{Y: 20, Scale: 0.96, Opacity: 0},
+			})
 		}
-		// k is unused by windowSurface (the spring lives in windowPose's
-		// ui.Local state, driven by the compositor), so pass the resting
-		// value; the sheet's own clock is the tester-friendly c.Now().
-		windowSurface(c, tk, panel, 1, a.avatarPickClosing)
+		// A livelier entrance than the app's other sheets: the chooser
+		// rises a little further, starts a touch smaller and tilted, and
+		// settles with a spring that overshoots once. Still compositor
+		// only, so the sketch theme pays one build, not one per frame.
+		// k is unused (the spring lives in windowPose's ui.Local state),
+		// so pass the resting value; the sheet's clock is c.Now().
+		windowSurfaceWith(c, tk, panel, 1, a.avatarPickClosing,
+			ui.Pose{Y: 30, Scale: 0.94, Rotate: -1.2, Fade: 1},
+			ui.Animation{Spring: ui.SpringOptions{Duration: 460 * time.Millisecond, Bounce: 0.34}})
 		panel.Children(func() {
 			a.avatarPickerBody(c, tk, close)
 		})
@@ -343,7 +390,7 @@ func (a *App) avatarPickerPanel(c *ui.Context, tk design.Palette) {
 // tick, and the one being applied a spinning ring until it lands.
 func (a *App) avatarPickerBody(c *ui.Context, tk design.Palette, close func()) {
 	style := a.avatarPickTab
-	if style != 1 {
+	if style < 0 || style > 2 {
 		style = 0
 	}
 	// The title row stays put while the grid scrolls underneath it.
@@ -371,6 +418,7 @@ func (a *App) avatarPickerBody(c *ui.Context, tk design.Palette, close func()) {
 			track.Children(func() {
 				a.avatarStyleTab(c, tk, 0, "Doodle", "alex")
 				a.avatarStyleTab(c, tk, 1, "Ink", "ink-alex-m")
+				a.avatarStyleTab(c, tk, 2, "Folks", "folk-nora-m")
 			})
 			ui.Spacer(c).Grow(1)
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
@@ -402,8 +450,11 @@ func (a *App) avatarPickerBody(c *ui.Context, tk design.Palette, close func()) {
 	})
 
 	desc := "Doodle · " + itoa(len(doodleAvatars)) + " 个手绘涂鸦：奶油底色、软线稿与小道具"
-	if style == 1 {
+	switch style {
+	case 1:
 		desc = "Ink · " + itoa(len(inkAvatars)) + " 个墨线肖像：纯黑墨线、大色块与星芒"
+	case 2:
+		desc = "Folks · " + itoa(len(folkAvatars)) + " 个墨线小人：粗细笔触、明亮底色与生动神态"
 	}
 	ui.Column(c).Shrink(0).PaddingX(18).PaddingBottom(4).Children(func() {
 		text(c, desc, 11, 400, tk.Faint)
@@ -413,12 +464,17 @@ func (a *App) avatarPickerBody(c *ui.Context, tk design.Palette, close func()) {
 		grid := ui.Row(c).Key("avatar-grid:"+itoa(style)+":"+itoa(a.avatarPickSex)).
 			FillWidth().Wrap().Gap(10).Justify(ui.SpaceBetween).Padding(18, 18, 18, 18)
 		grid.Children(func() {
+			idx := 0
 			if style == 0 && a.avatarPickSex == avatarSexAll {
-				a.avatarDefaultTile(c, tk)
+				a.avatarDefaultTile(c, tk, idx)
+				idx++
 			}
 			list := doodleAvatars
-			if style == 1 {
+			switch style {
+			case 1:
 				list = inkAvatars
+			case 2:
+				list = folkAvatars
 			}
 			for _, o := range list {
 				if a.avatarPickSex == avatarSexMale && o.Gender != genderMale {
@@ -427,7 +483,8 @@ func (a *App) avatarPickerBody(c *ui.Context, tk design.Palette, close func()) {
 				if a.avatarPickSex == avatarSexFemale && o.Gender != genderFemale {
 					continue
 				}
-				a.avatarChoiceTile(c, tk, o)
+				a.avatarChoiceTile(c, tk, o, idx)
+				idx++
 			}
 		})
 		// The grid's entrance rides the compositor, not a per-frame spring.
@@ -469,8 +526,11 @@ func (a *App) avatarStyleTab(c *ui.Context, tk design.Palette, tab int, label, s
 		}
 		text(c, label, design.SizeCaption, weight, fg)
 		count := len(doodleAvatars)
-		if tab == 1 {
+		switch tab {
+		case 1:
 			count = len(inkAvatars)
+		case 2:
+			count = len(folkAvatars)
 		}
 		text(c, itoa(count), 10, 600, fg).Opacity(0.66)
 	})
@@ -484,10 +544,24 @@ func (a *App) avatarStyleTab(c *ui.Context, tk design.Palette, tab int, label, s
 // the pointer, ringed and ticked when chosen. glyph, when set, is the small
 // gender mark at its lower right; the empty key is the default monogram. A
 // tile whose portrait is being applied shows a spinning ring in its place.
-func (a *App) avatarTile(c *ui.Context, tk design.Palette, key, label, glyph string, sel bool, pick func()) ui.Element {
+func (a *App) avatarTile(c *ui.Context, tk design.Palette, key, label, glyph string, sel bool, pick func(), enterIdx int) ui.Element {
 	loading := a.avatarPickLoading && a.avatarPickChoice == key
 	locked := a.avatarPickLoading
 	outer := ui.Box(c).Size(54, 54).Shrink(0)
+	// Switching families or filters rebuilds the grid with new keys, so
+	// each tile enters. A short stagger makes the faces arrive in a wave
+	// instead of all at once. It is a compositor transition on a copy of
+	// each tile — no tile builder runs per frame, so forty hand-drawn faces
+	// still cost one build in the sketch theme.
+	if !design.Still() && enterIdx >= 0 {
+		outer.Transition(ui.ElementTransition{
+			Animation: &ui.Animation{
+				Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.22},
+				Delay:  time.Duration(enterIdx%12) * 14 * time.Millisecond,
+			},
+			Enter: &ui.Motion{Y: 12, Scale: 0.88, Opacity: 0, Rotate: -3},
+		})
+	}
 	outer.Children(func() {
 		tile := tap(c).Key("avatar-pick:"+key).Size(54, 54).Radius(27).Center().Cursor(ui.CursorPointer)
 		bg := tk.Surface
@@ -544,19 +618,19 @@ func (a *App) avatarTile(c *ui.Context, tk design.Palette, key, label, glyph str
 	return outer
 }
 
-func (a *App) avatarChoiceTile(c *ui.Context, tk design.Palette, o avatarOption) {
+func (a *App) avatarChoiceTile(c *ui.Context, tk design.Palette, o avatarOption, enterIdx int) {
 	glyph := "♂"
 	if o.Gender == genderFemale {
 		glyph = "♀"
 	}
 	a.avatarTile(c, tk, o.Key, o.Name, glyph, a.Prog.Settings.Avatar == o.Key, func() {
 		a.pickAvatar(c, o.Key)
-	})
+	}, enterIdx)
 }
 
 // avatarDefaultTile is the monogram choice: the name's first letter on ink.
-func (a *App) avatarDefaultTile(c *ui.Context, tk design.Palette) {
+func (a *App) avatarDefaultTile(c *ui.Context, tk design.Palette, enterIdx int) {
 	a.avatarTile(c, tk, "", "默认字母", "", a.Prog.Settings.Avatar == "", func() {
 		a.pickAvatar(c, "")
-	})
+	}, enterIdx)
 }

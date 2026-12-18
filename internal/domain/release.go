@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.86"
+const Version = "0.1.87"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,15 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.87",
+		Date:    "2026-12-18",
+		Changes: []Change{
+			{"新功能", "头像新增 Folks 家族：从 Inkfolk 图库收录 20 个名字的男女两版共 40 个墨线小人，头像弹窗新增第三个 Folks 分页。"},
+			{"优化", "头像弹窗打开改用更有辨识度的弹性入场：从下方带轻微倾斜升起、回弹后落定；关闭沿原路退场。"},
+			{"优化", "切换头像家族或性别筛选时，每个头像依次错落弹入，动画走合成器，手绘主题下依旧流畅。"},
+		},
+	},
 	{
 		Version: "0.1.86",
 		Date:    "2026-12-18",

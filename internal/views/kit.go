@@ -1036,6 +1036,16 @@ func windowIn(shownAt, closeAt time.Time, closing bool) float32 {
 // shadow along with the surface, so the window and its shadow appear as one
 // object — which is the rule every popup in the app follows.
 func windowSurface(c *ui.Context, tk design.Palette, panel ui.Element, k float32, closing bool) {
+	windowSurfaceWith(c, tk, panel, k, closing,
+		ui.Pose{Y: 14, Scale: 0.975, Fade: 1},
+		ui.Animation{Spring: ui.SpringOptions{Duration: 360 * time.Millisecond, Bounce: 0.18}})
+}
+
+// windowSurfaceWith paints a window's surface with a caller's own entrance
+// pose and spring. It exists so one窗口 — the avatar chooser — can arrive
+// with a more playful spring while every other sheet keeps its usual quiet
+// one; the two share every pixel of the surface itself.
+func windowSurfaceWith(c *ui.Context, tk design.Palette, panel ui.Element, k float32, closing bool, start ui.Pose, spring ui.Animation) {
 	// Two shadows: a tight one that draws the edge of the sheet, and a wide
 	// one that lifts it off the page. The wide one is what makes a large
 	// sheet read as a window rather than as part of the page, so it stays
@@ -1066,14 +1076,14 @@ func windowSurface(c *ui.Context, tk design.Palette, panel ui.Element, k float32
 				skWobbleStroke(p, rr, 21, 1.6, seed, 2.2, skOpaque(tk.Surface, tk.Ink, 0.82))
 				skWobbleStroke(p, rr, 22, 2.2, seed+7.7, 1.0, skOpaque(tk.Surface, tk.Ink, 0.36))
 			})
-		windowPose(c, panel, closing)
+		windowPoseWith(c, panel, closing, start, spring)
 		return
 	}
 	panel.Background(tk.Surface).
 		Border(1, border).
 		Shadow(0, 8, 18, -4, ui.RGBA(0, 0, 0, ambient)).
 		Shadow(0, 40, 100, -24, ui.RGBA(0, 0, 0, key))
-	windowPose(c, panel, closing)
+	windowPoseWith(c, panel, closing, start, spring)
 }
 
 // windowPose runs a window's entrance and retreat on the compositor rather
@@ -1082,7 +1092,15 @@ func windowSurface(c *ui.Context, tk design.Palette, panel ui.Element, k float32
 // the rest of the spring to AnimatePose, whose frames only paint. The result
 // is the same spring as windowIn, without a full page rebuild per frame.
 func windowPose(c *ui.Context, panel ui.Element, closing bool) {
-	start := ui.Pose{Y: 14, Scale: 0.975, Fade: 1}
+	windowPoseWith(c, panel, closing,
+		ui.Pose{Y: 14, Scale: 0.975, Fade: 1},
+		ui.Animation{Spring: ui.SpringOptions{Duration: 360 * time.Millisecond, Bounce: 0.18}})
+}
+
+// windowPoseWith runs the compositor entrance/retreat with a caller's pose.
+// The first build places the panel at start and asks for one more frame;
+// that frame hands the spring to AnimatePose, whose frames only paint.
+func windowPoseWith(c *ui.Context, panel ui.Element, closing bool, start ui.Pose, spring ui.Animation) {
 	if design.Still() {
 		return
 	}
@@ -1097,8 +1115,7 @@ func windowPose(c *ui.Context, panel ui.Element, closing bool) {
 		c.Invalidate()
 		return
 	}
-	panel.AnimatePose(ui.Pose{}, ui.Animation{Spring: ui.SpringOptions{
-		Duration: 360 * time.Millisecond, Bounce: 0.18}})
+	panel.AnimatePose(ui.Pose{}, spring)
 }
 
 // windowLook paints a window's surface and builds the column its contents go

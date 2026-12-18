@@ -7,13 +7,15 @@ import (
 	"lilt/internal/design"
 )
 
-// The picker holds two clearly different families: 39 Doodle portraits
-// (the original twenty plus nineteen more) and 40 Ink portraits, twenty of
-// each gender in the Ink set. Every key resolves and every old key survives.
+// The picker holds three clearly different families: 39 Doodle portraits
+// (the original twenty plus nineteen more), 40 Ink portraits and 40 Folks
+// portraits, twenty of each gender in both sets. Every key resolves and
+// every old key survives.
 func TestAvatarCatalogue(t *testing.T) {
-	if len(doodleAvatars) != 39 || len(inkAvatars) != 40 || len(avatarOptions) != 79 {
-		t.Fatalf("families are %d doodle + %d ink = %d, want 39 + 40 = 79",
-			len(doodleAvatars), len(inkAvatars), len(avatarOptions))
+	if len(doodleAvatars) != 39 || len(inkAvatars) != 40 ||
+		len(folkAvatars) != 40 || len(avatarOptions) != 119 {
+		t.Fatalf("families are %d doodle + %d ink + %d folks = %d, want 39 + 40 + 40 = 119",
+			len(doodleAvatars), len(inkAvatars), len(folkAvatars), len(avatarOptions))
 	}
 	m, f := map[string]int{}, map[string]int{}
 	files := map[string]bool{}
@@ -45,6 +47,9 @@ func TestAvatarCatalogue(t *testing.T) {
 	}
 	if m[styleInk] != 20 || f[styleInk] != 20 {
 		t.Fatalf("ink genders are %d male / %d female, want 20 / 20", m[styleInk], f[styleInk])
+	}
+	if m[styleFolk] != 20 || f[styleFolk] != 20 {
+		t.Fatalf("folk genders are %d male / %d female, want 20 / 20", m[styleFolk], f[styleFolk])
 	}
 	// Every portrait saved by 0.1.79 and earlier must still resolve.
 	for _, old := range []string{"alex", "amir", "anas", "aria", "avery", "chris", "cleo",
@@ -84,10 +89,12 @@ func TestAppIconsAreDistinctDoodleFaces(t *testing.T) {
 			t.Fatalf("read %s: %v", name, err)
 		}
 		for _, o := range avatarOptions {
-			fs := doodleAvatarFS
-			path := "avatars/" + o.File
-			if o.Style == styleInk {
+			fs, path := doodleAvatarFS, "avatars/"+o.File
+			switch o.Style {
+			case styleInk:
 				fs, path = inkAvatarFS, "inkavatars/"+o.File
+			case styleFolk:
+				fs, path = folkAvatarFS, "folkavatars/"+o.File
 			}
 			if b, err := fs.ReadFile(path); err == nil && string(b) == string(icon) {
 				t.Fatalf("app icon %s duplicates avatar %s", name, o.Key)
@@ -97,8 +104,8 @@ func TestAppIconsAreDistinctDoodleFaces(t *testing.T) {
 }
 
 // Tapping the portrait on 我的 opens the chooser, with no extra tag or hint.
-// Doodle is the first tab, Ink the second with its own forty faces, and
-// picking a face closes the panel and saves it immediately.
+// Doodle is the first tab, Ink the second and Folks the third, each with its
+// own forty faces, and picking a face closes the panel and saves it at once.
 func TestAvatarPickerFlows(t *testing.T) {
 	a, tt := newTestApp(t)
 	a.screen = ScreenProfile
@@ -119,7 +126,7 @@ func TestAvatarPickerFlows(t *testing.T) {
 	if a.avatarPickTab != 0 {
 		t.Fatalf("chooser opened on tab %d, want Doodle first", a.avatarPickTab)
 	}
-	for _, want := range []string{"Doodle", "Ink", "Doodle · 39", "全部", "♂", "♀", "收起"} {
+	for _, want := range []string{"Doodle", "Ink", "Folks", "Doodle · 39", "全部", "♂", "♀", "收起"} {
 		if !tt.HasText(want) {
 			t.Fatalf("chooser missing %q; texts=%v", want, tt.Texts())
 		}
@@ -137,7 +144,7 @@ func TestAvatarPickerFlows(t *testing.T) {
 	// starts a short loading ring before the portrait lands and the
 	// chooser retreats.
 	settle := func() {
-		tt.Advance(avatarPickLoad + design.SheetExit + 40*time.Millisecond)
+		tt.Advance(avatarPickLoad + avatarSheetExit + 40*time.Millisecond)
 		tt.Frame()
 	}
 	shown()
@@ -192,6 +199,35 @@ func TestAvatarPickerFlows(t *testing.T) {
 	}
 	if a.avatarPickOpen || a.avatarPickTab != 0 || a.avatarPickSex != avatarSexAll {
 		t.Fatal("choosing a portrait did not reset and close the chooser")
+	}
+
+	// The third tab holds the Folks family and its own gender cut.
+	if err := tt.Click("我的头像"); err != nil {
+		t.Fatalf("reopen chooser for folks: %v", err)
+	}
+	tt.Frame()
+	shown()
+	if err := tt.Click("Folks"); err != nil {
+		t.Fatalf("click Folks tab: %v", err)
+	}
+	tt.Frame()
+	if a.avatarPickTab != 2 {
+		t.Fatal("clicking Folks did not switch tab")
+	}
+	if !tt.HasText("Folks · 40") {
+		t.Fatalf("Folks tab description missing; texts=%v", tt.Texts())
+	}
+	if err := tt.Click("♂"); err != nil {
+		t.Fatalf("click ♂ filter: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("Nora"); err != nil {
+		t.Fatalf("click a folks portrait: %v", err)
+	}
+	tt.Frame()
+	settle()
+	if a.Prog.Settings.Avatar != "folk-nora-m" {
+		t.Fatalf("picked %q from the ♂ folks filter, want folk-nora-m", a.Prog.Settings.Avatar)
 	}
 
 	// Closing via 收起 must not change the saved portrait.
