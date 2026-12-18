@@ -418,11 +418,18 @@ func (a *App) avatarPicker(c *ui.Context, tk design.Palette) {
 				a.avatarChoiceTile(c, tk, o)
 			}
 		})
-		from := ui.Pose{X: -8, Y: 6, Scale: 0.99, Fade: 1}
-		if style == 1 {
-			from.X = 8
+		// The grid's entrance rides the compositor, not a per-frame spring.
+		// design.Enter invalidates every frame to drive its pose, re-running
+		// the hand-drawn tile builders each frame; in the sketch theme that
+		// doubled the open animation's frame cost. An ElementTransition
+		// animates the compositor's copy of the keyed tiles instead.
+		if !design.Still() {
+			grid.Transition(ui.ElementTransition{
+				Duration: design.Cross.Duration,
+				Ease:     ui.EaseOut,
+				Enter:    &ui.Motion{Y: -8, Opacity: 0},
+			})
 		}
-		design.Enter(c, grid, "avatar-grid", from, design.Settle)
 	})
 }
 
