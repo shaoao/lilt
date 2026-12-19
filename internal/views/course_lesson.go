@@ -1043,7 +1043,8 @@ func (a *App) courseSample(c *ui.Context, tk design.Palette, ink listenInk,
 				a.courseBlocks(c, tk, ink, b.Child, a.courseSlug, key+":in")
 			})
 			if len(b.Child) == 0 {
-				text(c, "这一段在原站上没有可读的答案内容。", design.SizeCaption, 400, tk.Faint)
+				text(c, "这一课来自旧缓存，答案正在联网补齐；稍后重新打开即可看到。",
+					design.SizeCaption, 400, tk.Faint)
 			}
 		} else {
 			text(c, "先自己想一想，再展开对照答案。", design.SizeMicro, 400, tk.Faint)

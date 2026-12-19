@@ -213,6 +213,9 @@ var (
 	courseMu        sync.Mutex
 	courseCat       *CourseCatalog
 	courseLessonMap = map[string]courseEntry{}
+	// courseRefreshed remembers which older lessons this run already asked
+	// the site about, so one miss does not turn into a stream of requests.
+	courseRefreshed = map[string]bool{}
 )
 
 const (
@@ -289,8 +292,14 @@ func FetchCourseLesson(ctx context.Context, slug string) (CourseLesson, error) {
 		return e.l, nil
 	}
 	courseMu.Unlock()
-	if l, ok := loadCourseLessonDisk(slug); ok {
+	if l, schema, ok := loadCourseLessonDisk(slug); ok {
 		storeCourseLesson(slug, l)
+		// A lesson served from an older cache still lacks the answer text
+		// the newer parser reads. Fetch it once in the background; the next
+		// open gets the full copy without delaying this one.
+		if schema != courseSchema {
+			go refreshCourseLesson(slug)
+		}
 		return l, nil
 	}
 	pageURL := siteURL + "/zh/english/lessons/" + slug
@@ -1265,8 +1274,56 @@ func courseLessonPath(slug string) string {
 	return courseCachePath("lessons-"+courseSchema, slug+".json")
 }
 
-func loadCourseLessonDisk(slug string) (CourseLesson, bool) {
+func loadCourseLessonDisk(slug string) (CourseLesson, string, bool) {
 	path := courseLessonPath(slug)
+	if path == "" {
+		return CourseLesson{}, "", false
+	}
+	if l, ok := readCourseLessonFile(path); ok {
+		return l, courseSchema, true
+	}
+	// A parser change bumps the schema, but an older copy still holds a
+	// whole lesson. Serve it rather than fail: the answer text a newer
+	// parser reads is better, yet a readable lesson is better than none.
+	for _, schema := range []string{"v4", "v3"} {
+		if l, ok := readCourseLessonFile(courseCachePath("lessons-"+schema, slug+".json")); ok {
+			return l, schema, true
+		}
+	}
+	return CourseLesson{}, "", false
+}
+
+// refreshCourseLesson upgrades one older cached lesson in the background.
+// Each lesson is tried once per run, so a site that asks for a human check
+// is not hammered.
+func refreshCourseLesson(slug string) {
+	courseMu.Lock()
+	if courseRefreshed == nil {
+		courseRefreshed = map[string]bool{}
+	}
+	if courseRefreshed[slug] {
+		courseMu.Unlock()
+		return
+	}
+	courseRefreshed[slug] = true
+	courseMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	body, err := fetchBytesReferer(ctx, siteURL+"/zh/english/lessons/"+slug,
+		siteURL+"/zh/english/lessons", nil)
+	if err != nil {
+		return
+	}
+	l, err := ParseCourseLesson(slug, body)
+	if err != nil || len(l.Steps) == 0 {
+		return
+	}
+	storeCourseLesson(slug, l)
+	saveCourseLessonDisk(slug, l)
+}
+
+func readCourseLessonFile(path string) (CourseLesson, bool) {
 	if path == "" {
 		return CourseLesson{}, false
 	}
