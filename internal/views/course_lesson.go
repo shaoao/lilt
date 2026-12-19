@@ -569,6 +569,10 @@ func (a *App) courseDialogueTools(c *ui.Context, tk design.Palette, ink listenIn
 		ic = lucide.Pause()
 	case a.courseAudioKey == key && a.courseAudioPlayer != nil:
 		label = "继续"
+		if p := a.courseAudioPlayer; p.Duration() > 0 &&
+			p.Position() >= p.Duration()-80*time.Millisecond {
+			label = "重听"
+		}
 	}
 	ui.Row(c).AlignItems(ui.Center).Gap(10).PaddingTop(2).Children(func() {
 		play := tap(c).Key("courseplay:" + key).Height(34).PaddingX(16).Radius(10).
