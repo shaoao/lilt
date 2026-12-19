@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="144" height="144" role="img" aria-label="Doodle course book">
+  <defs>
+    <clipPath id="coursedoodle1">
+      <rect width="160" height="160" rx="0"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#coursedoodle1)" stroke-linecap="round" stroke-linejoin="round">
+    <rect width="160" height="160" fill="#dcefe0"/>
+    <g fill="none" stroke="#19161c" stroke-width="2.4">
+      <path d="M37 104q-3 14 2 22M123 104q3 14-2 22"/>
+      <path d="M30 125q50-8 100 0l-4 8q-46-7-92 0Z" fill="#fffdf5"/>
+      <path d="M34 108q46-8 92 0l1 14q-47-7-94 0Z" fill="#fffdf5"/>
+      <path d="M38 92q42-8 84 0l1 14q-43-7-86 0Z" fill="#fffdf5"/>
+      <path d="M48 95q28-5 56 0" stroke="#14888a" stroke-width="3"/>
+      <path d="M48 102q28-5 56 0" stroke="#19161c" stroke-width="1.8"/>
+    </g>
+    <g fill="none" stroke="#19161c" stroke-width="2.4">
+      <path d="M60 78 80 68l20 10-20 10Z" fill="#14888a"/>
+      <path d="M68 83v11q12 7 24 0V83" fill="#fffdf5"/>
+      <path d="M100 80v15" stroke="#19161c" stroke-width="2"/>
+      <circle cx="100" cy="97" r="3.2" fill="#f65034" stroke="#19161c" stroke-width="1.6"/>
+    </g>
+    <g fill="none" stroke="#14888a" stroke-width="2.2">
+      <path d="M124 45q6 8 14 9-8 2-14 10-1-8-9-11 6-2 9-8Z" fill="#14888a" fill-opacity="0.18"/>
+    </g>
+    <g fill="none" stroke="#19161c" stroke-width="2">
+      <path d="M31 46q7-7 15-2M28 58h10M121 63q4-6 10-4"/>
+    </g>
+  </g>
+</svg>

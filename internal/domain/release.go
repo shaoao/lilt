@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.87"
+const Version = "0.1.88"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,16 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.88",
+		Date:    "2026-12-19",
+		Changes: []Change{
+			{"新功能", "切换器新增「课程」：A1 到 C1 共 180 课的系统语法课，按级别与单元整理，支持搜索、级别筛选，并标出复习与测试课。"},
+			{"新功能", "单课页面按 Lilt 的排版重做：步骤导览、语法表格、对话气泡、词卡与练习分区呈现；英文单词沿用阅读页的点按查词，词卡保留简约音标与发音。"},
+			{"新功能", "课文可以整段朗读，也能逐句点小喇叭；同一个按钮在听、暂停与继续之间切换，重听从当前句开始。"},
+			{"优化", "课程目录内置快照，打开即显示；单课解析结果按版本缓存在本地，站点人机验证的会话也会保留，下一次不用重新验证。"},
+		},
+	},
 	{
 		Version: "0.1.87",
 		Date:    "2026-12-18",

@@ -588,6 +588,10 @@ func (a *App) clickHit(c *ui.Context, tk design.Palette, hit domain.Hit, key str
 			if a.readView != 1 || !a.readLessonLoaded {
 				return e
 			}
+		case ScreenCourse:
+			if a.courseView != 1 || !a.courseLessonLoaded {
+				return e
+			}
 		default:
 			return e
 		}
@@ -670,6 +674,10 @@ func (a *App) hoverHit(c *ui.Context, tk design.Palette, hit domain.Hit, key str
 			if a.readView != 1 || !a.readLessonLoaded {
 				return e
 			}
+		case ScreenCourse:
+			if a.courseView != 1 || !a.courseLessonLoaded {
+				return e
+			}
 		default:
 			return e
 		}
@@ -722,7 +730,8 @@ func (a *App) lookupLayer(c *ui.Context, tk design.Palette) {
 			return
 		}
 		if a.sess == nil && !a.dictAll && !a.findOpen && a.screen != ScreenListening &&
-			!(a.screen == ScreenReading && a.readView == 1) {
+			!(a.screen == ScreenReading && a.readView == 1) &&
+			!(a.screen == ScreenCourse && a.courseView == 1) {
 			a.lookupOn = false
 			a.hoverKey, a.hoverSaid = "", ""
 			return

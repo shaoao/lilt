@@ -114,6 +114,10 @@ func resetMemory() {
 	transMu.Lock()
 	transCache = map[string]transEntry{}
 	transMu.Unlock()
+	courseMu.Lock()
+	courseCat = nil
+	courseLessonMap = map[string]courseEntry{}
+	courseMu.Unlock()
 	dataMu.Lock()
 	dataCache = map[string]dataEntry{}
 	dataBytes = 0

@@ -54,6 +54,9 @@ const (
 	// ScreenReading is the reading app: graded English passages with
 	// comprehension questions and read-aloud speech.
 	ScreenReading
+	// ScreenCourse is the grammar course: 180 lessons from A1 to C1 with
+	// explanations, pronunciation, dialogues and exercises.
+	ScreenCourse
 )
 
 // Result is what a finished session came to.
@@ -123,6 +126,8 @@ type App struct {
 	typeCtx bool
 	// readCtx is the same idea for 阅读.
 	readCtx bool
+	// courseCtx is the same idea for 课程.
+	courseCtx bool
 
 	// IMEAuto lets a focused text field switch the system keyboard to an
 	// English layout and put the previous source back on the way out. It is
@@ -1021,6 +1026,60 @@ type App struct {
 	readLevelAll map[string]bool
 	readTopic    string
 
+	// 课程: the 180-lesson grammar course. The shelf is a catalogue with a
+	// search and a level filter; one lesson is a stack of steps — grammar,
+	// errors, pronunciation, a dialogue and exercises — parsed by the
+	// speecher package into blocks the page lays out in its own type.
+	courseView          int
+	courseDir           int
+	coursePageKey       int
+	courseCatalog       *speecher.CourseCatalog
+	courseCatalogLoaded bool
+	courseCatalogBusy   bool
+	courseCatalogErr    string
+	courseCatalogCh     chan courseCatalogResult
+	courseLevel         string
+	courseQuery         string
+	courseScroll        ui.ScrollState
+	courseExpanded      map[string]bool
+	courseSlug          string
+	courseLesson        speecher.CourseLesson
+	courseLessonLoaded  bool
+	courseLessonBusy    bool
+	courseLessonErr     string
+	courseLessonCh      chan courseLessonResult
+	courseGen           int
+	courseDetailScroll  ui.ScrollState
+	// courseStepAbs is where each step's section sat last frame, so the step
+	// rail can scroll the page to it; courseTop is the scroll container's
+	// top edge in window coordinates.
+	courseStepAbs map[string]float32
+	courseTop     float32
+	courseJump    string
+	courseJumpTry int
+	courseCurrent int
+	// courseChecked, courseScores and courseReveal are one task's verdicts
+	// and its answer key, keyed by the lesson slug and task number.
+	courseChecked map[string]bool
+	courseScores  map[string][2]int
+	courseReveal  map[string]bool
+	// Inputs, picks and order runs are kept per item: a value lives here
+	// rather than in a widget, so a redraw never loses what was typed.
+	courseInputs map[string]*string
+	coursePicks  map[string]int
+	courseSel    map[string]*string
+	courseOrder  map[string][]int
+	courseRun    uint64
+	// The lesson's audio: one TTS recording at a time, shared by the
+	// dialogue's 听 button and every word or line's speaker.
+	courseAudioKey    string
+	courseAudioText   string
+	courseAudioBusy   bool
+	courseAudioErr    string
+	courseAudioPlayer *audio.Player
+	courseAudioGen    int
+	courseAudioCh     chan courseAudioLoaded
+
 	// 主题筛选面板 (1 在线精听, 2 阅读): the site's subject chips, and the
 	// clock for its entrance. moreAt staggers rows revealed by 加载剩余 N 条.
 	topicOpen   int
@@ -1155,6 +1214,27 @@ type readAudioLoaded struct {
 	prev     string
 }
 
+// courseCatalogResult is the course shelf coming back.
+type courseCatalogResult struct {
+	cat     *speecher.CourseCatalog
+	err     error
+	refresh bool
+}
+
+// courseLessonResult is one course lesson coming back, already parsed.
+type courseLessonResult struct {
+	gen    int
+	lesson speecher.CourseLesson
+	err    error
+}
+
+// courseAudioLoaded is a TTS recording arriving for the course page.
+type courseAudioLoaded struct {
+	gen    int
+	player *audio.Player
+	err    error
+}
+
 // matchHold is how long a finished matching board stays on screen before it
 // is judged.
 const matchHold = 680 * time.Millisecond
@@ -1177,6 +1257,9 @@ func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.S
 		readZHCh:        make(chan readZHResult, 1),
 		readAudioLoadCh: make(chan readAudioLoaded, 1),
 		readPronCh:      make(chan pronEvent, 24),
+		courseCatalogCh: make(chan courseCatalogResult, 4),
+		courseLessonCh:  make(chan courseLessonResult, 1),
+		courseAudioCh:   make(chan courseAudioLoaded, 1),
 		checkAskCh:      make(chan checkAsk, 8),
 		checkCh:         make(chan checkResult, 4),
 		listenSpeed:     1,
@@ -1452,6 +1535,8 @@ func (a *App) chrome(c *ui.Context, tk design.Palette) {
 				a.onlinePage(c, tk)
 			case ScreenReading:
 				a.readingPage(c, tk)
+			case ScreenCourse:
+				a.coursePage(c, tk)
 			}
 		})
 	})
@@ -1527,7 +1612,8 @@ func (a *App) topBar(c *ui.Context, tk design.Palette) {
 	ui.Spacer(c).Grow(1)
 
 	if a.screen != ScreenTyping && a.screen != ScreenListening &&
-		a.screen != ScreenReading && !a.listenCtx && !a.typeCtx && !a.readCtx {
+		a.screen != ScreenReading && a.screen != ScreenCourse &&
+		!a.listenCtx && !a.typeCtx && !a.readCtx && !a.courseCtx {
 		ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(4).Children(func() {
 			a.navItem(c, tk, "学习", ScreenHome, 0)
 			a.navItem(c, tk, "词库", ScreenBooks, 0)
@@ -1578,6 +1664,9 @@ func (a *App) cornerCan() bool {
 	}
 	if a.screen == ScreenReading {
 		return a.readView > 0
+	}
+	if a.screen == ScreenCourse {
+		return a.courseView > 0
 	}
 	return len(a.hist) > 0
 }
@@ -1639,6 +1728,10 @@ func (a *App) cornerButton(c *ui.Context, tk design.Palette) {
 			a.readBack()
 			return
 		}
+		if a.screen == ScreenCourse && a.courseView > 0 {
+			a.courseBack()
+			return
+		}
 		a.back()
 		return
 	}
@@ -1657,7 +1750,7 @@ func (a *App) appSwitcher(c *ui.Context, tk design.Palette) {
 		return
 	}
 	winW, winH := c.Size()
-	const pw, ph = float32(244), float32(214)
+	const pw, ph = float32(244), float32(304)
 	x := min(max(a.appPopAt.X, 12), max(12, winW-pw-12))
 	y := a.appPopAt.Y + a.appPopAt.H + 8
 	if y+ph > winH-12 {
@@ -1676,7 +1769,8 @@ func (a *App) appSwitcher(c *ui.Context, tk design.Palette) {
 			ui.Column(c).FillWidth().Padding(8).Gap(2).Children(func() {
 				text(c, "切换应用", design.SizeMicro, 600, tk.Faint).PaddingX(8).PaddingBottom(4)
 				learnActive := a.screen != ScreenListening && a.screen != ScreenTyping &&
-					a.screen != ScreenReading && !a.listenCtx && !a.typeCtx && !a.readCtx
+					a.screen != ScreenReading && a.screen != ScreenCourse &&
+					!a.listenCtx && !a.typeCtx && !a.readCtx && !a.courseCtx
 				a.appRow(c, tk, "learn", "学习", "Lilt 的单词与复习",
 					appIcon("learn"), learnActive, func() {
 						a.appPop = false
@@ -1729,6 +1823,18 @@ func (a *App) appSwitcher(c *ui.Context, tk design.Palette) {
 						}
 						a.leaveListening(ScreenReading)
 						a.goTo(ScreenReading)
+					})
+				a.appRow(c, tk, "course", "课程", "系统语法课 · A1–C1 · 180 课",
+					appIcon("course"), a.screen == ScreenCourse, func() {
+						a.appPop = false
+						if a.screen == ScreenCourse {
+							if a.courseView != 0 {
+								a.courseBack()
+							}
+							return
+						}
+						a.leaveListening(ScreenCourse)
+						a.goTo(ScreenCourse)
 					})
 			})
 		})
@@ -1873,26 +1979,36 @@ func (a *App) openShared(s Screen) {
 	fromListening := a.screen == ScreenListening
 	fromTyping := a.screen == ScreenTyping
 	fromReading := a.screen == ScreenReading
+	fromCourse := a.screen == ScreenCourse
 	fromShared := a.screen == ScreenProfile || a.screen == ScreenSettings
 	switch {
 	case fromListening:
 		a.listenCtx = true
 		a.typeCtx = false
 		a.readCtx = false
+		a.courseCtx = false
 	case fromTyping:
 		a.listenCtx = false
 		a.typeCtx = true
 		a.readCtx = false
+		a.courseCtx = false
 	case fromReading:
 		a.listenCtx = false
 		a.typeCtx = false
 		a.readCtx = true
+		a.courseCtx = false
+	case fromCourse:
+		a.listenCtx = false
+		a.typeCtx = false
+		a.readCtx = false
+		a.courseCtx = true
 	case fromShared:
 		// Keep whichever app the shared page already belongs to.
 	default:
 		a.listenCtx = false
 		a.typeCtx = false
 		a.readCtx = false
+		a.courseCtx = false
 	}
 	a.goTo(s)
 }
@@ -1994,12 +2110,14 @@ func (a *App) tabTo(s Screen) {
 	}
 	a.leaveListening(s)
 	a.leaveReading(s)
+	a.leaveCourse(s)
 	a.screen = s
 	a.hist = nil
 	a.navDir = 0
 	a.listenCtx = false
 	a.typeCtx = false
 	a.readCtx = false
+	a.courseCtx = false
 	a.releasePage()
 }
 
@@ -2011,6 +2129,7 @@ func (a *App) goTo(s Screen) {
 	}
 	a.leaveListening(s)
 	a.leaveReading(s)
+	a.leaveCourse(s)
 	a.lookupOn = false
 	a.resetDeck()
 	a.hist = append(a.hist, a.screen)
@@ -2023,12 +2142,17 @@ func (a *App) goTo(s Screen) {
 		a.listenCtx = false
 		a.typeCtx = false
 		a.readCtx = false
+		a.courseCtx = false
 	}
 	if s == ScreenReading {
 		a.readView = 0
 		a.readDir = 1
 	}
 	a.releasePage()
+	if s == ScreenCourse {
+		a.courseView = 0
+		a.courseDir = 1
+	}
 	if s == ScreenTyping && a.typingView == 1 {
 		// Returning to a round in progress must put the keyboard back in the
 		// word: the settings page took the focus away, and a typing page that
@@ -2041,6 +2165,7 @@ func (a *App) goTo(s Screen) {
 		a.listenCtx = false
 		a.typeCtx = false
 		a.readCtx = false
+		a.courseCtx = false
 	}
 }
 
@@ -2051,6 +2176,7 @@ func (a *App) back() {
 	}
 	a.leaveListening(a.hist[len(a.hist)-1])
 	a.leaveReading(a.hist[len(a.hist)-1])
+	a.leaveCourse(a.hist[len(a.hist)-1])
 	a.lookupOn = false
 	a.resetDeck()
 	a.screen = a.hist[len(a.hist)-1]
@@ -2060,6 +2186,7 @@ func (a *App) back() {
 		a.listenCtx = false
 		a.typeCtx = false
 		a.readCtx = false
+		a.courseCtx = false
 	}
 	a.releasePage()
 	if a.screen == ScreenTyping && a.typingView == 1 {
@@ -2075,14 +2202,16 @@ func (a *App) leaveToLearning() {
 	a.typeCtx = false
 	a.listenCtx = false
 	a.readCtx = false
+	a.courseCtx = false
 	for len(a.hist) > 0 {
 		s := a.hist[len(a.hist)-1]
 		a.hist = a.hist[:len(a.hist)-1]
-		if s == ScreenTyping || s == ScreenListening || s == ScreenReading {
+		if s == ScreenTyping || s == ScreenListening || s == ScreenReading || s == ScreenCourse {
 			continue
 		}
 		a.leaveListening(s)
 		a.leaveReading(s)
+		a.leaveCourse(s)
 		a.screen = s
 		a.navDir = -1
 		a.resetDeck()
@@ -2098,12 +2227,14 @@ func (a *App) leaveToLearning() {
 func (a *App) goHome() {
 	a.leaveListening(ScreenHome)
 	a.leaveReading(ScreenHome)
+	a.leaveCourse(ScreenHome)
 	a.screen = ScreenHome
 	a.hist = nil
 	a.navDir = 0
 	a.listenCtx = false
 	a.typeCtx = false
 	a.readCtx = false
+	a.courseCtx = false
 	a.resetDeck()
 	a.releasePage()
 }
@@ -2121,6 +2252,9 @@ func screenName(s Screen) string {
 	if s == ScreenReading {
 		return "reading"
 	}
+	if s == ScreenCourse {
+		return "course"
+	}
 	return "study"
 }
 
@@ -2136,9 +2270,13 @@ func (a *App) restoreLastScreen() {
 		a.screen = ScreenTyping
 		a.typingView = 0
 	}
-	if a.Prog.Settings.LastScreen == "reading" {
+	switch a.Prog.Settings.LastScreen {
+	case "reading":
 		a.screen = ScreenReading
 		a.readView = 0
+	case "course":
+		a.screen = ScreenCourse
+		a.courseView = 0
 	}
 }
 
@@ -2453,6 +2591,20 @@ func (a *App) DebugShow(name string) {
 		a.Prog.Settings.ListenFollow = true
 		a.readAudioDur = 60 * time.Second
 		a.readAudioPos = 24 * time.Second
+	case "course":
+		a.screen = ScreenCourse
+		a.courseView = 0
+		a.ensureCourseCatalog()
+	case "course-all":
+		a.screen = ScreenCourse
+		a.courseView = 0
+		a.courseLevel = ""
+		a.ensureCourseCatalog()
+	case "course-lesson":
+		a.screen = ScreenCourse
+		a.courseView = 0
+		a.ensureCourseCatalog()
+		a.debugOpenCourse("a1-01")
 	case "typing":
 		a.screen = ScreenTyping
 		a.typingView = 0
