@@ -340,14 +340,58 @@ type DayStat struct {
 	XP      int `json:"xp"`
 	// The rest of a day's work, kept so a weekly report can read every part
 	// of the app a day at a time. Older records leave them zero.
-	Lessons       int     `json:"lessons,omitempty"`
-	TypingRuns    int     `json:"typing_runs,omitempty"`
-	TypingChars   int     `json:"typing_chars,omitempty"`
-	TypingSeconds float64 `json:"typing_seconds,omitempty"`
-	StudySeconds  int64   `json:"study_seconds,omitempty"`
-	ListenSeconds int64   `json:"listen_seconds,omitempty"`
-	Lookups       int     `json:"lookups,omitempty"`
+	Lessons        int     `json:"lessons,omitempty"`
+	TypingRuns     int     `json:"typing_runs,omitempty"`
+	TypingChars    int     `json:"typing_chars,omitempty"`
+	TypingSeconds  float64 `json:"typing_seconds,omitempty"`
+	StudySeconds   int64   `json:"study_seconds,omitempty"`
+	ListenSeconds  int64   `json:"listen_seconds,omitempty"`
+	ReadingSeconds int64   `json:"reading_seconds,omitempty"`
+	CourseSeconds  int64   `json:"course_seconds,omitempty"`
+	Lookups        int     `json:"lookups,omitempty"`
 }
+
+// CourseRecord is where one course lesson was left and what has been
+// finished in it. It is small on purpose: a step key, its place in the
+// lesson, the page's scroll offset, and the keys of the steps already done.
+// A lesson is a page, so the record is one line in the file.
+type CourseRecord struct {
+	Step     string   `json:"step,omitempty"`
+	Index    int      `json:"index,omitempty"`
+	Title    string   `json:"title,omitempty"`
+	Offset   float32  `json:"offset,omitempty"`
+	Total    int      `json:"total,omitempty"`
+	Done     []string `json:"done,omitempty"`
+	Complete bool     `json:"complete,omitempty"`
+	At       int64    `json:"at,omitempty"`
+}
+
+// ReadingRecord is where one passage was left, as a fraction of its scroll,
+// and when it was last read. A fraction survives a different window width;
+// an absolute offset does not.
+type ReadingRecord struct {
+	Ratio float32 `json:"ratio,omitempty"`
+	At    int64   `json:"at,omitempty"`
+}
+
+// StudyAppTime is one app's share of the learning clock: its whole time and
+// the part of it that belongs to the week being reported. The five apps are
+// kept apart so a weekly report can say where the hours went, while the
+// profile still shows one total.
+type StudyAppTime struct {
+	Key   string
+	Total int64
+	Week  int64
+}
+
+// The keys of the five apps the switcher holds.
+const (
+	StudyLearn  = "learn"
+	StudyListen = "listen"
+	StudyTyping = "typing"
+	StudyRead   = "reading"
+	StudyCourse = "course"
+)
 
 // LessonRecord is what a learner made of one lesson.
 type LessonRecord struct {
@@ -388,7 +432,19 @@ type Progress struct {
 	// review and should not be mistaken for one.
 	TypingSeconds int64        `json:"typing_seconds,omitempty"`
 	Typing        TypingRecord `json:"typing,omitempty"`
-	Settings      Settings     `json:"settings"`
+	// ReadingSeconds and CourseSeconds are the reading and course apps'
+	// share of the learning clock. Each app keeps its own source so the
+	// profile can show five lines and a week can say where the time went.
+	ReadingSeconds int64 `json:"reading_seconds,omitempty"`
+	CourseSeconds  int64 `json:"course_seconds,omitempty"`
+	// Courses is where each lesson was left, and Readings is how far each
+	// passage was read. LastCourse and LastReading name the one the shelf
+	// offers as 继续, so opening Lilt again lands on the work in progress.
+	Courses     map[string]CourseRecord  `json:"courses,omitempty"`
+	Readings    map[string]ReadingRecord `json:"readings,omitempty"`
+	LastCourse  string                   `json:"last_course,omitempty"`
+	LastReading string                   `json:"last_reading,omitempty"`
+	Settings    Settings                 `json:"settings"`
 
 	// dirty marks changes not yet written, so the app can save on a timer
 	// rather than on every keystroke of a lesson.
@@ -426,6 +482,8 @@ func NewProgress(now time.Time) *Progress {
 		Cards:    map[string]Card{},
 		Lessons:  map[string]LessonRecord{},
 		Days:     map[string]DayStat{},
+		Courses:  map[string]CourseRecord{},
+		Readings: map[string]ReadingRecord{},
 		Settings: DefaultSettings(),
 	}
 }
@@ -876,16 +934,124 @@ func (p *Progress) AddListenStudy(d time.Duration) {
 	p.Days[day] = st
 }
 
-// StudyMinutes is the whole time spent learning, in minutes: lessons and
-// listening together, because both are time with the language.
-func (p *Progress) StudyMinutes() int {
-	return int((p.StudySeconds + p.ListenSeconds) / 60)
+// AddReadingStudy banks time a passage was actually being read: the page
+// open, the window in front, and the reader still moving through it. Like
+// listening, it is its own source rather than part of AddStudy.
+func (p *Progress) AddReadingStudy(d time.Duration) {
+	secs := int64(d.Seconds())
+	if secs <= 0 {
+		return
+	}
+	banked := min(secs, 3*60*60)
+	p.ReadingSeconds += banked
+	day := DayKey(time.Now())
+	st := p.Days[day]
+	st.ReadingSeconds += banked
+	p.Days[day] = st
 }
 
-// LearnMinutes and ListenMinutes keep the two sources readable without
-// putting the split on screen.
-func (p *Progress) LearnMinutes() int  { return int(p.StudySeconds / 60) }
-func (p *Progress) ListenMinutes() int { return int(p.ListenSeconds / 60) }
+// AddCourseStudy banks time a course lesson was being read or answered.
+func (p *Progress) AddCourseStudy(d time.Duration) {
+	secs := int64(d.Seconds())
+	if secs <= 0 {
+		return
+	}
+	banked := min(secs, 3*60*60)
+	p.CourseSeconds += banked
+	day := DayKey(time.Now())
+	st := p.Days[day]
+	st.CourseSeconds += banked
+	p.Days[day] = st
+}
+
+// TotalStudySeconds is every app's time together: the profile's one total.
+func (p *Progress) TotalStudySeconds() int64 {
+	return p.StudySeconds + p.ListenSeconds + p.TypingSeconds + p.ReadingSeconds + p.CourseSeconds
+}
+
+// StudyMinutes is the whole time spent learning, in minutes: all five apps
+// together, because each of them is time with the language.
+func (p *Progress) StudyMinutes() int {
+	return int(p.TotalStudySeconds() / 60)
+}
+
+// LearnMinutes, ListenMinutes, ReadingMinutes and CourseMinutes keep each
+// source readable without putting the split on the profile's first card.
+func (p *Progress) LearnMinutes() int   { return int(p.StudySeconds / 60) }
+func (p *Progress) ListenMinutes() int  { return int(p.ListenSeconds / 60) }
+func (p *Progress) ReadingMinutes() int { return int(p.ReadingSeconds / 60) }
+func (p *Progress) CourseMinutes() int  { return int(p.CourseSeconds / 60) }
+
+// StudyAppTimes is the five apps' totals and their shares of the week
+// holding now, in switcher order. A weekly report reads the week part; the
+// profile reads both.
+func (p *Progress) StudyAppTimes(now time.Time) []StudyAppTime {
+	apps := []StudyAppTime{
+		{Key: StudyLearn, Total: p.StudySeconds},
+		{Key: StudyListen, Total: p.ListenSeconds},
+		{Key: StudyTyping, Total: p.TypingSeconds},
+		{Key: StudyRead, Total: p.ReadingSeconds},
+		{Key: StudyCourse, Total: p.CourseSeconds},
+	}
+	monday := WeekMonday(now)
+	for i := 0; i < 7; i++ {
+		st := p.Days[DayKey(monday.AddDate(0, 0, i))]
+		apps[0].Week += st.StudySeconds
+		apps[1].Week += st.ListenSeconds
+		apps[2].Week += int64(st.TypingSeconds)
+		apps[3].Week += st.ReadingSeconds
+		apps[4].Week += st.CourseSeconds
+	}
+	return apps
+}
+
+// CourseRecordOf is where a lesson was left. An unknown lesson reads as a
+// clean record rather than as a miss, so a page can ask without a check.
+func (p *Progress) CourseRecordOf(slug string) CourseRecord {
+	if p.Courses == nil {
+		return CourseRecord{}
+	}
+	return p.Courses[slug]
+}
+
+// PutCourseRecord keeps a lesson's place and its finished steps, and marks
+// it as the lesson the course shelf offers to continue.
+func (p *Progress) PutCourseRecord(slug string, r CourseRecord, now time.Time) {
+	if slug == "" {
+		return
+	}
+	if p.Courses == nil {
+		p.Courses = map[string]CourseRecord{}
+	}
+	r.At = now.Unix()
+	p.Courses[slug] = r
+	p.LastCourse = slug
+	p.touch()
+}
+
+// ReadingRecordOf is how far a passage was read, as a fraction.
+func (p *Progress) ReadingRecordOf(slug string) ReadingRecord {
+	if p.Readings == nil {
+		return ReadingRecord{}
+	}
+	return p.Readings[slug]
+}
+
+// PutReadingRecord keeps a passage's place and makes it the one the reading
+// shelf offers to continue.
+func (p *Progress) PutReadingRecord(slug string, r ReadingRecord, now time.Time) {
+	if slug == "" {
+		return
+	}
+	if p.Readings == nil {
+		p.Readings = map[string]ReadingRecord{}
+	}
+	r.Ratio = min(1, max(0, r.Ratio))
+	r.At = now.Unix()
+	p.Readings[slug] = r
+	p.LastReading = slug
+	p.touch()
+}
 
 // TotalReviews is every answer ever given: a lesson asks a word several
 // ways, so this counts answers rather than words.
@@ -969,6 +1135,12 @@ func Load(path string, now time.Time) (*Progress, error) {
 				if b.Days == nil {
 					b.Days = map[string]DayStat{}
 				}
+				if b.Courses == nil {
+					b.Courses = map[string]CourseRecord{}
+				}
+				if b.Readings == nil {
+					b.Readings = map[string]ReadingRecord{}
+				}
 				b.Settings.fillDefaults()
 				if b.Version == 0 {
 					b.Version = 1
@@ -986,6 +1158,12 @@ func Load(path string, now time.Time) (*Progress, error) {
 	}
 	if p.Days == nil {
 		p.Days = map[string]DayStat{}
+	}
+	if p.Courses == nil {
+		p.Courses = map[string]CourseRecord{}
+	}
+	if p.Readings == nil {
+		p.Readings = map[string]ReadingRecord{}
 	}
 	p.Settings.fillDefaults()
 	if p.Version == 0 {

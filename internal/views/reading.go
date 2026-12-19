@@ -284,6 +284,17 @@ func (a *App) openReadingArticle(idx int) {
 	a.readPronDiscard()
 	a.readSpeedOpen = false
 	a.readDetailScroll.Y = 0
+	// The passage's recorded place, applied once the body has a height.
+	rec := a.Prog.ReadingRecordOf(l.Slug)
+	a.readResumeRatio = rec.Ratio
+	a.readResumeTry = 0
+	a.readResumeDone = rec.Ratio < 0.01
+	a.readSavedRatio = rec.Ratio
+	if a.Prog.LastReading != l.Slug || rec.At == 0 {
+		a.Prog.PutReadingRecord(l.Slug, rec, time.Now())
+	}
+	a.beginLiveClock(liveReading)
+	a.save()
 	a.readGen++
 	gen := a.readGen
 	go func() {
@@ -296,6 +307,10 @@ func (a *App) openReadingArticle(idx int) {
 
 // readBack walks the reading stack back one page.
 func (a *App) readBack() {
+	if a.readLessonLoaded {
+		a.readStoreSpot(time.Now())
+	}
+	a.endLiveClock()
 	a.readStopAudio()
 	a.readPronDiscard()
 	a.readSpeedOpen = false
@@ -304,23 +319,89 @@ func (a *App) readBack() {
 	a.readView = 0
 	a.readDir = -1
 	a.readPageKey++
+	a.save()
 }
 
 // leaveReading stops the reading players when the learner leaves the app
-// for another Lilt page or another app.
+// for another Lilt page or another app, and keeps the passage's place.
 func (a *App) leaveReading(next Screen) {
 	if a.screen != ScreenReading || next == ScreenReading {
 		return
 	}
+	if a.readLessonLoaded {
+		a.readStoreSpot(time.Now())
+	}
+	a.endLiveClock()
 	a.readStopAudio()
 	a.readPronDiscard()
 	a.readGen++
 	a.readLessonBusy = false
+	a.save()
+}
+
+// readStoreSpot writes how far the passage has been read, as a fraction of
+// its scroll. It returns whether the record changed.
+func (a *App) readStoreSpot(now time.Time) bool {
+	if a.readSlug == "" || !a.readLessonLoaded || a.readDetailScroll.MaxY <= 0 {
+		return false
+	}
+	ratio := a.readDetailScroll.Y / a.readDetailScroll.MaxY
+	ratio = min(1, max(0, ratio))
+	if rec := a.Prog.ReadingRecordOf(a.readSlug); rec.At > 0 && absf(rec.Ratio-ratio) < 0.01 {
+		return false
+	}
+	a.Prog.PutReadingRecord(a.readSlug, domain.ReadingRecord{Ratio: ratio}, now)
+	a.readSavedRatio = ratio
+	return true
+}
+
+// readApplyResume scrolls the article to its recorded fraction once the
+// body has a height. A couple of frames are spent waiting, because the
+// first frame that draws the passage does not know how tall it is.
+func (a *App) readApplyResume(c *ui.Context) {
+	if a.readResumeDone || a.readResumeRatio <= 0.001 {
+		a.readResumeDone = true
+		return
+	}
+	if a.readDetailScroll.MaxY <= 0 {
+		a.readResumeTry++
+		if a.readResumeTry < 40 {
+			c.After(50 * time.Millisecond)
+		}
+		return
+	}
+	a.readDetailScroll.ScrollTo(0, a.readResumeRatio*a.readDetailScroll.MaxY, design.Settle)
+	a.readResumeTry++
+	if a.readResumeTry >= 2 {
+		a.readResumeDone = true
+	} else {
+		c.After(50 * time.Millisecond)
+	}
+}
+
+// readNoteProgress keeps the study clock and the passage's place while the
+// article is on screen.
+func (a *App) readNoteProgress(c *ui.Context) {
+	now := time.Now()
+	moving := a.scrollMoved(a.readDetailScroll.Y) || a.readAudioPlaying()
+	a.liveClock(c, liveReading, moving)
+	if a.readSaveAt.IsZero() || now.After(a.readSaveAt) {
+		if a.readStoreSpot(now) {
+			a.saveSoon(c)
+		}
+		a.readSaveAt = now.Add(1500 * time.Millisecond)
+	}
+}
+
+// readAudioPlaying reports whether the passage's recording is moving.
+func (a *App) readAudioPlaying() bool {
+	return a.readAudioPlayer != nil && a.readAudioPlayer.Playing()
 }
 
 // readToggleAudio is the article's natural recording. Pressing play fetches
 // it once (cached by slug and accent) and starts; pressing again pauses.
 func (a *App) readToggleAudio(c *ui.Context) {
+	a.touchLiveClock()
 	if a.readAudioBusy {
 		return
 	}
@@ -550,6 +631,8 @@ func (a *App) readShelfPage(c *ui.Context, tk design.Palette) {
 				a.topicFilterButton(c, tk, ink, 2, a.readTopic)
 			})
 
+			a.readResumeHero(c, tk, ink)
+
 			switch {
 			case a.readCatalogBusy && len(a.readCatalog) == 0:
 				a.loadingPanel(c, tk, ink, "正在获取阅读目录…",
@@ -588,6 +671,84 @@ func (a *App) readShelfPage(c *ui.Context, tk design.Palette) {
 	}
 }
 
+// readResumeHero is the shelf's first card when a passage is in progress:
+// the passage, how much of it was read, and one press to go back to it.
+func (a *App) readResumeHero(c *ui.Context, tk design.Palette, ink listenInk) {
+	if !a.readCatalogLoaded {
+		return
+	}
+	slug := a.Prog.LastReading
+	if slug == "" {
+		return
+	}
+	idx := -1
+	for i, l := range a.readCatalog {
+		if l.Slug == slug {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	l := a.readCatalog[idx]
+	rec := a.Prog.ReadingRecordOf(slug)
+	if rec.At == 0 && rec.Ratio <= 0.001 {
+		return
+	}
+	lvInk := levelInk(tk, l.Level)
+	pct := int(min(1, max(0, rec.Ratio))*100 + 0.5)
+	done := rec.Ratio >= 0.98
+	box := card(c, tk).FillWidth().Padding(14).Gap(12).Row().AlignItems(ui.Center)
+	if !tk.Sketch {
+		box.Background(ink.tint)
+	}
+	box.Children(func() {
+		ui.Box(c).Width(38).Height(38).Radius(11).Center().Shrink(0).
+			Background(pick(tk.Surface, lvInk.tint, !tk.Sketch)).Children(func() {
+			if done {
+				ui.Icon(c, lucide.Check()).FontSize(17).TextColor(tk.Success)
+			} else {
+				text(c, strings.ToUpper(l.Level), 11, 700, lvInk.text(tk))
+			}
+		})
+		ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+				text(c, "继续上次阅读", design.SizeMicro, 650, ink.text(tk)).LetterSpacing(0.3)
+				if done {
+					chip(c, tk, "已读完", lucide.Check(), tk.Success, tk.SuccessTint)
+				} else {
+					chip(c, tk, "已读 "+itoa(pct)+"%", nil, ink.text(tk), ink.tint)
+				}
+			})
+			text(c, l.Title, design.SizeBody, 650, tk.Text).MaxLines(1).Ellipsis("…")
+			meta := itoa(l.Words) + " 词 · " + itoa(l.Questions) + " 题 · 约 " +
+				itoa(max(1, (l.Words+129)/130)) + " 分钟"
+			text(c, meta, design.SizeMicro, 400, tk.Muted).MaxLines(1).Ellipsis("…")
+			bar(c, tk, rec.Ratio, "read-hero:"+slug)
+		})
+		resume := tap(c).Key("read-resume:" + slug).Height(34).PaddingX(16).Radius(10).
+			Row().AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer).
+			Background(ink.text(tk))
+		pressPose(resume)
+		resume.Label("继续阅读")
+		resume.Children(func() {
+			fg := ui.RGB(255, 255, 255)
+			if tk.Dark {
+				fg = ink.deep
+			}
+			text(c, pickTernary("继续阅读", "再看一遍", done), design.SizeCaption, 650, fg)
+			ui.Icon(c, lucide.ArrowRight()).FontSize(12).TextColor(fg)
+		})
+		if resume.Clicked() {
+			a.openReadingArticle(idx)
+			c.Invalidate()
+		}
+	})
+}
+
+// readShelfList narrows the catalogue by level, subject and query, then
+// draws it as one list or as a group per level.
 func (a *App) readShelfList(c *ui.Context, tk design.Palette, ink listenInk) {
 	q := strings.ToLower(strings.TrimSpace(a.readQuery))
 	topic := a.readTopic
@@ -725,11 +886,15 @@ func (a *App) readLevelSection(c *ui.Context, tk design.Palette, level string, i
 // readRows lays out a run of passage rows. Both the single-level list and
 // each 全部 group use it, so a passage looks the same wherever it appears.
 func (a *App) readRows(c *ui.Context, tk design.Palette, idxs []int, run uint64) {
+	ink := readColors(tk)
 	list := card(c, tk).FillWidth().Padding(6).Gap(1)
 	list.Children(func() {
 		for n, idx := range idxs {
 			idx := idx
 			l := a.readCatalog[idx]
+			rec := a.Prog.ReadingRecordOf(l.Slug)
+			last := rec.At > 0 && a.Prog.LastReading == l.Slug
+			readDone := rec.Ratio >= 0.98
 			row := ui.ButtonBase(c).Key("read:" + l.Slug).FillWidth().Height(88).
 				PaddingX(12).Radius(10).Row().AlignItems(ui.Center).Gap(12).
 				Cursor(ui.CursorPointer)
@@ -759,7 +924,16 @@ func (a *App) readRows(c *ui.Context, tk design.Palette, idxs []int, run uint64)
 					meta := itoa(l.Words) + " 词 · " + itoa(l.Questions) + " 题 · 约 " +
 						itoa(max(1, (l.Words+129)/130)) + " 分钟"
 					text(c, meta, design.SizeMicro, 400, tk.Faint)
+					if rec.Ratio > 0.02 && !readDone {
+						bar(c, tk, rec.Ratio, "read-row:"+l.Slug)
+					}
 				})
+				if readDone {
+					chip(c, tk, "已读完", lucide.Check(), tk.Success, tk.SuccessTint)
+				} else if last && rec.Ratio > 0.01 {
+					chip(c, tk, "继续 "+itoa(int(rec.Ratio*100+0.5))+"%", lucide.Play(),
+						ink.text(tk), ink.tint)
+				}
 				if cur {
 					ui.Icon(c, lucide.Check()).FontSize(16).TextColor(tk.Text)
 				} else {
@@ -872,6 +1046,12 @@ func (a *App) readArticlePage(c *ui.Context, tk design.Palette) {
 			a.readNextCard(c, tk, ink)
 		})
 	})
+	a.readApplyResume(c)
+	if a.readResumeDone {
+		a.readNoteProgress(c)
+	} else {
+		a.liveClock(c, liveReading, false)
+	}
 	if a.readSpeedOpen {
 		a.readSpeedMenu(c, tk, ink)
 	}
@@ -1591,6 +1771,7 @@ func (a *App) readQuiz(c *ui.Context, tk design.Palette, ink listenInk) {
 								}
 							}
 							a.readAnswers[qi] = ci
+							a.touchLiveClock()
 							c.Invalidate()
 						}
 					}
@@ -1634,6 +1815,7 @@ func (a *App) readQuiz(c *ui.Context, tk design.Palette, ink listenInk) {
 				if clicked && answered == len(qs) {
 					a.readChecked = true
 					a.readCheckedAt = time.Now()
+					a.touchLiveClock()
 					c.Invalidate()
 				}
 			}

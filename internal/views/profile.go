@@ -27,6 +27,7 @@ func (a *App) profile(c *ui.Context, tk design.Palette) {
 			a.identityCard(c, tk)
 			a.todayCard(c, tk, now)
 			a.weekCard(c, tk, now)
+			a.studyTimeCard(c, tk, now)
 			a.badges(c, tk, now)
 		})
 	})
@@ -109,9 +110,90 @@ func (a *App) identityCard(c *ui.Context, tk design.Palette) {
 	})
 }
 
-// restoreRow is the one quiet way back for a broken flame: how many days
-// went out, and how many full sittings bring them back. It is one line of
-// text, not a second dashboard.
+// studyTimeCard is the profile's one dashboard: five apps, each counted on
+// its own so a weekly report can say where the hours went, under a total
+// that is the sum of all five. Only time actually spent learning is in it.
+func (a *App) studyTimeCard(c *ui.Context, tk design.Palette, now time.Time) {
+	apps := a.Prog.StudyAppTimes(now)
+	names := map[string]string{
+		domain.StudyLearn:  "学习",
+		domain.StudyListen: "听力",
+		domain.StudyTyping: "打字",
+		domain.StudyRead:   "阅读",
+		domain.StudyCourse: "课程",
+	}
+	icons := map[string]*ui.SVG{
+		domain.StudyLearn:  lucide.GraduationCap(),
+		domain.StudyListen: lucide.Headphones(),
+		domain.StudyTyping: lucide.Keyboard(),
+		domain.StudyRead:   lucide.BookOpen(),
+		domain.StudyCourse: lucide.ListChecks(),
+	}
+	var weekTotal int64
+	var maxWeek int64
+	for _, app := range apps {
+		weekTotal += app.Week
+		maxWeek = max(maxWeek, app.Week)
+	}
+	box := card(c, tk).Padding(22).Gap(14)
+	design.RiseIn(c, box)
+	box.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, lucide.Timer()).FontSize(14).TextColor(tk.Muted)
+			text(c, "学习时长", design.SizeCaption, 600, tk.Muted)
+			ui.Spacer(c).Grow(1)
+			text(c, studySpan(a.Prog.TotalStudySeconds()), design.SizeHeadline, 700, tk.Text)
+		})
+		text(c, "五个应用分开统计 · 本周合计 "+studySpan(weekTotal),
+			design.SizeMicro, 400, tk.Faint)
+
+		ui.Column(c).Gap(10).Children(func() {
+			for _, app := range apps {
+				app := app
+				ui.Column(c).FillWidth().Gap(4).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(9).Children(func() {
+						ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
+							Background(tk.Well).Children(func() {
+							ui.Icon(c, icons[app.Key]).FontSize(13).TextColor(tk.Muted)
+						})
+						ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
+							text(c, names[app.Key], design.SizeCallout, 550, tk.Text)
+							text(c, "本周 "+studySpan(app.Week), design.SizeMicro, 400, tk.Faint)
+						})
+						text(c, studySpan(app.Total), design.SizeCallout, 600, tk.Text).
+							SingleLine().NoWrap()
+					})
+					frac := float32(0)
+					if maxWeek > 0 {
+						frac = float32(app.Week) / float32(maxWeek)
+					}
+					bar(c, tk, min(1, frac), "study-time:"+app.Key)
+				})
+			}
+		})
+	})
+}
+
+// studySpan writes a span of seconds the way a learner reads a clock: hours
+// and minutes, minutes alone, or a dash when there is nothing yet.
+func studySpan(secs int64) string {
+	if secs <= 0 {
+		return "0 分钟"
+	}
+	mins := int((secs + 30) / 60)
+	if mins <= 0 {
+		mins = 1
+	}
+	if mins < 60 {
+		return itoa(mins) + " 分钟"
+	}
+	h, m := mins/60, mins%60
+	if m == 0 {
+		return itoa(h) + " 小时"
+	}
+	return itoa(h) + " 小时 " + itoa(m) + " 分"
+}
+
 func (a *App) restoreRow(c *ui.Context, tk design.Palette) {
 	row := ui.Row(c).FillWidth().Padding(12, 14).Radius(12).
 		Background(tk.WarmTint).AlignItems(ui.Center).Gap(10)

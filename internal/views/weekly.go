@@ -485,8 +485,10 @@ func (a *App) weekLearnCard(c *ui.Context, tk design.Palette, r domain.WeekRepor
 	box := card(c, tk).Padding(16).Grow(1).Basis(0).Gap(9)
 	box.Children(func() {
 		weekCardTitle(c, tk, "学习", lucide.BookOpen())
-		mins := int((r.StudySeconds + r.ListenSeconds) / 60)
-		pmins := int((r.PrevStudySeconds + r.PrevListenSeconds) / 60)
+		mins := int((r.StudySeconds + r.ListenSeconds + int64(r.TypingSeconds) +
+			r.ReadingSeconds + r.CourseSeconds) / 60)
+		pmins := int((r.PrevStudySeconds + r.PrevListenSeconds + int64(r.PrevTypingSeconds) +
+			r.PrevReadingSeconds + r.PrevCourseSeconds) / 60)
 		acc := "—"
 		if r.Reviews > 0 {
 			acc = itoa(int(math.Round(float64(r.Accuracy)*100))) + "%"
@@ -500,6 +502,14 @@ func (a *App) weekLearnCard(c *ui.Context, tk design.Palette, r domain.WeekRepor
 		if listen > 0 || r.PrevListenSeconds > 0 {
 			weekRow(c, tk, "其中听力", itoa(listen)+" 分钟",
 				weekDeltaInt(listen, int(r.PrevListenSeconds/60), ""))
+		}
+		if read := int(r.ReadingSeconds / 60); read > 0 || r.PrevReadingSeconds > 0 {
+			weekRow(c, tk, "其中阅读", itoa(read)+" 分钟",
+				weekDeltaInt(read, int(r.PrevReadingSeconds/60), ""))
+		}
+		if course := int(r.CourseSeconds / 60); course > 0 || r.PrevCourseSeconds > 0 {
+			weekRow(c, tk, "其中课程", itoa(course)+" 分钟",
+				weekDeltaInt(course, int(r.PrevCourseSeconds/60), ""))
 		}
 	})
 }

@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.88"
+const Version = "0.1.89"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,18 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.89",
+		Date:    "2026-12-20",
+		Changes: []Change{
+			{"新功能", "课程与阅读都会记住上次停下的位置：再次打开时回到具体步骤与滚动位置，课程顶部的「继续上次学习」和列表右侧的「继续」都能一键回去。"},
+			{"新功能", "课程新增可收起的左侧目录与「当前位置」进度条，每一步都标出已完成；练习全部检查后自动标记完成，整课学完后显示「已完成」。"},
+			{"新功能", "课程新增「筛选」：只看未完成、只看复习与测试，两个筛选项可以叠加使用。"},
+			{"新功能", "个人页新增学习时长明细：学习、听力、打字、阅读、课程五项分开统计，总计仍合并显示；周报同样计入五项。"},
+			{"优化", "阅读与课程只在窗口位于前台、并且确实在读或作答时计时，离开页面会立即结算并释放课程正文，减少内存占用。"},
+			{"优化", "课程「显示答案」改为默认展开并可收起，练习的参考答案按钮更清晰；手绘主题补齐目录、筛选、练习输入与按钮的笔触。"},
+		},
+	},
 	{
 		Version: "0.1.88",
 		Date:    "2026-12-19",

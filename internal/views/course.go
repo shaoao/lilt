@@ -78,6 +78,9 @@ func (a *App) courseEnsureState() {
 	if a.courseStepAbs == nil {
 		a.courseStepAbs = map[string]float32{}
 	}
+	if a.courseDone == nil {
+		a.courseDone = map[string]bool{}
+	}
 }
 
 // coursePage is the app's root: it drains whatever is in flight, then draws
@@ -187,6 +190,9 @@ func (a *App) applyCourseLesson(l speecher.CourseLesson) {
 	a.courseLesson = l
 	a.courseLessonLoaded = true
 	a.courseLessonErr = ""
+	if a.courseDone == nil {
+		a.courseLoadSpot()
+	}
 	a.courseChecked = map[string]bool{}
 	a.courseScores = map[string][2]int{}
 	a.courseReveal = map[string]bool{}
@@ -196,25 +202,68 @@ func (a *App) applyCourseLesson(l speecher.CourseLesson) {
 	a.courseOrder = map[string][]int{}
 	a.courseStepAbs = map[string]float32{}
 	a.courseCurrent = 0
+	a.courseStepEnterIdx = 0
+	a.courseStepEnter = time.Now()
 	a.courseRun++
 }
 
 // courseBack walks the course stack back one page.
 func (a *App) courseBack() {
+	if a.courseLessonLoaded {
+		a.courseStoreSpot(time.Now())
+	}
+	a.endLiveClock()
 	a.courseStopAudio()
 	a.courseView = 0
 	a.courseDir = -1
 	a.coursePageKey++
+	a.courseFilterOpen = false
 	a.courseDetailScroll.Y = 0
+	a.courseUnloadLesson()
 	a.lookupOn = false
 	a.hoverKey, a.hoverSaid = "", ""
+	a.save()
 }
 
-// leaveCourse stops the course's recording when the app is left.
+// leaveCourse stops the course's recording when the app is left, banks the
+// lesson's place and time, and lets go of the parsed body: coming back reads
+// it from the cache rather than keeping a whole lesson alive for a page
+// nobody is looking at.
 func (a *App) leaveCourse(next Screen) {
 	if a.screen == ScreenCourse && next != ScreenCourse {
+		if a.courseLessonLoaded {
+			a.courseStoreSpot(time.Now())
+		}
+		a.endLiveClock()
 		a.courseStopAudio()
+		a.courseUnloadLesson()
+		a.save()
 	}
+}
+
+// courseUnloadLesson drops the open lesson's parsed blocks and per-task
+// state. The record keeps the place, so the next open resumes it.
+func (a *App) courseUnloadLesson() {
+	a.courseLesson = speecher.CourseLesson{}
+	a.courseLessonLoaded = false
+	a.courseLessonBusy = false
+	a.courseLessonErr = ""
+	a.courseSlug = ""
+	a.courseDone = nil
+	a.courseComplete = false
+	a.courseResumeStep = ""
+	a.courseResumeOffset = 0
+	a.courseResumeIndex = 0
+	a.courseResumeDone = true
+	a.courseChecked = nil
+	a.courseScores = nil
+	a.courseReveal = nil
+	a.courseInputs = nil
+	a.coursePicks = nil
+	a.courseSel = nil
+	a.courseOrder = nil
+	a.courseStepAbs = nil
+	a.courseCurrent = 0
 }
 
 // openCourseLesson opens one lesson: the catalogue gives the title at once,
@@ -226,10 +275,14 @@ func (a *App) openCourseLesson(slug string) {
 	if a.courseSlug == slug && a.courseLessonLoaded && a.courseView == 1 {
 		return
 	}
+	if a.courseLessonLoaded {
+		a.courseStoreSpot(time.Now())
+	}
 	a.courseSlug = slug
 	a.courseView = 1
 	a.courseDir = 1
 	a.coursePageKey++
+	a.courseFilterOpen = false
 	a.courseLessonLoaded = false
 	a.courseLessonBusy = true
 	a.courseLessonErr = ""
@@ -251,6 +304,15 @@ func (a *App) openCourseLesson(slug string) {
 		a.courseLesson.No = e.No
 		a.courseLesson.Title = e.Title
 	}
+	// The record says where this lesson was left, and names it as the one
+	// the course shelf offers to continue.
+	a.courseLoadSpot()
+	rec := a.Prog.CourseRecordOf(slug)
+	rec.Step, rec.Index, rec.Title = a.courseResumeStep, a.courseResumeIndex, a.courseLesson.Title
+	rec.Offset, rec.Total, rec.Complete = a.courseResumeOffset, rec.Total, a.courseComplete
+	a.Prog.PutCourseRecord(slug, rec, time.Now())
+	a.beginLiveClock(liveCourse)
+	a.save()
 	a.courseGen++
 	gen := a.courseGen
 	go func() {
@@ -306,6 +368,7 @@ func (a *App) courseToggleAudio(key, text string) {
 	if text == "" {
 		return
 	}
+	a.touchLiveClock()
 	if a.courseAudioKey == key && (a.courseAudioBusy || a.courseAudioPlayer != nil) {
 		if a.courseAudioBusy {
 			return
@@ -372,7 +435,7 @@ func (a *App) courseShelfPage(c *ui.Context, tk design.Palette) {
 
 			ui.Row(c).FillWidth().AlignItems(ui.End).Gap(12).Children(func() {
 				ui.Column(c).Grow(1).Basis(0).Gap(5).Children(func() {
-					text(c, "课程", design.SizeTitle, 700, tk.Text)
+					sketchPageTitle(c, tk, "课程", sketchBook, 46, 38, -4)
 					text(c, "系统语法课 · A1 到 C1 · 语法、发音、课文与练习",
 						design.SizeCallout, 400, tk.Muted)
 				})
@@ -405,6 +468,13 @@ func (a *App) courseShelfPage(c *ui.Context, tk design.Palette) {
 							}
 						}
 						b.Label(strings.ToUpper(lv))
+						if tk.Sketch {
+							col := withAlpha(tk.Ink, 0.45)
+							if on {
+								col = withAlpha(lvInk.bright, 0.62)
+							}
+							skOutline(b, 8, col, 1.25, skSeed("courselvl"+itoa(i)))
+						}
 						pressPose(b)
 						b.Children(func() {
 							fg := tk.Text
@@ -430,8 +500,11 @@ func (a *App) courseShelfPage(c *ui.Context, tk design.Palette) {
 							c.Invalidate()
 						}
 					}
+					a.courseFilterButton(c, tk, ink)
 				})
 			})
+
+			a.courseResumeHero(c, tk, ink)
 
 			switch {
 			case a.courseCatalogBusy && a.courseCatalog == nil:
@@ -466,6 +539,10 @@ func (a *App) courseShelfPage(c *ui.Context, tk design.Palette) {
 			})
 		})
 	})
+	a.courseFilterSheet(c, tk, ink)
+	if a.courseFilterOpen {
+		c.AnimationFrame()
+	}
 }
 
 func (a *App) courseShelfList(c *ui.Context, tk design.Palette, ink listenInk) {
@@ -477,15 +554,106 @@ func (a *App) courseShelfList(c *ui.Context, tk design.Palette, ink listenInk) {
 	if a.courseLevel != "" {
 		for _, lv := range a.courseCatalog.Levels {
 			if strings.ToLower(lv.Code) == a.courseLevel {
+				if !a.courseLevelFiltered(lv) {
+					a.courseFilterEmpty(c, tk, ink)
+					return
+				}
 				a.courseLevelSection(c, tk, lv, true)
 				return
 			}
 		}
 		return
 	}
+	drawn := 0
 	for _, lv := range a.courseCatalog.Levels {
+		if !a.courseLevelFiltered(lv) {
+			continue
+		}
 		a.courseLevelSection(c, tk, lv, false)
+		drawn++
 	}
+	if drawn == 0 {
+		a.courseFilterEmpty(c, tk, ink)
+	}
+}
+
+// courseFilterOn reports whether either course filter narrows the shelf.
+func (a *App) courseFilterOn() bool { return a.courseHideDone || a.courseOnlyReview }
+
+// coursePasses is one lesson against the filter. A finished lesson is
+// hidden by 未完成; 复习与测试 keeps only review and level-test lessons.
+func (a *App) coursePasses(e speecher.CourseEntry) bool {
+	if a.courseHideDone && a.Prog.CourseRecordOf(e.Slug).Complete {
+		return false
+	}
+	if a.courseOnlyReview && e.Kind != "review" && e.Kind != "control" {
+		return false
+	}
+	return true
+}
+
+// courseFilterList applies the shelf filter to a run of lessons.
+func (a *App) courseFilterList(list []speecher.CourseEntry) []speecher.CourseEntry {
+	if !a.courseFilterOn() {
+		return list
+	}
+	out := make([]speecher.CourseEntry, 0, len(list))
+	for _, e := range list {
+		if a.coursePasses(e) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// courseUnitsOf filters a level's units for the shelf, dropping lessons and
+// units the filter hides. A level with nothing left is not drawn.
+func (a *App) courseUnitsOf(lv speecher.CourseLevel) []speecher.CourseUnit {
+	if !a.courseFilterOn() {
+		return lv.Units
+	}
+	out := make([]speecher.CourseUnit, 0, len(lv.Units))
+	for _, u := range lv.Units {
+		filtered := a.courseFilterList(u.Lessons)
+		if len(filtered) == 0 {
+			continue
+		}
+		u.Lessons = filtered
+		out = append(out, u)
+	}
+	return out
+}
+
+func (a *App) courseLevelFiltered(lv speecher.CourseLevel) bool {
+	if !a.courseFilterOn() {
+		return true
+	}
+	for _, u := range lv.Units {
+		for _, e := range u.Lessons {
+			if a.coursePasses(e) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// courseFilterEmpty is the shelf with nothing left to show.
+func (a *App) courseFilterEmpty(c *ui.Context, tk design.Palette, ink listenInk) {
+	box := card(c, tk).FillWidth().Padding(28).Center().Gap(8)
+	box.Children(func() {
+		ui.Box(c).Size(46, 46).Radius(13).Center().Background(ink.tint).Children(func() {
+			ui.Icon(c, lucide.Filter()).FontSize(21).TextColor(ink.text(tk))
+		})
+		text(c, "筛选后没有课程了", design.SizeHeadline, 600, tk.Text)
+		text(c, "换一个筛选条件，或清除筛选看看全部 180 课。", design.SizeCaption, 400, tk.Faint)
+		if btn, clicked := tagButton(c, tk, "course-filter-clear", "清除筛选", lucide.RotateCcw()); clicked {
+			_ = btn
+			a.courseHideDone = false
+			a.courseOnlyReview = false
+			c.Invalidate()
+		}
+	})
 }
 
 // courseLevelSection is one level: its badge, name and purpose, then its
@@ -494,8 +662,9 @@ func (a *App) courseShelfList(c *ui.Context, tk design.Palette, ink listenInk) {
 func (a *App) courseLevelSection(c *ui.Context, tk design.Palette,
 	lv speecher.CourseLevel, only bool) {
 	lvInk := levelInk(tk, lv.Code)
+	units := a.courseUnitsOf(lv)
 	count := 0
-	for _, u := range lv.Units {
+	for _, u := range units {
 		count += len(u.Lessons)
 	}
 	expandKey := strings.ToLower(lv.Code)
@@ -515,7 +684,7 @@ func (a *App) courseLevelSection(c *ui.Context, tk design.Palette,
 			})
 			text(c, itoa(count)+" 课", design.SizeCaption, 500, tk.Faint)
 		})
-		for i, u := range lv.Units {
+		for i, u := range units {
 			i, u := i, u
 			if !expanded && i >= 2 {
 				break
@@ -530,7 +699,7 @@ func (a *App) courseLevelSection(c *ui.Context, tk design.Palette,
 				a.courseRows(c, tk, u.Lessons, uint64(len(lv.Code))*131+uint64(u.No)*17, strings.ToLower(lv.Code))
 			})
 		}
-		if !expanded && len(lv.Units) > 2 {
+		if !expanded && len(units) > 2 {
 			ui.Row(c).FillWidth().Center().PaddingTop(2).Children(func() {
 				btn, clicked := tagButton(c, tk, "coursemore:"+lv.Code,
 					"展开 "+lv.Name+"全部 "+itoa(count)+" 课", lucide.ChevronDown())
@@ -569,14 +738,29 @@ func (a *App) courseSearchRows(c *ui.Context, tk design.Palette, ink listenInk, 
 				ui.Icon(c, lucide.Search()).FontSize(21).TextColor(ink.text(tk))
 			})
 			text(c, "没有找到匹配的课程", design.SizeHeadline, 600, tk.Text)
-			text(c, "换一个关键词，或清除搜索看看全部课程。", design.SizeCaption, 400, tk.Faint)
-			btn, clicked := tagButton(c, tk, "course-clear-query", "清除搜索", lucide.RotateCcw())
-			_ = btn
-			if clicked {
-				a.courseQuery = ""
-				c.Invalidate()
+			if a.courseFilterOn() {
+				text(c, "搜索和筛选一起用可能太窄了，清除筛选再试试。", design.SizeCaption, 400, tk.Faint)
+				if btn, clicked := tagButton(c, tk, "course-filter-clear", "清除筛选", lucide.RotateCcw()); clicked {
+					_ = btn
+					a.courseHideDone = false
+					a.courseOnlyReview = false
+					c.Invalidate()
+				}
+			} else {
+				text(c, "换一个关键词，或清除搜索看看全部课程。", design.SizeCaption, 400, tk.Faint)
+				btn, clicked := tagButton(c, tk, "course-clear-query", "清除搜索", lucide.RotateCcw())
+				_ = btn
+				if clicked {
+					a.courseQuery = ""
+					c.Invalidate()
+				}
 			}
 		})
+		return
+	}
+	hits = a.courseFilterList(hits)
+	if len(hits) == 0 {
+		a.courseFilterEmpty(c, tk, ink)
 		return
 	}
 	text(c, "找到 "+itoa(len(hits))+" 课", design.SizeCaption, 500, tk.Faint)
@@ -586,11 +770,14 @@ func (a *App) courseSearchRows(c *ui.Context, tk design.Palette, ink listenInk, 
 // courseRows is one card of lesson rows. Both the shelf's unit groups and
 // the search results use it, so a lesson looks the same wherever it appears.
 func (a *App) courseRows(c *ui.Context, tk design.Palette, list []speecher.CourseEntry, run uint64, lv string) {
+	ink := courseColors(tk)
 	listBox := card(c, tk).FillWidth().Padding(6).Gap(1)
 	listBox.Children(func() {
 		for n, e := range list {
 			e := e
-			row := tap(c).Key("course:" + e.Slug).FillWidth().Height(72).
+			rec := a.Prog.CourseRecordOf(e.Slug)
+			last := rec.At > 0 && a.Prog.LastCourse == e.Slug
+			row := tap(c).Key("course:" + e.Slug).FillWidth().Height(78).
 				PaddingX(11).Radius(10).Row().AlignItems(ui.Center).Gap(11).
 				Cursor(ui.CursorPointer)
 			cur := a.courseSlug != "" && a.courseSlug == e.Slug
@@ -633,7 +820,16 @@ func (a *App) courseRows(c *ui.Context, tk design.Palette, list []speecher.Cours
 						text(c, e.Goal, design.SizeCaption, 400, tk.Muted).
 							MaxLines(1).Ellipsis("…")
 					}
+					if rec.Total > 0 && rec.Index > 0 && !rec.Complete {
+						bar(c, tk, float32(len(rec.Done))/float32(rec.Total), "course-row:"+e.Slug)
+					}
 				})
+				if last && !rec.Complete {
+					chip(c, tk, "继续", lucide.Play(), ink.text(tk), ink.tint)
+				}
+				if rec.Complete {
+					chip(c, tk, "已完成", lucide.Check(), tk.Success, tk.SuccessTint)
+				}
 				ui.Icon(c, lucide.ChevronRight()).FontSize(15).TextColor(tk.Faint)
 			})
 			if n < 10 {
@@ -657,4 +853,243 @@ func courseKindTag(kind string) string {
 		return "级别测试"
 	}
 	return ""
+}
+
+// courseResumeHero is the shelf's first card when a lesson is in progress:
+// the lesson, the step it stopped on, how much of it is done, and one press
+// to go back. It is the answer to "where was I" before the list is read.
+func (a *App) courseResumeHero(c *ui.Context, tk design.Palette, ink listenInk) {
+	if !a.courseCatalogLoaded {
+		return
+	}
+	slug := a.Prog.LastCourse
+	if slug == "" {
+		return
+	}
+	e := a.courseEntry(slug)
+	if e == nil {
+		return
+	}
+	if a.courseFilterOn() && !a.coursePasses(*e) {
+		return
+	}
+	rec := a.Prog.CourseRecordOf(slug)
+	if rec.Step == "" || (rec.Index == 0 && rec.Offset <= 1 && len(rec.Done) == 0) {
+		return
+	}
+	lvInk := levelInk(tk, e.Level)
+	total := rec.Total
+	if total <= 0 {
+		total = 1
+	}
+	frac := float32(len(rec.Done)) / float32(total)
+	box := card(c, tk).FillWidth().Padding(14).Gap(12).Row().AlignItems(ui.Center)
+	if !tk.Sketch {
+		box.Background(ink.tint)
+	}
+	box.Children(func() {
+		ui.Box(c).Width(38).Height(38).Radius(11).Center().Shrink(0).
+			Background(pick(tk.Surface, lvInk.tint, !tk.Sketch)).Children(func() {
+			if rec.Complete {
+				ui.Icon(c, lucide.Check()).FontSize(17).TextColor(tk.Success)
+			} else {
+				text(c, itoa(e.No), 14, 700, lvInk.text(tk))
+			}
+		})
+		ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+				text(c, "继续上次学习", design.SizeMicro, 650, ink.text(tk)).
+					LetterSpacing(0.3)
+				if rec.Complete {
+					chip(c, tk, "已完成", lucide.Check(), tk.Success, tk.SuccessTint)
+				}
+			})
+			text(c, e.Title, design.SizeBody, 650, tk.Text).MaxLines(1).Ellipsis("…")
+			meta := "第 " + itoa(rec.Index+1) + " / " + itoa(total) + " 步"
+			if rec.Title != "" {
+				meta += " · " + rec.Title
+			}
+			meta += " · 已完成 " + itoa(len(rec.Done)) + " 步"
+			text(c, meta, design.SizeMicro, 400, tk.Muted).MaxLines(1).Ellipsis("…")
+			bar(c, tk, frac, "course-hero:"+slug)
+		})
+		open := tap(c).Key("course-resume-learn:" + slug).Height(34).PaddingX(16).Radius(10).
+			Row().AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer).
+			Background(ink.text(tk))
+		pressPose(open)
+		open.Label("继续学习")
+		open.Children(func() {
+			fg := ui.RGB(255, 255, 255)
+			if tk.Dark {
+				fg = ink.deep
+			}
+			text(c, pickTernary("继续学习", "再看一遍", rec.Complete), design.SizeCaption, 650, fg)
+			ui.Icon(c, lucide.ArrowRight()).FontSize(12).TextColor(fg)
+		})
+		if open.Clicked() {
+			a.openCourseLesson(slug)
+			c.Invalidate()
+		}
+	})
+}
+
+// courseFilterButton is the 筛选 control beside the level chips. It says how
+// many filters are on, so the shelf says why it is narrowed.
+func (a *App) courseFilterButton(c *ui.Context, tk design.Palette, ink listenInk) {
+	label := "筛选"
+	n := 0
+	if a.courseHideDone {
+		n++
+	}
+	if a.courseOnlyReview {
+		n++
+	}
+	if n > 0 {
+		label = "筛选 · " + itoa(n)
+	}
+	b := tap(c).Key("course-filter").Height(30).PaddingX(11).Radius(9).
+		Row().AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer)
+	bg, fg := tk.Well, tk.Muted
+	if a.courseFilterOpen || n > 0 {
+		bg, fg = ink.tint, ink.text(tk)
+	} else if b.Hovered() {
+		bg = hoverWash(tk)
+	}
+	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	if tk.Sketch {
+		col := withAlpha(tk.Ink, 0.45)
+		if a.courseFilterOpen || n > 0 {
+			col = withAlpha(ink.text(tk), 0.62)
+		}
+		skOutline(b, 8, col, 1.25, skSeed("course-filter"))
+	}
+	b.Label(label)
+	pressPose(b)
+	b.Children(func() {
+		ui.Icon(c, lucide.SlidersHorizontal()).FontSize(12).TextColor(fg)
+		text(c, label, design.SizeCaption, 600, fg)
+	})
+	if b.Clicked() {
+		if a.courseFilterOpen {
+			a.courseFilterOpen = false
+		} else {
+			a.courseFilterOpen = true
+			a.courseFilterAt = time.Now()
+			a.courseFilterAnchor = b.Bounds()
+		}
+		c.Invalidate()
+	}
+}
+
+// courseFilterSheet is the two filters the shelf offers: hide what is
+// finished, and show only review and level-test lessons. Both apply at once
+// and the list behind the sheet updates as they change.
+func (a *App) courseFilterSheet(c *ui.Context, tk design.Palette, ink listenInk) {
+	if !a.courseFilterOpen {
+		return
+	}
+	close := func() { a.courseFilterOpen = false }
+	if c.KeyDown(ui.KeyEscape) && !c.FocusTakesText() {
+		close()
+		return
+	}
+	winW, winH := c.Size()
+	w := min(float32(352), winW-32)
+	h := min(float32(248), winH-72)
+	x, y := popoverAt(a.courseFilterAnchor, 0, 0, winW, winH, w, h)
+	sheetScrim(c, tk, false, false, close)
+	ui.Overlay(c, func() {
+		panel := ui.Column(c).Absolute().Left(x).Top(y).Width(w).Height(h).
+			Radius(14).Background(tk.Surface).Border(1, tk.Border).
+			Shadow(0, 18, 40, -16, ui.RGBA(0, 0, 0, 0.45)).Modal()
+		if tk.Sketch {
+			panel = skFrame(panel, tk, 13)
+		}
+		panel.OnClick(func() {})
+		design.Enter(c, panel, "course-filter", ui.Pose{Y: 6, Scale: 0.98, Fade: 1}, design.Cross)
+		panel.Children(func() {
+			ui.Column(c).FillWidth().FillHeight().Children(func() {
+				ui.Row(c).FillWidth().Shrink(0).Padding(13, 14, 6, 14).AlignItems(ui.Center).Children(func() {
+					text(c, "筛选课程", design.SizeBody, 700, tk.Text)
+					ui.Spacer(c).Grow(1)
+					closeBtn := tap(c).Key("course-filter-x").Size(24, 24).Radius(7).Center().
+						Cursor(ui.CursorPointer)
+					if closeBtn.Hovered() {
+						closeBtn.Background(hoverWash(tk))
+					}
+					closeBtn.Label("关闭")
+					closeBtn.Children(func() {
+						ui.Icon(c, lucide.X()).FontSize(13).TextColor(tk.Faint)
+					})
+					if closeBtn.Clicked() {
+						close()
+					}
+				})
+				hairline(c, tk)
+				ui.Column(c).FillWidth().Padding(10, 14, 14, 14).Gap(12).Children(func() {
+					toggle := func(key, title, note string, on bool, set func(bool)) {
+						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+							ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
+								text(c, title, design.SizeCallout, 600, tk.Text)
+								text(c, note, design.SizeMicro, 400, tk.Faint)
+							})
+							track := ui.Row(c).Shrink(0).Height(28).Padding(3).Gap(2).Radius(9).
+								Background(tk.Well)
+							if tk.Sketch {
+								track = skFrame(track, tk, 9)
+							}
+							track.Children(func() {
+								a.segment(c, tk, key, "关", !on, func() { set(false) })
+								a.segment(c, tk, key, "开", on, func() { set(true) })
+							})
+						})
+					}
+					toggle("cfdone", "只看未完成", "隐藏已经学完的课", a.courseHideDone, func(v bool) {
+						a.courseHideDone = v
+						c.Invalidate()
+					})
+					toggle("cfreview", "复习与测试", "只看复习课与级别测试", a.courseOnlyReview, func(v bool) {
+						a.courseOnlyReview = v
+						c.Invalidate()
+					})
+					hairline(c, tk)
+					shown, total := a.courseFilterCount()
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+						text(c, "显示 "+itoa(shown)+" / "+itoa(total)+" 课",
+							design.SizeCaption, 500, tk.Muted)
+						ui.Spacer(c).Grow(1)
+						if a.courseFilterOn() {
+							if btn, clicked := tagButton(c, tk, "course-filter-reset", "清除筛选",
+								lucide.RotateCcw()); clicked {
+								_ = btn
+								a.courseHideDone = false
+								a.courseOnlyReview = false
+								c.Invalidate()
+							}
+						}
+					})
+				})
+			})
+		})
+	})
+	c.AnimationFrame()
+}
+
+// courseFilterCount is how many lessons the current filter shows, over the
+// whole catalogue.
+func (a *App) courseFilterCount() (shown, total int) {
+	if a.courseCatalog == nil {
+		return 0, 0
+	}
+	for _, lv := range a.courseCatalog.Levels {
+		for _, u := range lv.Units {
+			for _, e := range u.Lessons {
+				total++
+				if a.coursePasses(e) {
+					shown++
+				}
+			}
+		}
+	}
+	return shown, total
 }

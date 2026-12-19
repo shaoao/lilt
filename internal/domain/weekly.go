@@ -14,20 +14,22 @@ import (
 
 // WeekDay is one column of a week: the calendar day and what was done on it.
 type WeekDay struct {
-	Day           time.Time
-	XP            int
-	Reviews       int
-	New           int
-	Correct       int
-	Lessons       int
-	TypingRuns    int
-	TypingChars   int
-	TypingSeconds float64
-	StudySeconds  int64
-	ListenSeconds int64
-	Lookups       int
-	Active        bool
-	Future        bool
+	Day            time.Time
+	XP             int
+	Reviews        int
+	New            int
+	Correct        int
+	Lessons        int
+	TypingRuns     int
+	TypingChars    int
+	TypingSeconds  float64
+	StudySeconds   int64
+	ListenSeconds  int64
+	ReadingSeconds int64
+	CourseSeconds  int64
+	Lookups        int
+	Active         bool
+	Future         bool
 }
 
 // WeekReport is one week's summary with the week before beside it.
@@ -48,6 +50,8 @@ type WeekReport struct {
 	TypingSeconds  float64
 	StudySeconds   int64
 	ListenSeconds  int64
+	ReadingSeconds int64
+	CourseSeconds  int64
 	Lookups        int
 	ActiveDays     int
 	BestDay        time.Time
@@ -66,6 +70,8 @@ type WeekReport struct {
 	PrevTypingSeconds  float64
 	PrevStudySeconds   int64
 	PrevListenSeconds  int64
+	PrevReadingSeconds int64
+	PrevCourseSeconds  int64
 	PrevLookups        int
 	PrevActiveDays     int
 	PrevBestWPM        float64
@@ -160,18 +166,20 @@ func (p *Progress) weekReport(now, monday, today time.Time) WeekReport {
 	fill := func(day time.Time, prev bool) WeekDay {
 		st := p.Days[DayKey(day)]
 		wd := WeekDay{
-			Day:           day,
-			XP:            st.XP,
-			Reviews:       st.Reviews,
-			New:           st.New,
-			Correct:       st.Correct,
-			Lessons:       st.Lessons,
-			TypingRuns:    st.TypingRuns,
-			TypingChars:   st.TypingChars,
-			TypingSeconds: st.TypingSeconds,
-			StudySeconds:  st.StudySeconds,
-			ListenSeconds: st.ListenSeconds,
-			Lookups:       st.Lookups,
+			Day:            day,
+			XP:             st.XP,
+			Reviews:        st.Reviews,
+			New:            st.New,
+			Correct:        st.Correct,
+			Lessons:        st.Lessons,
+			TypingRuns:     st.TypingRuns,
+			TypingChars:    st.TypingChars,
+			TypingSeconds:  st.TypingSeconds,
+			StudySeconds:   st.StudySeconds,
+			ListenSeconds:  st.ListenSeconds,
+			ReadingSeconds: st.ReadingSeconds,
+			CourseSeconds:  st.CourseSeconds,
+			Lookups:        st.Lookups,
 		}
 		if t, ok := typingByDay[DayKey(day)]; ok {
 			wd.TypingRuns = max(wd.TypingRuns, t.runs)
@@ -183,7 +191,8 @@ func (p *Progress) weekReport(now, monday, today time.Time) WeekReport {
 			return wd
 		}
 		wd.Active = wd.XP > 0 || wd.Reviews > 0 || wd.New > 0 || wd.Lessons > 0 ||
-			wd.TypingRuns > 0 || wd.Lookups > 0 || wd.StudySeconds > 0 || wd.ListenSeconds > 0
+			wd.TypingRuns > 0 || wd.Lookups > 0 || wd.StudySeconds > 0 ||
+			wd.ListenSeconds > 0 || wd.ReadingSeconds > 0 || wd.CourseSeconds > 0
 		return wd
 	}
 
@@ -200,6 +209,8 @@ func (p *Progress) weekReport(now, monday, today time.Time) WeekReport {
 		r.TypingSeconds += d.TypingSeconds
 		r.StudySeconds += d.StudySeconds
 		r.ListenSeconds += d.ListenSeconds
+		r.ReadingSeconds += d.ReadingSeconds
+		r.CourseSeconds += d.CourseSeconds
 		r.Lookups += d.Lookups
 		if d.Active {
 			r.ActiveDays++
@@ -226,6 +237,8 @@ func (p *Progress) weekReport(now, monday, today time.Time) WeekReport {
 		r.PrevTypingSeconds += pd.TypingSeconds
 		r.PrevStudySeconds += pd.StudySeconds
 		r.PrevListenSeconds += pd.ListenSeconds
+		r.PrevReadingSeconds += pd.ReadingSeconds
+		r.PrevCourseSeconds += pd.CourseSeconds
 		r.PrevLookups += pd.Lookups
 		if pd.Active {
 			r.PrevActiveDays++

@@ -69,28 +69,156 @@ func (a *App) courseLessonPage(c *ui.Context, tk design.Palette) {
 		return
 	}
 
-	scroll := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.courseDetailScroll)
-	scroll.Children(func() {
-		ui.Column(c).FillWidth().MaxWidth(820).PaddingX(28).PaddingTop(10).PaddingBottom(72).
-			Gap(18).AlignSelf(ui.Center).Children(func() {
-			a.courseHead(c, tk, ink, l)
-			a.courseRail(c, tk, ink, l)
-			for i, step := range l.Steps {
-				a.courseSection(c, tk, ink, l, step, i)
-			}
-			a.courseFinish(c, tk, ink, l)
-			ui.Column(c).Gap(3).PaddingTop(2).Children(func() {
-				text(c, "课程内容来自 speecher.org。这一页的排版、查词与发音为 Lilt 重新制作。",
-					design.SizeMicro, 400, tk.Faint)
+	winW, _ := c.Size()
+	sidebar := a.courseSidebarOn() && winW >= 1000 && len(l.Steps) > 1
+	ui.Row(c).Grow(1).Basis(0).MinHeight(0).FillWidth().FillHeight().
+		AlignItems(ui.Stretch).Children(func() {
+		if sidebar {
+			a.courseSidebarPane(c, tk, ink, l)
+		}
+		scroll := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).AlignSelf(ui.Stretch).
+			TrackScroll(&a.courseDetailScroll)
+		var originY float32
+		scroll.Children(func() {
+			ui.Column(c).FillWidth().MaxWidth(820).PaddingX(28).PaddingTop(10).PaddingBottom(72).
+				Gap(18).AlignSelf(ui.Center).Children(func() {
+				origin := ui.Box(c).FillWidth().Height(0)
+				a.courseHead(c, tk, ink, l)
+				a.courseRail(c, tk, ink, l)
+				for i, step := range l.Steps {
+					a.courseSection(c, tk, ink, l, step, i)
+				}
+				a.courseFinish(c, tk, ink, l)
+				ui.Column(c).Gap(3).PaddingTop(2).Children(func() {
+					text(c, "课程内容来自 speecher.org。这一页的排版、查词与发音为 Lilt 重新制作。",
+						design.SizeMicro, 400, tk.Faint)
+				})
+				originY = origin.Bounds().Y
 			})
 		})
-	})
-	a.courseTop = scroll.Bounds().Y
-	a.courseTrackSteps(scroll)
+		a.courseContentTop = originY
+		a.courseApplyResume(c)
+		a.courseTrackSteps(scroll)
+		moving := a.scrollMoved(a.courseDetailScroll.Y) || a.courseAudioPlaying()
+		a.liveClock(c, liveCourse, moving)
+		a.courseNoteProgress(c)
 
-	if a.courseDetailScroll.Scrolling() {
+		if a.courseDetailScroll.Scrolling() {
+			c.AnimationFrame()
+		}
+	})
+	a.courseFilterSheet(c, tk, ink)
+	if a.courseFilterOpen {
 		c.AnimationFrame()
 	}
+}
+
+// courseSidebarOn reports whether the outline pane is shown. It starts on:
+// a lesson is nine steps long, and a list of them is the map a reader wants
+// beside the page.
+func (a *App) courseSidebarOn() bool {
+	if !a.courseSidebarInit {
+		a.courseSidebarInit = true
+		a.courseSidebar = true
+	}
+	return a.courseSidebar
+}
+
+// courseAudioPlaying reports whether a recording is moving on its own, which
+// keeps the study clock alive while a learner listens without scrolling.
+func (a *App) courseAudioPlaying() bool {
+	return a.courseAudioPlayer != nil && a.courseAudioPlayer.Playing()
+}
+
+// courseSidebarPane is the lesson outline: every step, its number or its
+// check, and the one being read. Pressing a step scrolls the page to it.
+// The pane can be folded away with the control in its header.
+func (a *App) courseSidebarPane(c *ui.Context, tk design.Palette, ink listenInk,
+	l speecher.CourseLesson) {
+	ui.Column(c).Width(236).Shrink(0).FillHeight().PaddingRight(14).PaddingTop(10).
+		PaddingBottom(60).Children(func() {
+		box := card(c, tk).FillWidth().FillHeight().Padding(8).Gap(2)
+		box.Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Padding(6, 8, 6, 8).Children(func() {
+				ui.Icon(c, lucide.ListChecks()).FontSize(13).TextColor(ink.text(tk))
+				text(c, "课程目录", design.SizeMicro, 600, ink.text(tk))
+				ui.Spacer(c).Grow(1)
+				hide := tap(c).Key("courseside-hide").Size(24, 24).Radius(7).Center().
+					Cursor(ui.CursorPointer)
+				if hide.Hovered() {
+					hide.Background(hoverWash(tk))
+				}
+				hide.Label("隐藏目录")
+				smallTip(c, tk, hide, "隐藏目录")
+				hide.Children(func() {
+					ui.Icon(c, lucide.PanelLeftClose()).FontSize(13).TextColor(tk.Faint)
+				})
+				if hide.Clicked() {
+					a.courseSidebar = false
+					c.Invalidate()
+				}
+			})
+			ui.Row(c).FillWidth().Padding(0, 8, 4, 8).Gap(5).Children(func() {
+				text(c, "已完成 "+itoa(a.courseDoneCount())+" / "+itoa(len(l.Steps))+" 步",
+					design.SizeMicro, 500, tk.Faint)
+			})
+			ui.Box(c).FillWidth().Height(1).Background(tk.Border).MarginBottom(4)
+			ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.courseSideScroll).
+				Children(func() {
+					ui.Column(c).FillWidth().Gap(1).Children(func() {
+						for i, step := range l.Steps {
+							i, step := i, step
+							key := courseStepKey(l.Slug, step, i)
+							done := a.courseDone[key]
+							on := a.courseCurrent == i
+							row := tap(c).Key("courseside:" + key).FillWidth().Height(38).
+								PaddingX(7).Radius(8).Row().AlignItems(ui.Center).Gap(8).
+								Cursor(ui.CursorPointer)
+							bg := ui.Transparent
+							if on {
+								bg = ink.tint
+							} else if row.Hovered() {
+								bg = tk.Well
+							}
+							row.Background(row.AnimateColor("bg", bg, design.Cross))
+							pressPose(row)
+							row.Label("跳到" + step.Title)
+							row.Children(func() {
+								badge := ui.Box(c).Size(20, 20).Radius(6).Center().Shrink(0)
+								if done {
+									badge.Background(ink.tint)
+								} else {
+									badge.Background(tk.Well)
+								}
+								badge.Children(func() {
+									if done {
+										ui.Icon(c, lucide.Check()).FontSize(11).TextColor(ink.text(tk))
+									} else {
+										text(c, itoa(i+1), 10, 700,
+											pick(tk.Faint, ink.text(tk), on))
+									}
+								})
+								ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
+									text(c, step.Title, design.SizeMicro, pickN(500, 650, on),
+										pick(tk.Muted, tk.Text, on)).MaxLines(1).Ellipsis("…")
+									if step.Minutes > 0 {
+										text(c, itoa(step.Minutes)+" 分钟", 9, 400, tk.Faint)
+									}
+								})
+								if on {
+									ui.Box(c).Size(5, 5).Radius(3).Background(ink.bright).Shrink(0)
+								}
+							})
+							if row.Clicked() {
+								a.courseJump = key
+								a.courseJumpTry = 0
+								c.Invalidate()
+							}
+						}
+					})
+				})
+		})
+	})
 }
 
 // courseHead is the lesson's title block: which lesson it is, what it
@@ -99,6 +227,9 @@ func (a *App) courseHead(c *ui.Context, tk design.Palette, ink listenInk,
 	l speecher.CourseLesson) {
 	lvInk := levelInk(tk, l.Level)
 	ui.Column(c).FillWidth().Gap(12).Children(func() {
+		if len(l.Steps) > 0 {
+			a.courseResumeBanner(c, tk, ink, l)
+		}
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 			if l.Level != "" {
 				ui.Box(c).Height(24).PaddingX(9).Radius(7).Center().Background(lvInk.tint).
@@ -118,8 +249,23 @@ func (a *App) courseHead(c *ui.Context, tk design.Palette, ink listenInk,
 			if len(l.Steps) > 0 {
 				pill(c, tk, itoa(len(l.Steps))+" 个步骤", lucide.ListChecks(), tk.Muted, tk.Well)
 			}
+			ui.Spacer(c).Grow(1)
+			if winW, _ := c.Size(); winW >= 1000 && len(l.Steps) > 1 {
+				label := "隐藏目录"
+				if !a.courseSidebarOn() {
+					label = "显示目录"
+				}
+				if _, clicked := tagButton(c, tk, "course-side-toggle", label,
+					pickIcon(lucide.PanelLeftClose(), lucide.PanelLeftOpen(), !a.courseSidebarOn())); clicked {
+					a.courseSidebar = !a.courseSidebarOn()
+					c.Invalidate()
+				}
+			}
 		})
 		text(c, l.Title, design.SizeTitle, 700, tk.Text).LineHeight(1.2)
+		if len(l.Steps) > 1 {
+			a.coursePositionStrip(c, tk, ink, l)
+		}
 		if l.Goal != "" {
 			goal := ui.Column(c).FillWidth().Padding(14, 16).Radius(14).
 				Background(ink.tint).Gap(4)
@@ -141,9 +287,127 @@ func (a *App) courseHead(c *ui.Context, tk design.Palette, ink listenInk,
 	})
 }
 
-// courseRail is the step rail: every section's name, and its number, in a
-// row that wraps. Pressing one scrolls the page to it; the section being
-// read carries the app's tint.
+// courseResumeBanner is the lesson's way back: the step the reader stopped
+// on, and one press to return to it. It sits at the very top because that
+// is where a learner looks when a page opens somewhere other than the top.
+func (a *App) courseResumeBanner(c *ui.Context, tk design.Palette, ink listenInk,
+	l speecher.CourseLesson) {
+	rec := a.Prog.CourseRecordOf(l.Slug)
+	if rec.Step == "" || (rec.Index == 0 && rec.Offset <= 1 && len(rec.Done) == 0) {
+		return
+	}
+	idx := rec.Index
+	if idx < 0 || idx >= len(l.Steps) {
+		idx = 0
+	}
+	step := l.Steps[idx]
+	title := rec.Title
+	if step.Title != "" {
+		title = step.Title
+	}
+	atSpot := a.courseResumeDone && a.courseCurrent == idx &&
+		a.courseDetailScroll.Y > 4
+	box := card(c, tk).FillWidth().Padding(11, 14).Gap(11).Row().
+		AlignItems(ui.Center)
+	if !tk.Sketch {
+		box.Background(ink.tint)
+	}
+	box.Children(func() {
+		ui.Box(c).Size(32, 32).Radius(10).Center().Shrink(0).
+			Background(pick(tk.Surface, ink.tint, !tk.Sketch)).Children(func() {
+			ui.Icon(c, lucide.Bookmark()).FontSize(15).TextColor(ink.text(tk))
+		})
+		ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+				text(c, "继续上次学习", design.SizeMicro, 650, ink.text(tk)).
+					LetterSpacing(0.3)
+				if rec.Complete {
+					chip(c, tk, "已完成", lucide.Check(), tk.Success, tk.SuccessTint)
+				}
+			})
+			text(c, "第 "+itoa(idx+1)+" 步 · "+title, design.SizeBody, 600, tk.Text).
+				MaxLines(1).Ellipsis("…")
+			if atSpot {
+				text(c, "已经回到上次停下的位置", design.SizeMicro, 400, tk.Muted)
+			}
+		})
+		resume := tap(c).Key("course-resume-go").Height(32).PaddingX(14).Radius(9).
+			Row().AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer).
+			Background(ink.text(tk))
+		pressPose(resume)
+		resume.Label("继续第 " + itoa(idx+1) + " 步")
+		resume.Children(func() {
+			fg := ui.RGB(255, 255, 255)
+			if tk.Dark {
+				fg = ink.deep
+			}
+			text(c, "继续", design.SizeCaption, 650, fg)
+			ui.Icon(c, lucide.ArrowRight()).FontSize(12).TextColor(fg)
+		})
+		if resume.Clicked() {
+			a.courseResumeStep = rec.Step
+			a.courseResumeIndex = idx
+			a.courseResumeOffset = rec.Offset
+			a.courseResumeDone = false
+			a.courseResumeTry = 0
+			c.After(40 * time.Millisecond)
+			c.Invalidate()
+		}
+		if top, clicked := tagButton(c, tk, "course-resume-top", "从头开始", lucide.ArrowUp()); clicked {
+			_ = top
+			a.courseDetailScroll.ScrollTo(0, 0, design.Settle)
+			a.courseCurrent = 0
+			a.courseStepEnterIdx = 0
+			a.courseStepEnter = time.Now()
+			a.courseResumeDone = true
+			a.courseJump = ""
+			c.Invalidate()
+		}
+	})
+}
+
+// coursePositionStrip is 当前位置: the step being read, one little bar for
+// each step (filled when done, tinted when here, quiet ahead), and what is
+// left to read. It is the lesson's map at a glance, under its title.
+func (a *App) coursePositionStrip(c *ui.Context, tk design.Palette, ink listenInk,
+	l speecher.CourseLesson) {
+	n := len(l.Steps)
+	cur := a.courseCurrent
+	if cur < 0 || cur >= n {
+		cur = 0
+	}
+	done := a.courseDoneCount()
+	box := card(c, tk).FillWidth().Padding(11, 14).Gap(7)
+	box.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Children(func() {
+			ui.Icon(c, lucide.MapPin()).FontSize(12).TextColor(ink.text(tk))
+			text(c, "当前位置", design.SizeMicro, 600, ink.text(tk))
+			text(c, "第 "+itoa(cur+1)+" / "+itoa(n)+" 步 · "+l.Steps[cur].Title,
+				design.SizeCaption, 500, tk.Text).MaxLines(1).Ellipsis("…")
+			ui.Spacer(c).Grow(1)
+			left := "已完成 " + itoa(done) + " / " + itoa(n)
+			if mins := a.courseRemainMinutes(l); mins > 0 {
+				left += " · 约剩 " + itoa(mins) + " 分钟"
+			}
+			text(c, left, design.SizeMicro, 400, tk.Faint).SingleLine().NoWrap()
+		})
+		ui.Row(c).FillWidth().Gap(3).Children(func() {
+			for i := range l.Steps {
+				key := courseStepKey(l.Slug, l.Steps[i], i)
+				b := ui.Box(c).Grow(1).Basis(0).Height(5).Radius(3)
+				switch {
+				case a.courseDone[key]:
+					b.Background(ink.text(tk))
+				case i == cur:
+					b.Background(ink.bright)
+				default:
+					b.Background(withAlpha(tk.Ink, 0.13))
+				}
+			}
+		})
+	})
+}
+
 func (a *App) courseRail(c *ui.Context, tk design.Palette, ink listenInk, l speecher.CourseLesson) {
 	if len(l.Steps) < 2 {
 		return
@@ -163,6 +427,13 @@ func (a *App) courseRail(c *ui.Context, tk design.Palette, ink listenInk, l spee
 			}
 			if b.Hovered() && !on {
 				b.Background(hoverWash(tk))
+			}
+			if tk.Sketch {
+				col := withAlpha(tk.Ink, 0.45)
+				if on {
+					col = withAlpha(ink.bright, 0.62)
+				}
+				skOutline(b, 8, col, 1.25, skSeed("courserail"+key))
 			}
 			pressPose(b)
 			b.Children(func() {
@@ -192,12 +463,22 @@ func (a *App) courseSection(c *ui.Context, tk design.Palette, ink listenInk,
 	key := courseStepKey(l.Slug, step, i)
 	sec := ui.Column(c).FillWidth().Gap(8).Key("coursestep:" + key)
 	sec.Children(func() {
+		done := a.courseDone[key]
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Box(c).Width(24).Height(24).Radius(7).Center().Shrink(0).
-				Background(ink.tint).Children(func() {
-				text(c, itoa(i+1), 10, 700, ink.text(tk))
+				Background(pick(ink.tint, tk.SuccessTint, done)).Children(func() {
+				if done {
+					ui.Icon(c, lucide.Check()).FontSize(12).TextColor(tk.Success)
+				} else {
+					text(c, itoa(i+1), 10, 700, ink.text(tk))
+				}
 			})
 			text(c, step.Title, design.SizeHeadline, 650, tk.Text).Grow(1).Basis(0)
+			if i == a.courseCurrent {
+				chip(c, tk, "当前位置", lucide.MapPin(), ink.text(tk), ink.tint)
+			} else if done {
+				chip(c, tk, "已完成", lucide.Check(), tk.Success, tk.SuccessTint)
+			}
 			if step.Minutes > 0 {
 				text(c, itoa(step.Minutes)+" 分钟", design.SizeMicro, 500, tk.Faint)
 			}
@@ -230,9 +511,9 @@ func (a *App) courseTrackSteps(scroll ui.Element) {
 				break
 			}
 		}
-		if y, ok := a.courseStepAbs[a.courseJump]; ok && y > 0 && a.courseTop > 0 && idx >= 0 {
-			target := a.courseDetailScroll.Y + (y - a.courseTop) - 8
-			target = max(0, target)
+		if y, ok := a.courseStepAbs[a.courseJump]; ok && idx >= 0 {
+			rel := y - a.courseContentTop
+			target := max(0, rel-8)
 			a.courseDetailScroll.ScrollTo(0, target, design.Settle)
 			// Hold the rail on the destination while the page settles, so the
 			// highlight does not ripple through every section on the way.
@@ -246,11 +527,11 @@ func (a *App) courseTrackSteps(scroll ui.Element) {
 			return
 		}
 	}
-	line := a.courseDetailScroll.Y + a.courseTop + 140
+	line := a.courseDetailScroll.Y + 140
 	cur := 0
 	for i := 0; i < len(a.courseLesson.Steps); i++ {
 		key := courseStepKey(a.courseLesson.Slug, a.courseLesson.Steps[i], i)
-		if y, ok := a.courseStepAbs[key]; ok && y > 0 && y <= line {
+		if y, ok := a.courseStepAbs[key]; ok && y-a.courseContentTop <= line {
 			cur = i
 		}
 	}
@@ -669,34 +950,54 @@ func (a *App) courseNote(c *ui.Context, tk design.Palette, ink listenInk,
 	})
 }
 
-// courseSample is the site's "显示答案" disclosure: a quiet card that opens
-// when pressed, so a self-check question keeps its answer until asked.
+// courseSample is the site's 显示答案 block. The answer is open when the
+// lesson arrives — a self-check is worth nothing if its answer is hard to
+// find — and can be folded away again from the header of the card.
 func (a *App) courseSample(c *ui.Context, tk design.Palette, ink listenInk,
 	b speecher.CourseBlock, key string) {
 	revealKey := "sample:" + key
 	hidden := strings.Contains(b.Title, "答案")
-	open := !hidden || a.courseReveal[revealKey]
+	// The map means "folded away" for a sample: an untouched sample shows
+	// its answer, and the control puts it back.
+	open := !hidden || !a.courseReveal[revealKey]
 	label := b.Title
 	if label == "" {
 		label = "示例"
 	}
-	if open && hidden {
-		label = "收起答案"
+	if hidden && !open {
+		label = "答案"
 	}
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		b2, clicked := tagButton(c, tk, "sampleshow:"+key, label,
-			pickIcon(lucide.ChevronRight(), lucide.ChevronDown(), open))
-		_ = b2
-		if clicked {
-			a.courseReveal[revealKey] = !a.courseReveal[revealKey]
-			c.Invalidate()
-		}
+	box := card(c, tk).FillWidth().Padding(12, 14).Gap(9)
+	if hidden && !open {
+		box.Background(tk.Well)
+	}
+	box.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Box(c).Size(24, 24).Radius(7).Center().Shrink(0).
+				Background(ink.tint).Children(func() {
+				ui.Icon(c, lucide.Lightbulb()).FontSize(12).TextColor(ink.text(tk))
+			})
+			text(c, label, design.SizeCallout, 600, tk.Text)
+			ui.Spacer(c).Grow(1)
+			if b2, clicked := tagButton(c, tk, "sampleshow:"+key,
+				pickTernary("显示答案", "收起答案", open),
+				pickIcon(lucide.Eye(), lucide.EyeOff(), !open)); clicked {
+				_ = b2
+				a.courseReveal[revealKey] = open
+				a.touchLiveClock()
+				c.Invalidate()
+			}
+		})
 		if open {
-			box := ui.Column(c).FillWidth().Padding(12, 14).Radius(10).
-				Background(tk.Well).Gap(8)
-			box.Children(func() {
+			ui.Box(c).FillWidth().Height(1).Background(tk.Border)
+			ui.Column(c).FillWidth().Gap(8).Children(func() {
 				a.courseBlocks(c, tk, ink, b.Child, a.courseSlug, key+":in")
 			})
+			if len(b.Child) == 0 {
+				text(c, "这一段在原站上没有可读的答案内容。", design.SizeCaption, 400, tk.Faint)
+			}
+		} else {
+			text(c, "先自己想一想，再展开对照答案。", design.SizeMicro, 400, tk.Faint)
 		}
 	})
 }
@@ -843,15 +1144,17 @@ func (a *App) courseTaskTools(c *ui.Context, tk design.Palette, ink listenInk,
 			}
 		}
 		if t.Key != "" || len(t.Items) > 0 {
+			shown := a.courseReveal[base]
 			label := "显示答案"
-			if a.courseReveal[base] {
+			if shown {
 				label = "收起答案"
 			}
 			b, clicked := tagButton(c, tk, "coursekey:"+base, label,
-				pickIcon(lucide.ChevronDown(), lucide.ChevronDown(), false))
+				pickIcon(lucide.Eye(), lucide.EyeOff(), shown))
 			_ = b
 			if clicked {
-				a.courseReveal[base] = !a.courseReveal[base]
+				a.courseReveal[base] = !shown
+				a.touchLiveClock()
 				c.Invalidate()
 			}
 		}
@@ -868,6 +1171,9 @@ func (a *App) courseKeyBox(c *ui.Context, tk design.Palette, t *speecher.CourseT
 		return
 	}
 	box := ui.Column(c).FillWidth().Padding(10, 12).Radius(10).Background(tk.Well).Gap(4)
+	if tk.Sketch {
+		box = skFrame(box, tk, 10)
+	}
 	box.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 			ui.Icon(c, lucide.CircleCheck()).FontSize(11).TextColor(tk.Success)
@@ -986,6 +1292,13 @@ func (a *App) courseChoiceItem(c *ui.Context, tk design.Palette, ink listenInk,
 				bg = hoverWash(tk)
 			}
 			b.Background(b.AnimateColor("bg", bg, design.Cross))
+			if tk.Sketch {
+				col := withAlpha(tk.Ink, 0.4)
+				if on || (checked && right) {
+					col = withAlpha(ink.text(tk), 0.62)
+				}
+				skOutline(b, 8, col, 1.2, skSeed("courseopt"+ik+itoa(j)))
+			}
 			pressPose(b)
 			b.Children(func() {
 				dot := ui.Box(c).Size(15, 15).Radius(8).Shrink(0).
@@ -1004,6 +1317,7 @@ func (a *App) courseChoiceItem(c *ui.Context, tk design.Palette, ink listenInk,
 					a.coursePicks = map[string]int{}
 				}
 				a.coursePicks[ik] = j
+				a.touchLiveClock()
 				c.Invalidate()
 			}
 		}
@@ -1036,6 +1350,9 @@ func (a *App) courseOrderItem(c *ui.Context, tk design.Palette, ink listenInk,
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
 		zone := ui.Row(c).FillWidth().Padding(7).Radius(9).MinHeight(38).
 			Wrap().Gap(5).AlignItems(ui.Center).Background(tk.Well)
+		if tk.Sketch {
+			zone = skFrame(zone, tk, 9)
+		}
 		if checked {
 			zone.Border(1, pick(tk.Error, tk.Success, ok))
 		}
@@ -1052,12 +1369,17 @@ func (a *App) courseOrderItem(c *ui.Context, tk design.Palette, ink listenInk,
 				chip := tap(c).Key("courseord:" + ik + ":" + itoa(wi)).
 					Height(28).PaddingX(9).Radius(7).Center().Cursor(ui.CursorPointer).
 					Background(tk.Surface)
+				if tk.Sketch {
+					skOutline(chip, 7, withAlpha(tk.Ink, 0.5), 1.2,
+						skSeed("courseord"+ik+itoa(wi)))
+				}
 				chip.Children(func() {
 					text(c, item.Bank[wi], 14, 500, tk.Text)
 				})
 				pressPose(chip)
 				if chip.Clicked() {
 					a.courseOrder[ik] = append(order[:oi], order[oi+1:]...)
+					a.touchLiveClock()
 					c.Invalidate()
 				}
 			}
@@ -1075,12 +1397,17 @@ func (a *App) courseOrderItem(c *ui.Context, tk design.Palette, ink listenInk,
 				b := tap(c).Key("coursebank:" + ik + ":" + itoa(wi)).
 					Height(28).PaddingX(9).Radius(7).Center().Cursor(ui.CursorPointer).
 					Background(ink.tint)
+				if tk.Sketch {
+					skOutline(b, 7, withAlpha(ink.text(tk), 0.5), 1.2,
+						skSeed("coursebank"+ik+itoa(wi)))
+				}
 				b.Children(func() {
 					text(c, word, 14, 500, ink.text(tk))
 				})
 				pressPose(b)
 				if b.Clicked() {
 					a.courseOrder[ik] = append(a.courseOrder[ik], wi)
+					a.touchLiveClock()
 					c.Invalidate()
 				}
 			}
@@ -1095,12 +1422,16 @@ func (a *App) courseOpenItem(c *ui.Context, tk design.Palette, ink listenInk,
 	item speecher.CourseItem, ik string) {
 	box := ui.Row(c).FillWidth().Padding(9).Radius(9).Background(tk.Surface).
 		Border(1, tk.Border)
+	if tk.Sketch {
+		box = skFrame(box, tk, 9)
+	}
 	box.Children(func() {
 		in := ui.TextAreaBase(c, a.courseInputField(ik)).FillWidth().
 			MinHeight(74).FontSize(14).PaddingX(2).PaddingY(2).Label("你的答案")
 		in.Placeholder("写下你的答案…")
 		if in.Focused() {
 			a.wantEnglish(true)
+			a.touchLiveClock()
 		}
 	})
 }
@@ -1109,6 +1440,9 @@ func (a *App) courseInput(c *ui.Context, tk design.Palette, key string, width fl
 	checked, ok bool) {
 	box := ui.Row(c).AlignItems(ui.Center).Height(30).PaddingX(8).Radius(8).
 		Background(tk.Surface).Cursor(ui.CursorText)
+	if tk.Sketch {
+		skOutline(box, 8, withAlpha(tk.Ink, 0.5), 1.2, skSeed("courseinput"+key))
+	}
 	if width > 0 {
 		box.Width(width)
 	} else {
@@ -1122,6 +1456,7 @@ func (a *App) courseInput(c *ui.Context, tk design.Palette, key string, width fl
 		in.Placeholder("…")
 		if in.Focused() {
 			a.wantEnglish(true)
+			a.touchLiveClock()
 		}
 	})
 	switch {
@@ -1230,6 +1565,7 @@ func (a *App) courseItemOK(kind string, item speecher.CourseItem, ik string) boo
 }
 
 func (a *App) courseCheckTask(t *speecher.CourseTask, no int) {
+	a.touchLiveClock()
 	base := taskBase(a.courseSlug, no)
 	right, total := 0, 0
 	for i, item := range t.Items {
@@ -1262,6 +1598,7 @@ func (a *App) courseCheckTask(t *speecher.CourseTask, no int) {
 }
 
 func (a *App) courseResetTask(base string) {
+	a.touchLiveClock()
 	for k, p := range a.courseInputs {
 		if strings.HasPrefix(k, base) && p != nil {
 			*p = ""

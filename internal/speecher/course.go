@@ -216,8 +216,8 @@ var (
 )
 
 const (
-	courseLessonTTL = 30 * time.Minute
-	courseLessonMax = 8
+	courseLessonTTL = 20 * time.Minute
+	courseLessonMax = 4
 	// courseSchema rides in the cache names. A parser change that adds a
 	// field or a colour must not be served from JSON written by the old one.
 	courseSchema = "v4"

@@ -559,6 +559,17 @@ type App struct {
 	studyMark  time.Time
 	studySpent time.Duration
 
+	// The reading and course apps keep their own clock. liveKind says which
+	// app is being timed (0 none, 1 阅读, 2 课程), liveMark is the last
+	// checkpoint, liveSpent is the sitting's total and liveTouch is the last
+	// moment the learner actually moved through the page. A page left open
+	// on a shelf, or a window behind another window, banks nothing.
+	liveKind  int
+	liveMark  time.Time
+	liveSpent time.Duration
+	liveTouch time.Time
+	liveY     float32
+
 	// returnTo is the page a sitting was started from, so its result can
 	// lead back there rather than to a page the learner never came from.
 	returnTo Screen
@@ -995,32 +1006,40 @@ type App struct {
 	readLessonCh      chan readLessonResult
 	readGen           int
 	readDetailScroll  ui.ScrollState
-	readAnswers       []int
-	readChecked       bool
-	readCheckedAt     time.Time
-	readFont          int
-	readShowZH        bool
-	readZHBusy        bool
-	readZH            []string
-	readZHGen         int
-	readZHCh          chan readZHResult
-	readAudioAccent   string
-	readAudioSpeed    float64
-	readSpeedOpen     bool
-	readSpeedAt       ui.Rect
-	readSpeedAt0      time.Time
-	readAudioBusy     bool
-	readAudioErr      string
-	readAudioPlayer   *audio.Player
-	readAudioPos      time.Duration
-	readAudioDur      time.Duration
-	readAudioGen      int
-	readAudioLoadCh   chan readAudioLoaded
-	readFollowTL      *followTimeline
-	readPron          readPronState
-	readPronCh        chan pronEvent
-	readShelfAt       time.Time
-	readShelfKey      string
+	// The passage's recorded place: a fraction of its scroll waiting to be
+	// applied once the body has a height, and the last fraction written, so
+	// a still page does not write the record every frame.
+	readResumeRatio float32
+	readResumeTry   int
+	readResumeDone  bool
+	readSavedRatio  float32
+	readSaveAt      time.Time
+	readAnswers     []int
+	readChecked     bool
+	readCheckedAt   time.Time
+	readFont        int
+	readShowZH      bool
+	readZHBusy      bool
+	readZH          []string
+	readZHGen       int
+	readZHCh        chan readZHResult
+	readAudioAccent string
+	readAudioSpeed  float64
+	readSpeedOpen   bool
+	readSpeedAt     ui.Rect
+	readSpeedAt0    time.Time
+	readAudioBusy   bool
+	readAudioErr    string
+	readAudioPlayer *audio.Player
+	readAudioPos    time.Duration
+	readAudioDur    time.Duration
+	readAudioGen    int
+	readAudioLoadCh chan readAudioLoaded
+	readFollowTL    *followTimeline
+	readPron        readPronState
+	readPronCh      chan pronEvent
+	readShelfAt     time.Time
+	readShelfKey    string
 	// readLevelAll tracks which level groups in 全部 have had their hidden
 	// rows revealed, so each group can offer its own 加载剩余 button.
 	readLevelAll map[string]bool
@@ -1051,13 +1070,16 @@ type App struct {
 	courseGen           int
 	courseDetailScroll  ui.ScrollState
 	// courseStepAbs is where each step's section sat last frame, so the step
-	// rail can scroll the page to it; courseTop is the scroll container's
-	// top edge in window coordinates.
+	// rail can scroll the page to it.
 	courseStepAbs map[string]float32
-	courseTop     float32
-	courseJump    string
-	courseJumpTry int
-	courseCurrent int
+	// courseContentTop is the scroll content's own top edge, measured with a
+	// zero-height marker. Section positions and this marker share one
+	// coordinate space, so their difference is the section's place in the
+	// content whether the page is translated or not.
+	courseContentTop float32
+	courseJump       string
+	courseJumpTry    int
+	courseCurrent    int
 	// courseChecked, courseScores and courseReveal are one task's verdicts
 	// and its answer key, keyed by the lesson slug and task number.
 	courseChecked map[string]bool
@@ -1079,6 +1101,33 @@ type App struct {
 	courseAudioPlayer *audio.Player
 	courseAudioGen    int
 	courseAudioCh     chan courseAudioLoaded
+
+	// The lesson's place and finish marks. courseDone holds the step keys
+	// finished in this lesson, loaded from the record on open and written
+	// back as the reader moves. courseResumeStep and courseResumeOffset are
+	// the recorded spot waiting to be scrolled to once the page has a
+	// height; courseResumeTry counts the frames spent waiting for it.
+	courseDone         map[string]bool
+	courseComplete     bool
+	courseResumeStep   string
+	courseResumeOffset float32
+	courseResumeIndex  int
+	courseResumeTry    int
+	courseResumeDone   bool
+	courseStepEnter    time.Time
+	courseStepEnterIdx int
+	courseSaveAt       time.Time
+	courseSavedY       float32
+	// courseSidebar keeps the outline pane; courseFilter is the small 筛选
+	// sheet, courseHideDone and courseOnlyReview are its two switches.
+	courseSidebar      bool
+	courseSidebarInit  bool
+	courseSideScroll   ui.ScrollState
+	courseFilterOpen   bool
+	courseFilterAt     time.Time
+	courseFilterAnchor ui.Rect
+	courseHideDone     bool
+	courseOnlyReview   bool
 
 	// 主题筛选面板 (1 在线精听, 2 阅读): the site's subject chips, and the
 	// clock for its entrance. moreAt staggers rows revealed by 加载剩余 N 条.
@@ -2293,6 +2342,7 @@ func (a *App) save() {
 	// apart in the record.
 	a.bankStudy()
 	a.bankListen()
+	a.bankLiveClock()
 	_ = a.Prog.Save(a.SavePath)
 	a.saveEvery = 0
 }
