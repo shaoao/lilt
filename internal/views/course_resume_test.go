@@ -278,7 +278,7 @@ func TestCourseLessonResumesAndMarksDone(t *testing.T) {
 	if !tt.HasText("课程目录") {
 		t.Fatalf("the outline did not open")
 	}
-	if !tt.HasText("已完成 1 / 3") {
+	if !tt.HasText("1 / 3") {
 		t.Fatalf("the outline progress is wrong")
 	}
 	before := a.courseDetailScroll.Y

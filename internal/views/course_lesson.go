@@ -136,7 +136,7 @@ const (
 	courseSideW     = 236
 	courseSideFitW  = 1020
 	courseJumpLead  = 14 // the heading's breathing room under the top bar
-	courseSideSteps = 44 // one timeline row, used to bring the step into view
+	courseSideSteps = 40 // one timeline row, used to bring the step into view
 )
 
 // courseSideOpen is how far the outline has come in: 0 shut, 1 open, with
@@ -193,7 +193,16 @@ func (a *App) courseSideColumn(c *ui.Context, tk design.Palette, ink listenInk,
 	}
 	pane.Padding(8).Children(func() {
 		card := ui.Column(c).Width(courseSideW - 16).FillHeight().Radius(18)
-		sidePanelSurface(tk, card)
+		// The word popover's surface: a hairline and, by day, one soft
+		// shadow — nothing that lifts the card off the page like a sheet.
+		if tk.Sketch {
+			card = skFrameOver(card, tk, 18)
+		} else {
+			card.Background(tk.Surface).Border(1, tk.Border)
+			if !tk.Dark {
+				card.Shadow(0, 10, 26, -12, ui.RGBA(0, 0, 0, 0.12))
+			}
+		}
 		if w < courseSideW {
 			card.Translate(-(courseSideW - w), 0)
 		}
@@ -217,29 +226,24 @@ func (a *App) courseSidePanel(c *ui.Context, tk design.Palette, ink listenInk,
 		frac = float32(done) / float32(n)
 	}
 	ui.Column(c).Fill().Children(func() {
-		ui.Column(c).FillWidth().Shrink(0).Padding(22, 20, 16, 20).Gap(11).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-				ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
-					text(c, "课程目录", design.SizeHeadline, 700, tk.Text)
-					text(c, "已完成 "+itoa(done)+" / "+itoa(n), design.SizeCaption, 400, tk.Faint).
-						MaxLines(1).Ellipsis("…")
-				})
-				if x, clicked := iconButton(c, tk, lucide.X(), 15, 28, tk.Muted); clicked {
-					a.courseSidePinned = false
-					a.courseSideWake(c)
-				} else {
-					x.Label("收起目录")
-				}
-			})
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				bar(c, tk, frac, "course-side:"+l.Slug).Grow(1).Basis(0)
-				text(c, itoa(int(frac*100+0.5))+"%", 10, 600, tk.Faint)
-			})
+		// The head is set like the word popover's: a small quiet caption, the
+		// count on the far side, and no rule or heavy bar under it.
+		ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Center).Gap(6).
+			Padding(14, 14, 6, 14).Children(func() {
+			text(c, "课程目录", design.SizeCaption, 600, tk.Muted).LetterSpacing(0.6)
+			ui.Spacer(c).Grow(1)
+			text(c, itoa(done)+" / "+itoa(n)+" · "+itoa(int(frac*100+0.5))+"%",
+				design.SizeMicro, 400, tk.Faint)
+			if x, clicked := iconButton(c, tk, lucide.X(), 13, 22, tk.Faint); clicked {
+				a.courseSidePinned = false
+				a.courseSideWake(c)
+			} else {
+				x.Label("收起目录")
+			}
 		})
-		a.coursePanelRule(c, tk)
 		list := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.courseSideScroll)
 		list.Children(func() {
-			ui.Column(c).FillWidth().Padding(8, 10, 12, 10).Children(func() {
+			ui.Column(c).FillWidth().Padding(6, 8, 12, 8).Children(func() {
 				for i, step := range l.Steps {
 					if step.Optional && (i == 0 || !l.Steps[i-1].Optional) {
 						a.courseSideDivider(c, tk)
@@ -249,12 +253,6 @@ func (a *App) courseSidePanel(c *ui.Context, tk design.Palette, ink listenInk,
 			})
 		})
 	})
-}
-
-// coursePanelRule is the hairline under the pane's head, drawn edge to edge
-// as the word sheet's is.
-func (a *App) coursePanelRule(c *ui.Context, tk design.Palette) {
-	ui.Box(c).Shrink(0).Height(1).FillWidth().Background(tk.Border)
 }
 
 // courseSideRow is one step in the outline's timeline.
@@ -285,12 +283,12 @@ func (a *App) courseSideRow(c *ui.Context, tk design.Palette, ink listenInk,
 				line = withAlpha(tk.Ink, 0.22)
 			}
 			if i > 0 {
-				ui.Box(c).Absolute().Left(8.5).Top(0).Width(1).Height(13).Background(line)
+				ui.Box(c).Absolute().Left(8.5).Top(0).Width(1).Height(11).Background(line)
 			}
 			if i < n-1 {
-				ui.Box(c).Absolute().Left(8.5).Top(31).Width(1).Height(13).Background(line)
+				ui.Box(c).Absolute().Left(8.5).Top(29).Width(1).Height(11).Background(line)
 			}
-			node := ui.Box(c).Absolute().Left(0).Top(13).Size(18, 18).Radius(9).Center()
+			node := ui.Box(c).Absolute().Left(0).Top(11).Size(18, 18).Radius(9).Center()
 			switch {
 			case done:
 				node.Background(ink.text(tk))
@@ -310,11 +308,11 @@ func (a *App) courseSideRow(c *ui.Context, tk design.Palette, ink listenInk,
 			}
 		})
 		ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
-			text(c, step.Title, 12.5, pickN(500, 650, on),
+			text(c, step.Title, design.SizeCaption, pickN(500, 650, on),
 				pick(tk.Muted, tk.Text, on)).MaxLines(1).Ellipsis("…")
 		})
 		if step.Minutes > 0 {
-			text(c, itoa(step.Minutes)+" 分钟", 9, 500, tk.Faint)
+			text(c, itoa(step.Minutes)+" 分钟", design.SizeMicro, 500, tk.Faint)
 		}
 	})
 	if row.Clicked() {
