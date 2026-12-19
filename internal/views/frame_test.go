@@ -9,6 +9,7 @@ import (
 
 	"lilt/internal/domain"
 	"lilt/internal/listening"
+	"lilt/internal/speecher"
 )
 
 // frameBudget is one frame at 60Hz: the time a window has to build and draw
@@ -79,6 +80,62 @@ func TestFrameBudget(t *testing.T) {
 				tc.name, float64(avg)/float64(time.Millisecond), float64(budget)/float64(time.Millisecond))
 		}
 		a.endRun()
+	}
+}
+
+// TestCourseFrameBudget keeps the lesson inside a frame with its outline
+// open. The pane is drawn every frame beside a page of prose, and the lesson
+// gives way to it with a transform rather than a rewrap, so a held key or a
+// scroll must stay smooth while the outline is up.
+func TestCourseFrameBudget(t *testing.T) {
+	if testing.Short() {
+		t.Skip("frame timings are not a short test")
+	}
+	a, tt := newTestApp(t)
+	var long []speecher.CourseBlock
+	for i := 0; i < 18; i++ {
+		long = append(long, speecher.CourseBlock{Kind: "p",
+			Spans: []speecher.Span{{Text: "这一段用来把课程页面撑到真实长度，让排版与侧栏都完整地画一遍。"}}})
+	}
+	steps := make([]speecher.CourseStep, 0, 9)
+	for i := 0; i < 9; i++ {
+		steps = append(steps, speecher.CourseStep{
+			ID: "s" + itoa(i), Title: "第 " + itoa(i+1) + " 步", Minutes: 5, Blocks: long,
+		})
+	}
+	a.screen = ScreenCourse
+	a.courseView = 1
+	a.courseCatalog = courseTestCatalog()
+	a.courseCatalogLoaded = true
+	a.courseSlug = "test"
+	a.courseLesson = speecher.CourseLesson{
+		Slug: "test", Level: "a1", Title: "预算", Steps: steps,
+	}
+	a.courseLessonLoaded = true
+	a.courseDone = map[string]bool{"test:s0": true, "test:s1": true}
+	a.courseDoneN = 2
+	a.courseEnsureState()
+	a.courseSidePinned = true
+	a.courseSideAt = time.Time{}
+	a.courseSideFrom, a.courseSideTo = 1, 1
+	tt.SetSize(1180, 900)
+	tt.Advance(1200 * time.Millisecond)
+	runtime.GC()
+	tt.Frame()
+	const frames = 20
+	took := make([]time.Duration, frames)
+	for i := range took {
+		start := time.Now()
+		tt.Frame()
+		took[i] = time.Since(start)
+	}
+	sort.Slice(took, func(i, j int) bool { return took[i] < took[j] })
+	median := took[frames/2]
+	t.Logf("course %5.2fms a frame with the outline open (best %.2fms)",
+		float64(median)/float64(time.Millisecond), float64(took[0])/float64(time.Millisecond))
+	if median > frameBudget {
+		t.Errorf("the lesson takes %.1fms a frame, over the %.1fms budget",
+			float64(median)/float64(time.Millisecond), float64(frameBudget)/float64(time.Millisecond))
 	}
 }
 

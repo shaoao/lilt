@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.90"
+const Version = "0.1.91"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,16 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.91",
+		Date:    "2026-12-20",
+		Changes: []Change{
+			{"优化", "课程目录改成嵌在左侧的整幅侧栏：从左边滑入、收起时滑出并淡出，正文整体让位而不是被浮层遮住；时间线用对勾、空心圆点与分钟数标出每一步，可选步骤前有虚线分隔。"},
+			{"修复", "续学的「继续」现在精确回到上次离开时的滚动位置（退回列表或直接关掉窗口都算），不再总是落到语法第一步；离开页面与关闭窗口时都会立即写入位置。"},
+			{"优化", "续学卡与目录的显示、消失都有渐隐渐显与高度收拢的过渡，不再在某一帧里突然出现或消失。"},
+			{"修复", "目录跳转与当前位置改为按正文坐标计算，滚动之后不再偏移；目录打开时正文用位移让位，避免逐帧重排，并新增课程页的帧预算测试。"},
+		},
+	},
 	{
 		Version: "0.1.90",
 		Date:    "2026-12-20",

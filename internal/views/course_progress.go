@@ -51,7 +51,12 @@ func (a *App) courseStoreSpot(now time.Time) bool {
 	key := courseStepKey(a.courseSlug, step, idx)
 	offset := max(0, a.courseDetailScroll.Y)
 	rec := a.Prog.CourseRecordOf(a.courseSlug)
-	if rec.Step == key && rec.Index == idx && !rec.Complete && a.courseComplete == rec.Complete &&
+	// A page still showing the resume prompt has not been read yet: quitting
+	// at its top must not overwrite the place it is offering to go back to.
+	if a.courseResumeAsk && offset < 24 && rec.Offset >= 24 {
+		return false
+	}
+	if rec.Step == key && rec.Index == idx && a.courseComplete == rec.Complete &&
 		absf(rec.Offset-offset) < 24 && sameDone(rec.Done, a.courseDone) {
 		return false
 	}

@@ -1069,15 +1069,11 @@ type App struct {
 	courseLessonCh      chan courseLessonResult
 	courseGen           int
 	courseDetailScroll  ui.ScrollState
-	// courseStepAbs is where each step's section sat last frame, so the step
-	// rail can scroll the page to it.
+	// courseStepAbs is where each step's section sat last frame, in the
+	// scroll content's own coordinates, so the rail and the outline can
+	// scroll the page straight to it.
 	courseStepAbs map[string]float32
-	// courseContentTop is the scroll content's own top edge, measured with a
-	// zero-height marker. Section positions and this marker share one
-	// coordinate space, so their difference is the section's place in the
-	// content whether the page is translated or not.
-	courseContentTop float32
-	courseCurrent    int
+	courseCurrent int
 	// courseChecked, courseScores and courseReveal are one task's verdicts
 	// and its answer key, keyed by the lesson slug and task number.
 	courseChecked map[string]bool
@@ -1123,15 +1119,18 @@ type App struct {
 	courseJumpTry  int
 	courseJumpY    float32
 	courseJumpUseY bool
-	// The outline pane: pinned by the header button (or a click on the
-	// peek), woken by hovering the left edge, and drawn as an overlay so the
-	// lesson's layout never changes under it. courseSideAt is when the last
-	// open or close began.
+	// The outline pane: opened and closed by the header button or its own
+	// close mark, and embedded at the left of the page. It slides in from
+	// the left while the lesson shifts just enough to clear it.
+	// courseSideAt is when the last open or close began; From and To are the
+	// openness it moves between, as 0 shut and 1 open.
 	courseSidePinned   bool
-	courseSidePeek     bool
 	courseSideAt       time.Time
 	courseSideFrom     float32
 	courseSideTo       float32
+	courseSideScroll   ui.ScrollState
+	courseResumeOut    time.Time
+	courseResumeH      float32
 	courseFilterOpen   bool
 	courseFilterAt     time.Time
 	courseFilterAnchor ui.Rect
@@ -2352,6 +2351,11 @@ func (a *App) save() {
 	a.bankStudy()
 	a.bankListen()
 	a.bankLiveClock()
+	// The lesson's place is written at whatever frame the app last drew, so
+	// closing the window keeps the exact viewport, not the last autosave.
+	if a.screen == ScreenCourse && a.courseLessonLoaded {
+		a.courseStoreSpot(time.Now())
+	}
 	_ = a.Prog.Save(a.SavePath)
 	a.saveEvery = 0
 }

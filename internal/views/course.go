@@ -270,13 +270,17 @@ func (a *App) courseUnloadLesson() {
 	a.courseDoneN = 0
 	a.courseComplete = false
 	a.courseResumeAsk = false
+	a.courseResumeOut = time.Time{}
+	a.courseResumeH = 0
 	a.courseTaskStamp = 0
 	a.courseTaskSeen = 0
 	a.courseJump = ""
 	a.courseJumpUseY = false
 	a.courseJumpTry = 0
-	a.courseSidePeek = false
+	a.courseSidePinned = false
 	a.courseSideAt = time.Time{}
+	a.courseSideFrom, a.courseSideTo = 0, 0
+	a.courseSideScroll.Y = 0
 	a.courseChecked = nil
 	a.courseScores = nil
 	a.courseReveal = nil
@@ -322,7 +326,12 @@ func (a *App) openCourseLesson(slug string) {
 	a.courseJump = ""
 	a.courseJumpUseY = false
 	a.courseJumpTry = 0
-	a.courseSidePeek = false
+	a.courseSidePinned = false
+	a.courseSideAt = time.Time{}
+	a.courseSideFrom, a.courseSideTo = 0, 0
+	a.courseSideScroll.Y = 0
+	a.courseResumeOut = time.Time{}
+	a.courseResumeH = 0
 	a.lookupOn = false
 	a.courseLesson = speecher.CourseLesson{Slug: slug}
 	if e := a.courseEntry(slug); e != nil {

@@ -5,9 +5,58 @@ import (
 	"testing"
 	"time"
 
+	"lilt/internal/design"
 	"lilt/internal/domain"
 	"lilt/internal/speecher"
 )
+
+// TestCourseSavesScrolledPosition pins the record's step: scrolling into a
+// later step must save that step, not always the first one.
+func TestCourseSavesScrolledPosition(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.screen = ScreenCourse
+	a.courseView = 1
+	a.courseCatalog = courseTestCatalog()
+	a.courseCatalogLoaded = true
+	var long []speecher.CourseBlock
+	for i := 0; i < 20; i++ {
+		long = append(long, speecher.CourseBlock{Kind: "p",
+			Spans: []speecher.Span{{Text: "这一段用来把页面撑高，让后面的步骤落在视口之外。"}}})
+	}
+	a.courseSlug = "test"
+	a.courseLesson = speecher.CourseLesson{
+		Slug: "test", Level: "a1", No: 1, Title: "记录", Minutes: 30,
+		Steps: []speecher.CourseStep{
+			{ID: "s0", Title: "语法", Minutes: 10, Blocks: long},
+			{ID: "s1", Title: "课文", Minutes: 10, Blocks: long},
+			{ID: "s2", Title: "练习", Minutes: 10, Blocks: long},
+		},
+	}
+	a.courseLessonLoaded = true
+	a.courseDone = map[string]bool{}
+	a.courseEnsureState()
+	tt.Frame()
+	for i := 0; i < 8; i++ {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+	a.courseDetailScroll.ScrollTo(0, a.courseDetailScroll.MaxY, design.Instant)
+	for i := 0; i < 6; i++ {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+	if a.courseCurrent != 2 {
+		t.Fatalf("current = %d, want 2", a.courseCurrent)
+	}
+	a.courseStoreSpot(time.Now())
+	rec := a.Prog.CourseRecordOf("test")
+	if rec.Index != 2 || rec.Step != "test:s2" {
+		t.Fatalf("saved index=%d step=%q, want 2 and test:s2", rec.Index, rec.Step)
+	}
+	if rec.Offset <= 0 {
+		t.Fatalf("saved offset = %v", rec.Offset)
+	}
+}
 
 // TestCourseSampleAnswerFolds pins the disclosure: the answer is hidden
 // until 显示答案 is pressed, then the words parsed from the page appear.
@@ -245,10 +294,119 @@ func TestCourseLessonResumesAndMarksDone(t *testing.T) {
 			a.courseCurrent, a.courseDetailScroll.Y, before)
 	}
 	if y, ok := a.courseStepAbs["test:s2"]; ok {
-		want := max(0, y-a.courseContentTop-8)
+		want := y - 8
 		if d := a.courseDetailScroll.Y - want; d < -2 || d > 2 {
 			t.Fatalf("jump is off by %v (y=%v want=%v)", d, a.courseDetailScroll.Y, want)
 		}
+	}
+}
+
+// TestCourseResumeReturnsToSavedOffset pins the point of the resume offer:
+// 继续 goes back to the viewport the reader left, not to the top of the step
+// it happens to be called 语法.
+func TestCourseResumeReturnsToSavedOffset(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.screen = ScreenCourse
+	a.courseView = 1
+	a.courseCatalog = courseTestCatalog()
+	a.courseCatalogLoaded = true
+	var long []speecher.CourseBlock
+	for i := 0; i < 24; i++ {
+		long = append(long, speecher.CourseBlock{Kind: "p",
+			Spans: []speecher.Span{{Text: "这一段用来把页面撑高，让后面的步骤落在视口之外。"}}})
+	}
+	a.courseSlug = "test"
+	a.courseLesson = speecher.CourseLesson{
+		Slug: "test", Level: "a1", No: 1, Title: "精确续学", Minutes: 30,
+		Steps: []speecher.CourseStep{
+			{ID: "s0", Title: "语法", Minutes: 10, Blocks: long},
+			{ID: "s1", Title: "课文", Minutes: 10, Blocks: long},
+			{ID: "s2", Title: "练习", Minutes: 10, Blocks: long},
+		},
+	}
+	a.courseLessonLoaded = true
+	a.Prog.PutCourseRecord("test", domain.CourseRecord{
+		Step: "test:s1", Index: 1, Title: "课文", Total: 3, Done: []string{"test:s0"},
+		Offset: 1180,
+	}, time.Now())
+	a.courseLoadSpot()
+	tt.Frame()
+	for i := 0; i < 24; i++ {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+	if err := tt.Click("继续第 2 步"); err != nil {
+		t.Fatalf("continue: %v", err)
+	}
+	for i := 0; i < 90; i++ {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	want := float32(1180)
+	if a.courseDetailScroll.MaxY > 0 {
+		want = min(want, a.courseDetailScroll.MaxY)
+	}
+	if d := a.courseDetailScroll.Y - want; d < -3 || d > 3 {
+		t.Fatalf("resumed at y=%v, want %v (max %v)", a.courseDetailScroll.Y, want, a.courseDetailScroll.MaxY)
+	}
+	if a.courseResumeAsk || !a.courseResumeOut.IsZero() {
+		t.Fatalf("the offer stayed or is still on its way out")
+	}
+}
+
+// TestCourseOutlineSlidesFromTheLeft pins the outline's bearings: it is shut
+// until asked for, opens on a curve so both the pane and the lesson move,
+// and goes away again when closed.
+func TestCourseOutlineSlidesFromTheLeft(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.screen = ScreenCourse
+	a.courseView = 1
+	a.courseCatalog = courseTestCatalog()
+	a.courseCatalogLoaded = true
+	a.courseSlug = "test"
+	a.courseLesson = speecher.CourseLesson{
+		Slug: "test", Level: "a1", Title: "目录",
+		Steps: []speecher.CourseStep{
+			{ID: "s0", Title: "语法", Minutes: 5},
+			{ID: "s1", Title: "课文", Minutes: 8},
+			{ID: "s2", Title: "练习", Minutes: 7, Optional: true},
+		},
+	}
+	a.courseLessonLoaded = true
+	a.courseDone = map[string]bool{}
+	a.courseEnsureState()
+	tt.Frame()
+	if a.courseSideOpen() != 0 {
+		t.Fatalf("the outline opens on its own: %v", a.courseSideOpen())
+	}
+	if err := tt.Click("显示目录"); err != nil {
+		t.Fatalf("show outline: %v", err)
+	}
+	// The pane is on its way in, not already there: the curve starts at the
+	// shut end and only the clock finishes it.
+	if a.courseSideAt.IsZero() || a.courseSideOpen() >= 1 {
+		t.Fatalf("the outline jumped instead of sliding: at=%v open=%v",
+			a.courseSideAt, a.courseSideOpen())
+	}
+	for i := 0; i < 120 && a.courseSideOpen() < 0.99; i++ {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+	if open := a.courseSideOpen(); open < 0.99 {
+		t.Fatalf("the outline did not settle open: %v", open)
+	}
+	if !tt.HasText("课程目录") || !tt.HasText("可选") {
+		t.Fatalf("the outline has no title or optional rule")
+	}
+	if err := tt.Click("收起目录"); err != nil {
+		t.Fatalf("close outline: %v", err)
+	}
+	for i := 0; i < 120 && a.courseSideOpen() > 0.01; i++ {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+	if open := a.courseSideOpen(); open > 0.01 {
+		t.Fatalf("the outline did not settle shut: %v", open)
 	}
 }
 
