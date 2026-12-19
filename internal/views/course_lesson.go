@@ -191,8 +191,8 @@ func (a *App) courseSideColumn(c *ui.Context, tk design.Palette, ink listenInk,
 	if w < 20 {
 		return // the element stays, so its neighbour keeps its place
 	}
-	pane.Padding(8).Children(func() {
-		card := ui.Column(c).Width(courseSideW - 16).FillHeight().Radius(18)
+	pane.Padding(8, 8, 8, 0).Children(func() { // 左内边距 0，贴住最左边
+		card := ui.Column(c).Width(courseSideW-8).FillHeight().Radius(0, 18, 18, 0) // 左侧两角取消圆角
 		// The word popover's surface: a hairline and, by day, one soft
 		// shadow — nothing that lifts the card off the page like a sheet.
 		if tk.Sketch {
