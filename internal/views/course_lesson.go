@@ -1,6 +1,7 @@
 package views
 
 import (
+	"math"
 	"strings"
 	"time"
 
@@ -82,11 +83,13 @@ func (a *App) courseLessonPage(c *ui.Context, tk design.Palette) {
 	}
 	row := ui.Row(c).Grow(1).Basis(0).MinHeight(0).FillWidth().AlignItems(ui.Stretch)
 	row.Children(func() {
-		if open := a.courseSideOpen(); open > 0.002 {
-			a.courseSideColumn(c, tk, ink, l, open)
-		}
+		// The pane is always built, even shut: keeping the lesson's scroll in
+		// the same slot beside it is what stops the page from being rebuilt
+		// as a new thing — and so from replaying its entrance — the moment
+		// the outline goes away.
+		a.courseSideColumn(c, tk, ink, l, a.courseSideOpen())
 		scroll := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).
-			TrackScroll(&a.courseDetailScroll)
+			Key("course-scroll").TrackScroll(&a.courseDetailScroll)
 		if b := scroll.Bounds(); b.H > 0 {
 			a.courseScrollTop = b.Y
 		}
@@ -169,32 +172,32 @@ func (a *App) courseAudioPlaying() bool {
 	return a.courseAudioPlayer != nil && a.courseAudioPlayer.Playing()
 }
 
-// courseSideColumn is the outline's place in the page: a full-height pane at
-// the left, in the flow, so the lesson sits beside it instead of under it.
-// Its contents are laid out at their full width and slid in from the window's
-// edge as the column widens, so it arrives like the word sheet rather than
-// growing out of a squeezed box. At rest it carries no transform at all.
+// courseSideColumn is the outline's place in the page: a full-height card at
+// the left, in the flow, so the lesson sits beside it instead of under it. It
+// wears the same surface as every other side window — the same radius, fill,
+// hairline, shadows and paper edge — and arrives the same way: the column
+// widens on the house spring while the card, kept at its full width, slides
+// in from the window's edge. It is never squeezed by the column and at rest
+// it carries no transform at all.
+//
+// The column's width is rounded to whole points so the lesson, which is
+// centred in what is left, moves in whole points too: text is never
+// re-rasterised at half-pixel offsets, and the page glides instead of
+// shimmering.
 func (a *App) courseSideColumn(c *ui.Context, tk design.Palette, ink listenInk,
 	l speecher.CourseLesson, open float32) {
-	w := courseSideW * open
-	pane := ui.Column(c).Width(w).FillHeight().Shrink(0).Clip().Background(tk.Surface)
-	if tk.Sketch {
-		pane = skFrameOver(pane, tk, 0)
-	} else {
-		shade := float32(0.10)
-		if tk.Dark {
-			shade = 0.32
-		}
-		pane.Border(0, ui.Transparent).
-			Shadow(0, 10, 26, -14, ui.RGBA(0, 0, 0, shade)).
-			Shadow(1, 1, 0, 0, tk.Border)
+	w := float32(2 * int(math.Round(float64(courseSideW*open)/2)))
+	pane := ui.Column(c).Width(w).FillHeight().Shrink(0).Key("course-outline")
+	if w < 20 {
+		return // the element stays, so its neighbour keeps its place
 	}
-	pane.Children(func() {
-		inner := ui.Column(c).Width(courseSideW).FillHeight()
-		if open < 0.999 {
-			inner.Translate(-(courseSideW - w), 0)
+	pane.Padding(8).Children(func() {
+		card := ui.Column(c).Width(courseSideW - 16).FillHeight().Radius(18)
+		sidePanelSurface(tk, card)
+		if w < courseSideW {
+			card.Translate(-(courseSideW - w), 0)
 		}
-		inner.Children(func() {
+		card.Children(func() {
 			a.courseSidePanel(c, tk, ink, l)
 		})
 	})
@@ -214,7 +217,7 @@ func (a *App) courseSidePanel(c *ui.Context, tk design.Palette, ink listenInk,
 		frac = float32(done) / float32(n)
 	}
 	ui.Column(c).Fill().Children(func() {
-		ui.Column(c).FillWidth().Shrink(0).Padding(20, 16, 14, 16).Gap(11).Children(func() {
+		ui.Column(c).FillWidth().Shrink(0).Padding(22, 20, 16, 20).Gap(11).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 				ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
 					text(c, "课程目录", design.SizeHeadline, 700, tk.Text)
@@ -236,7 +239,7 @@ func (a *App) courseSidePanel(c *ui.Context, tk design.Palette, ink listenInk,
 		a.coursePanelRule(c, tk)
 		list := ui.Scroll(c).Grow(1).Basis(0).MinHeight(0).TrackScroll(&a.courseSideScroll)
 		list.Children(func() {
-			ui.Column(c).FillWidth().Padding(8, 10, 18, 10).Children(func() {
+			ui.Column(c).FillWidth().Padding(8, 10, 12, 10).Children(func() {
 				for i, step := range l.Steps {
 					if step.Optional && (i == 0 || !l.Steps[i-1].Optional) {
 						a.courseSideDivider(c, tk)
@@ -261,15 +264,19 @@ func (a *App) courseSideRow(c *ui.Context, tk design.Palette, ink listenInk,
 	key := courseStepKey(l.Slug, step, i)
 	done := a.courseDone[key]
 	on := a.courseCurrent == i
-	row := tap(c).Key("courseside:" + key).FillWidth().Height(h).PaddingX(10).Radius(12).
-		Row().AlignItems(ui.Center).Gap(10).Cursor(ui.CursorPointer)
+	row := ui.ButtonBase(c).Key("courseside:" + key).FillWidth().Height(h).
+		PaddingX(10).Radius(12).Row().AlignItems(ui.Center).Gap(10).
+		Cursor(ui.CursorPointer)
+	row.Label("跳到" + step.Title)
+	bg := ui.Transparent
 	switch {
 	case on:
-		row.Background(ink.tint)
+		bg = withAlpha(tk.Accent, 0.10)
 	case row.Hovered():
-		row.Background(tk.Well)
+		bg = tk.Well
 	}
-	row.Label("跳到" + step.Title)
+	row.Background(row.AnimateColor("bg", bg, design.Cross))
+	pressPose(row)
 	row.Children(func() {
 		rail := ui.Box(c).Width(18).Height(h).Shrink(0)
 		rail.Children(func() {
@@ -298,16 +305,13 @@ func (a *App) courseSideRow(c *ui.Context, tk design.Palette, ink listenInk,
 			default:
 				node.Background(tk.Surface).Border(1, withAlpha(tk.Ink, 0.20))
 				node.Children(func() {
-					ui.Box(c).Size(4, 4).Radius(2).Background(withAlpha(tk.Ink, 0.24))
+					text(c, itoa(i+1), 9, 600, tk.Faint)
 				})
 			}
 		})
 		ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
 			text(c, step.Title, 12.5, pickN(500, 650, on),
 				pick(tk.Muted, tk.Text, on)).MaxLines(1).Ellipsis("…")
-			if step.Optional {
-				text(c, "可选", 9, 550, tk.Faint)
-			}
 		})
 		if step.Minutes > 0 {
 			text(c, itoa(step.Minutes)+" 分钟", 9, 500, tk.Faint)
@@ -355,24 +359,6 @@ func (a *App) courseHead(c *ui.Context, tk design.Palette, ink listenInk,
 			}
 			if len(l.Steps) > 0 {
 				pill(c, tk, itoa(len(l.Steps))+" 个步骤", lucide.ListChecks(), tk.Muted, tk.Well)
-			}
-			ui.Spacer(c).Grow(1)
-			if len(l.Steps) > 1 && a.courseSideFit {
-				label := "目录"
-				if !a.courseSidePinned {
-					label = "显示目录"
-				}
-				if _, clicked := tagButton(c, tk, "course-side-toggle", label,
-					pickIcon(lucide.PanelLeftClose(), lucide.PanelLeftOpen(), !a.courseSidePinned)); clicked {
-					a.courseSidePinned = !a.courseSidePinned
-					if a.courseSidePinned {
-						// Open on the reader's own step rather than at the top
-						// of a long outline.
-						a.courseSideScroll.Y = max(0, float32(a.courseCurrent-2)*courseSideSteps)
-					}
-					a.courseSideWake(c)
-					c.Invalidate()
-				}
 			}
 		})
 		text(c, l.Title, design.SizeTitle, 700, tk.Text).LineHeight(1.2)

@@ -1046,6 +1046,17 @@ func windowSurface(c *ui.Context, tk design.Palette, panel ui.Element, k float32
 // with a more playful spring while every other sheet keeps its usual quiet
 // one; the two share every pixel of the surface itself.
 func windowSurfaceWith(c *ui.Context, tk design.Palette, panel ui.Element, k float32, closing bool, start ui.Pose, spring ui.Animation) {
+	sidePanelSurface(tk, panel)
+	windowPoseWith(c, panel, closing, start, spring)
+}
+
+// sidePanelSurface paints what every side window shares: a sheet flush to an
+// edge, the word sheet, a popover and the course outline. It owns the fill,
+// the hairline, the two shadows and, in the sketch look, the paper sheet with
+// its pencil double edge; the caller owns the shape — the radius and which
+// corners are rounded — so a sheet pinned to one edge and a card inset from
+// it still read as the same object arriving.
+func sidePanelSurface(tk design.Palette, panel ui.Element) {
 	// Two shadows: a tight one that draws the edge of the sheet, and a wide
 	// one that lifts it off the page. The wide one is what makes a large
 	// sheet read as a window rather than as part of the page, so it stays
@@ -1076,14 +1087,12 @@ func windowSurfaceWith(c *ui.Context, tk design.Palette, panel ui.Element, k flo
 				skWobbleStroke(p, rr, 21, 1.6, seed, 2.2, skOpaque(tk.Surface, tk.Ink, 0.82))
 				skWobbleStroke(p, rr, 22, 2.2, seed+7.7, 1.0, skOpaque(tk.Surface, tk.Ink, 0.36))
 			})
-		windowPoseWith(c, panel, closing, start, spring)
 		return
 	}
 	panel.Background(tk.Surface).
 		Border(1, border).
 		Shadow(0, 8, 18, -4, ui.RGBA(0, 0, 0, ambient)).
 		Shadow(0, 40, 100, -24, ui.RGBA(0, 0, 0, key))
-	windowPoseWith(c, panel, closing, start, spring)
 }
 
 // windowPose runs a window's entrance and retreat on the compositor rather

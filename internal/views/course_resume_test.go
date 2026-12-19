@@ -268,7 +268,7 @@ func TestCourseLessonResumesAndMarksDone(t *testing.T) {
 	// The outline is an overlay: it opens on request and jumps exactly.
 	a.courseDetailScroll.Y = 0
 	tt.Frame()
-	if err := tt.Click("显示目录"); err != nil {
+	if err := tt.Click("打开目录"); err != nil {
 		t.Fatalf("show outline: %v", err)
 	}
 	for i := 0; i < 30; i++ {
@@ -379,7 +379,7 @@ func TestCourseOutlineSlidesFromTheLeft(t *testing.T) {
 	if a.courseSideOpen() != 0 {
 		t.Fatalf("the outline opens on its own: %v", a.courseSideOpen())
 	}
-	if err := tt.Click("显示目录"); err != nil {
+	if err := tt.Click("打开目录"); err != nil {
 		t.Fatalf("show outline: %v", err)
 	}
 	// The pane is on its way in, not already there: the curve starts at the
@@ -388,7 +388,7 @@ func TestCourseOutlineSlidesFromTheLeft(t *testing.T) {
 		t.Fatalf("the outline jumped instead of sliding: at=%v open=%v",
 			a.courseSideAt, a.courseSideOpen())
 	}
-	for i := 0; i < 120 && a.courseSideOpen() < 0.99; i++ {
+	for i := 0; i < 400 && a.courseSideOpen() < 0.99; i++ {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
@@ -401,7 +401,7 @@ func TestCourseOutlineSlidesFromTheLeft(t *testing.T) {
 	if err := tt.Click("收起目录"); err != nil {
 		t.Fatalf("close outline: %v", err)
 	}
-	for i := 0; i < 120 && a.courseSideOpen() > 0.01; i++ {
+	for i := 0; i < 400 && a.courseSideOpen() > 0.01; i++ {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
@@ -439,7 +439,7 @@ func TestCourseOutlineKeepsItsOwnSpace(t *testing.T) {
 		t.Fatalf("a 1180 window has no room for the outline")
 	}
 	tt.SetSize(900, 820)
-	for i := 0; i < 120 && a.courseSideOpen() > 0.01; i++ {
+	for i := 0; i < 400 && a.courseSideOpen() > 0.01; i++ {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}
@@ -450,7 +450,7 @@ func TestCourseOutlineKeepsItsOwnSpace(t *testing.T) {
 		t.Fatalf("the page still believes it has room")
 	}
 	tt.SetSize(1180, 820)
-	for i := 0; i < 120 && a.courseSideOpen() < 0.99; i++ {
+	for i := 0; i < 400 && a.courseSideOpen() < 0.99; i++ {
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 	}

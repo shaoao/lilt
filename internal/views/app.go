@@ -1672,6 +1672,7 @@ func (a *App) flameLostNotice(c *ui.Context, tk design.Palette) {
 // taken from the only row that is always on screen.
 func (a *App) topBar(c *ui.Context, tk design.Palette) {
 	a.cornerButton(c, tk)
+	a.courseOutlineButton(c, tk)
 
 	ui.Spacer(c).Grow(1)
 
@@ -1804,6 +1805,46 @@ func (a *App) cornerButton(c *ui.Context, tk design.Palette) {
 		a.appPopAt = b.Bounds()
 		a.appShownAt = time.Now()
 	}
+}
+
+// courseOutlineButton is the lesson's outline, one tap away from the bar it
+// shares with the way back: the same quiet hover and the panel icon every Mac
+// app uses for a sidebar. It is absent on the shelf, and in a window too
+// narrow to seat the outline beside the text.
+func (a *App) courseOutlineButton(c *ui.Context, tk design.Palette) {
+	if a.screen != ScreenCourse || a.courseView != 1 || !a.courseLessonLoaded ||
+		len(a.courseLesson.Steps) < 2 || !a.courseSideFit {
+		return
+	}
+	icon := lucide.PanelLeftOpen()
+	if a.courseSidePinned {
+		icon = lucide.PanelLeftClose()
+	}
+	tip := pickTernary("打开目录", "收起目录", a.courseSidePinned)
+	b := ui.ButtonBase(c).Key("course-outline").Size(32, 32).Radius(10).Center().
+		Cursor(ui.CursorPointer)
+	bg := ui.Transparent
+	if b.Hovered() {
+		bg = hoverFill(tk)
+	}
+	b.Background(b.AnimateColor("bg", bg, design.Cross))
+	b.Label(tip)
+	smallTip(c, tk, b, tip)
+	pressPose(b)
+	b.Children(func() {
+		ui.Icon(c, icon).FontSize(16).TextColor(pick(tk.Muted, tk.Text, a.courseSidePinned))
+	})
+	if !b.Clicked() {
+		return
+	}
+	a.courseSidePinned = !a.courseSidePinned
+	if a.courseSidePinned {
+		// Open on the reader's own step rather than at the top of a long
+		// outline.
+		a.courseSideScroll.Y = max(0, float32(a.courseCurrent-2)*courseSideSteps)
+	}
+	a.courseSideWake(c)
+	c.Invalidate()
 }
 
 // appSwitcher is the little card the corner button opens: the other app in
