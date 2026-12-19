@@ -9,6 +9,73 @@ import (
 	"lilt/internal/speecher"
 )
 
+// TestCourseSampleAnswerFolds pins the disclosure: the answer is hidden
+// until 显示答案 is pressed, then the words parsed from the page appear.
+func TestCourseSampleAnswerFolds(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.screen = ScreenCourse
+	a.courseView = 1
+	a.courseCatalog = courseTestCatalog()
+	a.courseCatalogLoaded = true
+	a.courseSlug = "test"
+	a.courseLesson = speecher.CourseLesson{
+		Slug: "test", Level: "a1", No: 1, Title: "答案",
+		Steps: []speecher.CourseStep{{
+			ID: "s0", Title: "语法",
+			Blocks: []speecher.CourseBlock{{
+				Kind: "sample", Title: "显示答案",
+				Child: []speecher.CourseBlock{{
+					Kind: "p", Spans: []speecher.Span{{Text: "三个词——I am Tom", EN: false}},
+				}},
+			}},
+		}},
+	}
+	a.courseLessonLoaded = true
+	a.courseDone = map[string]bool{}
+	a.courseEnsureState()
+	tt.Frame()
+	for i := 0; i < 20; i++ {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+	if !tt.HasText("显示答案") {
+		t.Fatalf("the disclosure is missing")
+	}
+	if tt.HasText("I am Tom") {
+		t.Fatalf("the answer should start folded")
+	}
+	if err := tt.Click("显示答案"); err != nil {
+		t.Fatalf("show answer: %v", err)
+	}
+	for i := 0; i < 4; i++ {
+		tt.Frame()
+	}
+	if !tt.HasText("I am Tom") {
+		t.Fatalf("the answer did not open")
+	}
+}
+
+// TestCourseRecoversAfterAnotherApp pins the return path: leaving the course
+// frees the lesson, and coming back must open it again instead of showing a
+// blank page.
+func TestCourseRecoversAfterAnotherApp(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.screen = ScreenCourse
+	a.courseView = 1
+	a.courseSlug = ""
+	a.courseLessonLoaded = false
+	a.courseCatalog = courseTestCatalog()
+	a.courseCatalogLoaded = true
+	a.Prog.LastCourse = "a1-01"
+	tt.Frame()
+	if a.courseSlug != "a1-01" || !a.courseLessonBusy {
+		t.Fatalf("the lesson was not reopened: slug=%q busy=%v", a.courseSlug, a.courseLessonBusy)
+	}
+	if !tt.HasText("正在打开课程") {
+		t.Fatalf("the page is blank after returning")
+	}
+}
+
 // TestCourseShelfShowsResumeAndCompletion pins the shelf marks: the lesson
 // in progress carries 继续 and is offered as the resume card, and a finished
 // one carries 已完成.
@@ -56,17 +123,22 @@ func TestCourseFilterSheetAndHidesDone(t *testing.T) {
 		t.Fatalf("filter button: %v", err)
 	}
 	tt.Frame()
-	for _, want := range []string{"筛选课程", "只看未完成", "复习与测试", "显示 3 / 3 课"} {
+	for _, want := range []string{"筛选课程", "未完成", "复习与测试", "显示 3 / 3 课"} {
 		if !tt.HasText(want) {
 			t.Errorf("filter sheet is missing %q", want)
 		}
 	}
 
-	a.courseFilterOpen = false
-	a.courseHideDone = true
+	if err := tt.Click("未完成"); err != nil {
+		t.Fatalf("未完成: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("关闭"); err != nil {
+		t.Fatalf("close filter: %v", err)
+	}
 	tt.Frame()
 	if tt.HasText("问对方名字") {
-		t.Fatalf("a finished lesson stayed under 只看未完成")
+		t.Fatalf("a finished lesson stayed under 未完成")
 	}
 	if !tt.HasText("自我介绍") {
 		t.Fatalf("the unfinished lesson disappeared")
@@ -112,6 +184,23 @@ func TestCourseLessonResumesAndMarksDone(t *testing.T) {
 	}, time.Now())
 	a.courseLoadSpot()
 	tt.Frame()
+	for i := 0; i < 24; i++ {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+	// The page opens at the top; the prompt offers the saved place.
+	if a.courseDetailScroll.Y > 1 {
+		t.Fatalf("the lesson should open at the top, y=%v", a.courseDetailScroll.Y)
+	}
+	if !tt.HasText("继续上次学习") {
+		t.Fatalf("the resume prompt did not appear")
+	}
+	if err := tt.Click("继续第 2 步"); err != nil {
+		t.Fatalf("continue: %v", err)
+	}
+	if a.courseResumeAsk || a.courseJump == "" {
+		t.Fatalf("continue did not arm a jump: ask=%v jump=%q", a.courseResumeAsk, a.courseJump)
+	}
 	for i := 0; i < 60; i++ {
 		tt.Advance(20 * time.Millisecond)
 		tt.Frame()
@@ -123,9 +212,42 @@ func TestCourseLessonResumesAndMarksDone(t *testing.T) {
 	if a.courseCurrent != 1 {
 		t.Fatalf("current step = %d, want 1", a.courseCurrent)
 	}
-	for _, want := range []string{"继续上次学习", "当前位置", "已完成", "第 2 / 3 步"} {
-		if !tt.HasText(want) {
-			t.Errorf("lesson is missing %q", want)
+	if tt.HasText("继续上次学习") {
+		t.Fatalf("the resume prompt stayed after continuing")
+	}
+
+	// The outline is an overlay: it opens on request and jumps exactly.
+	a.courseDetailScroll.Y = 0
+	tt.Frame()
+	if err := tt.Click("显示目录"); err != nil {
+		t.Fatalf("show outline: %v", err)
+	}
+	for i := 0; i < 30; i++ {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	if !tt.HasText("课程目录") {
+		t.Fatalf("the outline did not open")
+	}
+	if !tt.HasText("已完成 1 / 3") {
+		t.Fatalf("the outline progress is wrong")
+	}
+	before := a.courseDetailScroll.Y
+	if err := tt.Click("跳到练习"); err != nil {
+		t.Fatalf("jump to 练习: %v", err)
+	}
+	for i := 0; i < 60; i++ {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	if a.courseCurrent != 2 || a.courseDetailScroll.Y <= before {
+		t.Fatalf("jump landed at step %d y=%v (before %v)",
+			a.courseCurrent, a.courseDetailScroll.Y, before)
+	}
+	if y, ok := a.courseStepAbs["test:s2"]; ok {
+		want := max(0, y-a.courseContentTop-8)
+		if d := a.courseDetailScroll.Y - want; d < -2 || d > 2 {
+			t.Fatalf("jump is off by %v (y=%v want=%v)", d, a.courseDetailScroll.Y, want)
 		}
 	}
 }

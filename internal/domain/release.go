@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.89"
+const Version = "0.1.90"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,18 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.90",
+		Date:    "2026-12-20",
+		Changes: []Change{
+			{"优化", "课程目录改为浮层：鼠标在左边缘悬浮会唤醒一半，点击固定；行高统一、单条进度条，滑入滑出有动画，不再挤压正文，滚动与跳转更顺滑。"},
+			{"修复", "修正目录跳转的定位偏差与闪动；正在阅读时的完成判断改为本地即时计算，只在答题状态变化时扫描，减少每帧开销。"},
+			{"调整", "课程打开后始终停在顶部；有学习记录时在「完成本课后你将能够」下方出现一张续学卡，点「继续」精确回到上次位置并消失。"},
+			{"调整", "移除主内容里的位置进度条与顶部续学横幅，进度只在目录里简短显示；筛选改为「未完成」「复习与测试」两个点击按钮。"},
+			{"修复", "从其他页面返回课程时不再白屏，会自动重新打开上次的课程；「显示答案」默认收起，并修复答案解析为空的问题。"},
+			{"优化", "答题检查后留下印章式判定；排序题的作答区保留虚线与判定痕迹；课程进入与侧栏增加过渡动画。"},
+		},
+	},
 	{
 		Version: "0.1.89",
 		Date:    "2026-12-20",

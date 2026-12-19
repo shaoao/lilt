@@ -6,9 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"lilt/internal/design"
 	"lilt/internal/domain"
-	"lilt/internal/speecher"
 )
 
 // A course lesson is long: nine steps of grammar, dialogue and exercises.
@@ -17,23 +15,25 @@ import (
 // again can put them back where they were instead of at the top.
 
 // courseLoadSpot reads a lesson's record into the page's own state. It is
-// called when a lesson opens, before the body arrives.
+// called when a lesson opens, before the body arrives. The page still
+// starts at the top; the record only decides whether the resume prompt is
+// offered.
 func (a *App) courseLoadSpot() {
 	rec := a.Prog.CourseRecordOf(a.courseSlug)
 	a.courseDone = map[string]bool{}
+	a.courseDoneN = 0
 	for _, key := range rec.Done {
 		a.courseDone[key] = true
+		a.courseDoneN++
 	}
 	a.courseComplete = rec.Complete
-	a.courseResumeStep = rec.Step
-	a.courseResumeIndex = rec.Index
-	a.courseResumeOffset = rec.Offset
-	a.courseResumeTry = 0
-	a.courseResumeDone = rec.Step == "" && rec.Offset < 1
+	a.courseResumeAsk = rec.Step != "" &&
+		!(rec.Index == 0 && rec.Offset <= 1 && len(rec.Done) == 0)
 	a.courseStepEnter = time.Now()
 	a.courseStepEnterIdx = a.courseCurrent
 	a.courseSaveAt = time.Now().Add(900 * time.Millisecond)
-	a.courseSavedY = -1
+	a.courseTaskStamp = 0
+	a.courseTaskSeen = 0
 }
 
 // courseStoreSpot writes the reader's place and the lesson's finished steps
@@ -75,9 +75,10 @@ func (a *App) courseStoreSpot(now time.Time) bool {
 }
 
 // courseNoteProgress is called after the lesson has laid out. It marks a
-// step finished once the reader has stayed on it and moved on, marks a task
-// step finished when every exercise in it has been checked, watches for the
-// whole lesson being done, and saves the place now and then.
+// step finished once the reader has stayed on it and moved on, watches for
+// the whole lesson being done, and saves the place now and then. Task
+// completion is scanned only when a verdict changed, so a quiet frame costs
+// almost nothing and the page can hold a fast refresh rate.
 func (a *App) courseNoteProgress(c *ui.Context) {
 	if !a.courseLessonLoaded || len(a.courseLesson.Steps) == 0 {
 		return
@@ -99,20 +100,23 @@ func (a *App) courseNoteProgress(c *ui.Context) {
 		now.Sub(a.courseStepEnter) >= 2*time.Second {
 		a.courseMarkDone(idx)
 	}
-	a.courseRefreshTaskDone()
-	if !a.courseComplete && a.courseAllDone() {
-		a.courseComplete = true
-		a.noteNow("这一课学完了")
+	if a.courseTaskStamp != a.courseTaskSeen {
+		a.courseTaskSeen = a.courseTaskStamp
+		a.courseRefreshTaskDone()
 	}
 	if a.courseSaveAt.IsZero() || now.After(a.courseSaveAt) {
 		if a.courseStoreSpot(now) {
-			a.saveSoon(c)
+			if a.courseSaveDiskAt.IsZero() || now.After(a.courseSaveDiskAt) {
+				a.saveSoon(c)
+				a.courseSaveDiskAt = now.Add(10 * time.Second)
+			}
 		}
-		a.courseSaveAt = now.Add(1500 * time.Millisecond)
+		a.courseSaveAt = now.Add(time.Second)
 	}
 }
 
-// courseMarkDone marks one step of the open lesson finished.
+// courseMarkDone marks one step of the open lesson finished. The count and
+// the lesson's completion move with it, locally and at once.
 func (a *App) courseMarkDone(i int) {
 	if i < 0 || i >= len(a.courseLesson.Steps) {
 		return
@@ -121,8 +125,14 @@ func (a *App) courseMarkDone(i int) {
 		a.courseDone = map[string]bool{}
 	}
 	key := courseStepKey(a.courseSlug, a.courseLesson.Steps[i], i)
-	if !a.courseDone[key] {
-		a.courseDone[key] = true
+	if a.courseDone[key] {
+		return
+	}
+	a.courseDone[key] = true
+	a.courseDoneN++
+	if !a.courseComplete && a.courseAllDone() {
+		a.courseComplete = true
+		a.noteNow("这一课学完了")
 	}
 }
 
@@ -172,92 +182,9 @@ func (a *App) courseAllDone() bool {
 }
 
 // courseDoneCount is how many steps are finished, optional ones included.
+// It is maintained as steps are marked rather than counted per frame.
 func (a *App) courseDoneCount() int {
-	n := 0
-	for i, step := range a.courseLesson.Steps {
-		if a.courseDone[courseStepKey(a.courseSlug, step, i)] {
-			n++
-		}
-	}
-	return n
-}
-
-// courseRemainMinutes is the reading time still ahead: the minutes of the
-// steps not finished yet. A lesson whose steps carry no time falls back to
-// its own estimate, scaled by the share of steps left.
-func (a *App) courseRemainMinutes(l speecher.CourseLesson) int {
-	left := 0
-	for i, step := range l.Steps {
-		if a.courseDone[courseStepKey(l.Slug, step, i)] {
-			continue
-		}
-		left += step.Minutes
-	}
-	if left > 0 {
-		return left
-	}
-	if l.Minutes > 0 && len(l.Steps) > 0 {
-		share := float32(len(l.Steps)-a.courseDoneCount()) / float32(len(l.Steps))
-		return int(float32(l.Minutes)*share + 0.5)
-	}
-	return 0
-}
-
-// courseApplyResume scrolls to the recorded spot once the step positions
-// are known. It runs for a few frames, because the first frame that draws a
-// lesson does not yet know where its sections sat.
-func (a *App) courseApplyResume(c *ui.Context) {
-	if a.courseResumeDone {
-		return
-	}
-	if a.courseResumeStep == "" {
-		a.courseResumeDone = true
-		return
-	}
-	idx := a.courseResumeIndex
-	if idx < 0 || idx >= len(a.courseLesson.Steps) {
-		a.courseResumeDone = true
-		return
-	}
-	useOffset := a.courseResumeOffset > 1
-	if !useOffset && idx == 0 {
-		a.courseResumeDone = true
-		return
-	}
-	var target float32
-	if useOffset {
-		if a.courseDetailScroll.MaxY <= 0 {
-			a.courseResumeTry++
-			if a.courseResumeTry < 40 {
-				c.After(60 * time.Millisecond)
-			}
-			return
-		}
-		target = min(a.courseResumeOffset, a.courseDetailScroll.MaxY)
-	} else {
-		y, ok := a.courseStepAbs[a.courseResumeStep]
-		rel := y - a.courseContentTop
-		if !ok || rel <= 0 || a.courseDetailScroll.MaxY <= 0 {
-			a.courseResumeTry++
-			if a.courseResumeTry < 40 {
-				c.After(60 * time.Millisecond)
-			}
-			return
-		}
-		target = max(0, rel-8)
-	}
-	a.courseDetailScroll.ScrollTo(0, target, design.Settle)
-	a.courseCurrent = idx
-	a.courseStepEnterIdx = idx
-	a.courseStepEnter = time.Now()
-	// Hold the step while the spring settles, then let the scroll take over.
-	a.courseJump = a.courseResumeStep
-	a.courseJumpTry = 0
-	a.courseResumeTry++
-	if a.courseResumeTry >= 2 {
-		a.courseResumeDone = true
-	}
-	c.After(60 * time.Millisecond)
+	return a.courseDoneN
 }
 
 // sameDone compares a stored done list with the page's set.

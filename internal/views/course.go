@@ -89,6 +89,7 @@ func (a *App) coursePage(c *ui.Context, tk design.Palette) {
 	a.pollCourse(c)
 	a.ensureCourseCatalog()
 	a.courseEnsureState()
+	a.courseRecoverLesson()
 	page := ui.Column(c).Grow(1).Basis(0).MinHeight(0).Key("course-page:" + itoa(a.courseView))
 	design.PageIn(c, page, a.courseDir, 700+a.coursePageKey)
 	page.Children(func() {
@@ -98,6 +99,22 @@ func (a *App) coursePage(c *ui.Context, tk design.Palette) {
 			a.courseShelfPage(c, tk)
 		}
 	})
+}
+
+// courseRecoverLesson puts a lesson back on screen when the app is returned
+// to from another page. Leaving the course frees its parsed body; coming
+// back must not leave an empty page, so the last lesson is opened again from
+// the cache or the network.
+func (a *App) courseRecoverLesson() {
+	if a.courseView != 1 || a.courseLessonLoaded || a.courseLessonBusy || a.courseSlug != "" {
+		return
+	}
+	slug := a.Prog.LastCourse
+	if slug == "" {
+		a.courseView = 0
+		return
+	}
+	a.openCourseLesson(slug)
 }
 
 // pollCourse takes results from the workers and keeps the audio's clock
@@ -250,11 +267,16 @@ func (a *App) courseUnloadLesson() {
 	a.courseLessonErr = ""
 	a.courseSlug = ""
 	a.courseDone = nil
+	a.courseDoneN = 0
 	a.courseComplete = false
-	a.courseResumeStep = ""
-	a.courseResumeOffset = 0
-	a.courseResumeIndex = 0
-	a.courseResumeDone = true
+	a.courseResumeAsk = false
+	a.courseTaskStamp = 0
+	a.courseTaskSeen = 0
+	a.courseJump = ""
+	a.courseJumpUseY = false
+	a.courseJumpTry = 0
+	a.courseSidePeek = false
+	a.courseSideAt = time.Time{}
 	a.courseChecked = nil
 	a.courseScores = nil
 	a.courseReveal = nil
@@ -297,6 +319,10 @@ func (a *App) openCourseLesson(slug string) {
 	a.courseStepAbs = map[string]float32{}
 	a.courseCurrent = 0
 	a.courseDetailScroll.Y = 0
+	a.courseJump = ""
+	a.courseJumpUseY = false
+	a.courseJumpTry = 0
+	a.courseSidePeek = false
 	a.lookupOn = false
 	a.courseLesson = speecher.CourseLesson{Slug: slug}
 	if e := a.courseEntry(slug); e != nil {
@@ -305,11 +331,13 @@ func (a *App) openCourseLesson(slug string) {
 		a.courseLesson.Title = e.Title
 	}
 	// The record says where this lesson was left, and names it as the one
-	// the course shelf offers to continue.
+	// the course shelf offers to continue. The page itself still opens at
+	// the top; a prompt offers to go back to the saved place.
 	a.courseLoadSpot()
 	rec := a.Prog.CourseRecordOf(slug)
-	rec.Step, rec.Index, rec.Title = a.courseResumeStep, a.courseResumeIndex, a.courseLesson.Title
-	rec.Offset, rec.Total, rec.Complete = a.courseResumeOffset, rec.Total, a.courseComplete
+	if rec.Title == "" {
+		rec.Title = a.courseLesson.Title
+	}
 	a.Prog.PutCourseRecord(slug, rec, time.Now())
 	a.beginLiveClock(liveCourse)
 	a.save()
@@ -995,7 +1023,7 @@ func (a *App) courseFilterSheet(c *ui.Context, tk design.Palette, ink listenInk)
 	}
 	winW, winH := c.Size()
 	w := min(float32(352), winW-32)
-	h := min(float32(248), winH-72)
+	h := min(float32(222), winH-72)
 	x, y := popoverAt(a.courseFilterAnchor, 0, 0, winW, winH, w, h)
 	sheetScrim(c, tk, false, false, close)
 	ui.Overlay(c, func() {
@@ -1027,30 +1055,49 @@ func (a *App) courseFilterSheet(c *ui.Context, tk design.Palette, ink listenInk)
 				})
 				hairline(c, tk)
 				ui.Column(c).FillWidth().Padding(10, 14, 14, 14).Gap(12).Children(func() {
-					toggle := func(key, title, note string, on bool, set func(bool)) {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-							ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
-								text(c, title, design.SizeCallout, 600, tk.Text)
-								text(c, note, design.SizeMicro, 400, tk.Faint)
-							})
-							track := ui.Row(c).Shrink(0).Height(28).Padding(3).Gap(2).Radius(9).
-								Background(tk.Well)
-							if tk.Sketch {
-								track = skFrame(track, tk, 9)
+					text(c, "选择要显示的课程", design.SizeCaption, 500, tk.Faint)
+					ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
+						choice := func(key, title string, on bool, set func(bool)) {
+							b := tap(c).Key("cf:" + key).Height(36).PaddingX(14).Radius(10).
+								Row().AlignItems(ui.Center).Gap(6).Cursor(ui.CursorPointer)
+							bg, fg := tk.Well, tk.Muted
+							if on {
+								bg, fg = ink.tint, ink.text(tk)
+							} else if b.Hovered() {
+								bg = hoverWash(tk)
 							}
-							track.Children(func() {
-								a.segment(c, tk, key, "关", !on, func() { set(false) })
-								a.segment(c, tk, key, "开", on, func() { set(true) })
+							b.Background(b.AnimateColor("bg", bg, design.Cross))
+							if tk.Sketch {
+								col := withAlpha(tk.Ink, 0.45)
+								if on {
+									col = withAlpha(ink.text(tk), 0.62)
+								}
+								skOutline(b, 9, col, 1.25, skSeed("cf"+key))
+							}
+							b.Label(title)
+							b.Children(func() {
+								if on {
+									ui.Icon(c, lucide.Check()).FontSize(12).TextColor(fg)
+								}
+								text(c, title, design.SizeCaption, 600, fg)
 							})
+							if b.Clicked() {
+								set(!on)
+								c.Invalidate()
+							}
+						}
+						choice("done", "未完成", a.courseHideDone, func(v bool) {
+							a.courseHideDone = v
+							if v {
+								a.courseOnlyReview = false
+							}
 						})
-					}
-					toggle("cfdone", "只看未完成", "隐藏已经学完的课", a.courseHideDone, func(v bool) {
-						a.courseHideDone = v
-						c.Invalidate()
-					})
-					toggle("cfreview", "复习与测试", "只看复习课与级别测试", a.courseOnlyReview, func(v bool) {
-						a.courseOnlyReview = v
-						c.Invalidate()
+						choice("review", "复习与测试", a.courseOnlyReview, func(v bool) {
+							a.courseOnlyReview = v
+							if v {
+								a.courseHideDone = false
+							}
+						})
 					})
 					hairline(c, tk)
 					shown, total := a.courseFilterCount()

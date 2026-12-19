@@ -1077,8 +1077,6 @@ type App struct {
 	// coordinate space, so their difference is the section's place in the
 	// content whether the page is translated or not.
 	courseContentTop float32
-	courseJump       string
-	courseJumpTry    int
 	courseCurrent    int
 	// courseChecked, courseScores and courseReveal are one task's verdicts
 	// and its answer key, keyed by the lesson slug and task number.
@@ -1102,27 +1100,38 @@ type App struct {
 	courseAudioGen    int
 	courseAudioCh     chan courseAudioLoaded
 
-	// The lesson's place and finish marks. courseDone holds the step keys
-	// finished in this lesson, loaded from the record on open and written
-	// back as the reader moves. courseResumeStep and courseResumeOffset are
-	// the recorded spot waiting to be scrolled to once the page has a
-	// height; courseResumeTry counts the frames spent waiting for it.
+	// The lesson's finish marks. courseDone holds the step keys finished in
+	// this lesson, loaded from the record on open and written back as the
+	// reader moves. courseDoneN is kept in step with it so the page never
+	// has to walk every step just to count them, and courseTaskStamp is
+	// bumped when a verdict changes so the task scan runs on a change, not
+	// on every frame.
 	courseDone         map[string]bool
+	courseDoneN        int
 	courseComplete     bool
-	courseResumeStep   string
-	courseResumeOffset float32
-	courseResumeIndex  int
-	courseResumeTry    int
-	courseResumeDone   bool
+	courseTaskStamp    int
+	courseTaskSeen     int
+	courseResumeAsk    bool
 	courseStepEnter    time.Time
 	courseStepEnterIdx int
 	courseSaveAt       time.Time
-	courseSavedY       float32
-	// courseSidebar keeps the outline pane; courseFilter is the small 筛选
-	// sheet, courseHideDone and courseOnlyReview are its two switches.
-	courseSidebar      bool
-	courseSidebarInit  bool
-	courseSideScroll   ui.ScrollState
+	courseSaveDiskAt   time.Time
+	// A jump asked for by the rail, the outline or the resume prompt. When
+	// courseJumpUseY is set the page scrolls to the saved offset itself
+	// rather than to the step's top.
+	courseJump     string
+	courseJumpTry  int
+	courseJumpY    float32
+	courseJumpUseY bool
+	// The outline pane: pinned by the header button (or a click on the
+	// peek), woken by hovering the left edge, and drawn as an overlay so the
+	// lesson's layout never changes under it. courseSideAt is when the last
+	// open or close began.
+	courseSidePinned   bool
+	courseSidePeek     bool
+	courseSideAt       time.Time
+	courseSideFrom     float32
+	courseSideTo       float32
 	courseFilterOpen   bool
 	courseFilterAt     time.Time
 	courseFilterAnchor ui.Rect

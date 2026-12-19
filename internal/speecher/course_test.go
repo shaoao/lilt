@@ -3,6 +3,9 @@ package speecher
 import (
 	"strings"
 	"testing"
+
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 const courseCatalogFixture = `<html><body><main class="ls-page">
@@ -145,6 +148,39 @@ const courseLessonFixture = `<html><body><main class="ls-page">
 </section>
 <nav class="ls-nav"><a class="is-next" href="/zh/english/lessons/a1-04"><span class="ls-navcard-k">下一课</span><b>介绍别人</b></a></nav>
 </main></body></html>`
+
+// TestSampleAnswerIsReadWhenBoxIsEmpty pins the disclosure fallback: when a
+// details' box is only empty paragraphs, the answer beside it must still be
+// read. The live site does exactly this on a1-01.
+func TestSampleAnswerIsReadWhenBoxIsEmpty(t *testing.T) {
+	doc, err := html.Parse(strings.NewReader(`<html><body><div>
+		<details><summary>显示答案</summary>
+		<div class="box"><p></p><p></p><p></p></div>
+		<div class="ans"><p>三个词——I am Tom</p></div>
+		</details></div></body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := findNode(doc, func(n *html.Node) bool {
+		return n.Type == html.ElementNode && n.DataAtom == atom.Body
+	})
+	if body == nil {
+		t.Fatal("no body")
+	}
+	blocks := parseCourseBlocks(body)
+	if len(blocks) == 0 || blocks[0].Kind != "sample" {
+		t.Fatalf("blocks = %+v", blocks)
+	}
+	if len(blocks[0].Child) == 0 {
+		t.Fatalf("the answer was dropped: %+v", blocks[0])
+	}
+	if !courseBlocksHaveText(blocks[0].Child) {
+		t.Fatalf("the answer is blank: %+v", blocks[0].Child)
+	}
+	if got := spansPlain(blocks[0].Child[0].Spans); !strings.Contains(got, "I am Tom") {
+		t.Fatalf("answer = %q", got)
+	}
+}
 
 func TestParseCourseLesson(t *testing.T) {
 	l, err := ParseCourseLesson("a1-03", []byte(courseLessonFixture))

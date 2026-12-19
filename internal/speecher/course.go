@@ -220,7 +220,7 @@ const (
 	courseLessonMax = 4
 	// courseSchema rides in the cache names. A parser change that adds a
 	// field or a colour must not be served from JSON written by the old one.
-	courseSchema = "v4"
+	courseSchema = "v5"
 )
 
 type courseEntry struct {
@@ -569,19 +569,42 @@ func parseCourseBlocks(body *html.Node) []CourseBlock {
 			case c.DataAtom == atom.Table:
 				out = append(out, parseCourseTable(c))
 			case c.DataAtom == atom.Details:
-				if box := findNode(c, func(n *html.Node) bool { return hasClass(n, "box") }); box != nil {
-					title := "示例"
-					if s := findNode(c, func(n *html.Node) bool {
-						return n.Type == html.ElementNode && n.DataAtom == atom.Summary
-					}); s != nil {
-						title = plainText(s)
-					}
-					out = append(out, CourseBlock{
-						Kind:  "sample",
-						Title: title,
-						Child: parseCourseBlocks(box),
-					})
+				title := "示例"
+				if s := findNode(c, func(n *html.Node) bool {
+					return n.Type == html.ElementNode && n.DataAtom == atom.Summary
+				}); s != nil {
+					title = plainText(s)
 				}
+				// The site wraps the answer in a box beside the summary,
+				// but the box is sometimes only the disclosure's furniture
+				// (six empty paragraphs). Read it first; if it holds no
+				// words, read everything else under the details, then fall
+				// back to the details' own text. An answer that is on the
+				// page must never arrive blank.
+				var child []CourseBlock
+				if box := findNode(c, func(n *html.Node) bool { return hasClass(n, "box") }); box != nil {
+					child = parseCourseBlocks(box)
+				}
+				if !courseBlocksHaveText(child) {
+					child = nil
+					for d := c.FirstChild; d != nil; d = d.NextSibling {
+						if d.Type != html.ElementNode || d.DataAtom == atom.Summary {
+							continue
+						}
+						child = append(child, parseCourseBlocks(d)...)
+					}
+				}
+				child = dropEmptyCourseBlocks(child)
+				if !courseBlocksHaveText(child) {
+					if body := strings.TrimSpace(strings.TrimPrefix(plainText(c), title)); body != "" {
+						child = []CourseBlock{{Kind: "p", Spans: []Span{{Text: body, EN: isLatinRun(body)}}}}
+					}
+				}
+				out = append(out, CourseBlock{
+					Kind:  "sample",
+					Title: title,
+					Child: child,
+				})
 			case c.DataAtom == atom.P:
 				if hasClass(c, "lsn-fix-h") || hasClass(c, "lsn-fix-why") || hasClass(c, "lsn-turn") {
 					continue
@@ -624,6 +647,57 @@ func parseCourseBlocks(body *html.Node) []CourseBlock {
 		}
 	}
 	walk(body)
+	return out
+}
+
+// courseBlocksHaveText reports whether a run of blocks carries any words a
+// reader could see. It is used to tell a parsed answer from furniture: the
+// site's disclosure sometimes holds only empty paragraphs.
+func courseBlocksHaveText(blocks []CourseBlock) bool {
+	for _, b := range blocks {
+		if courseSpansHaveText(b.Spans) || courseSpanListsHaveText(b.Items) ||
+			len(b.Rows) > 0 || len(b.Turns) > 0 || len(b.Words) > 0 ||
+			b.Task != nil || b.Fix != nil ||
+			strings.TrimSpace(b.Note) != "" || strings.TrimSpace(b.Title) != "" ||
+			len(b.Child) > 0 && courseBlocksHaveText(b.Child) {
+			return true
+		}
+	}
+	return false
+}
+
+func courseSpansHaveText(spans []Span) bool {
+	for _, s := range spans {
+		if strings.TrimSpace(s.Text) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func courseSpanListsHaveText(lists [][]Span) bool {
+	for _, spans := range lists {
+		if courseSpansHaveText(spans) {
+			return true
+		}
+	}
+	return false
+}
+
+// dropEmptyCourseBlocks removes paragraph-like blocks that hold no words,
+// so an answer made of six empty paragraphs renders as nothing rather than
+// as six gaps.
+func dropEmptyCourseBlocks(in []CourseBlock) []CourseBlock {
+	out := in[:0]
+	for _, b := range in {
+		switch b.Kind {
+		case "p", "heading", "list":
+			if !courseSpansHaveText(b.Spans) && !courseSpanListsHaveText(b.Items) {
+				continue
+			}
+		}
+		out = append(out, b)
+	}
 	return out
 }
 
