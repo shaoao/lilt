@@ -1112,19 +1112,26 @@ type App struct {
 	courseStepEnterIdx int
 	courseSaveAt       time.Time
 	courseSaveDiskAt   time.Time
-	// A jump asked for by the rail, the outline or the resume prompt. When
-	// courseJumpUseY is set the page scrolls to the saved offset itself
-	// rather than to the step's top.
+	// A jump asked for by the rail, the outline or the resume prompt. The
+	// target is fixed once when the jump is armed — the saved viewport for a
+	// resume, the step's own heading for a jump — so the glide never chases
+	// a number that a landing frame moved.
 	courseJump     string
 	courseJumpTry  int
 	courseJumpY    float32
 	courseJumpUseY bool
-	// The outline pane: opened and closed by the header button or its own
-	// close mark, and embedded at the left of the page. It slides in from
-	// the left while the lesson shifts just enough to clear it.
+	// courseScrollTop is the window y of the lesson's scroll viewport, read
+	// each frame so a step's place in the lesson can be worked out from its
+	// window bounds: the bar above it must not become part of the offset.
+	courseScrollTop float32
+	// The outline is a column beside the lesson, not an overlay: it takes
+	// its own width in the page, opens and closes on the header button or
+	// its own close mark, and puts itself away when the window is too
+	// narrow to seat it beside the text and comes back when there is room.
 	// courseSideAt is when the last open or close began; From and To are the
 	// openness it moves between, as 0 shut and 1 open.
 	courseSidePinned   bool
+	courseSideFit      bool
 	courseSideAt       time.Time
 	courseSideFrom     float32
 	courseSideTo       float32

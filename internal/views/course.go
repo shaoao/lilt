@@ -321,6 +321,7 @@ func (a *App) openCourseLesson(slug string) {
 	a.courseSel = map[string]*string{}
 	a.courseOrder = map[string][]int{}
 	a.courseStepAbs = map[string]float32{}
+	a.courseScrollTop = 0
 	a.courseCurrent = 0
 	a.courseDetailScroll.Y = 0
 	a.courseJump = ""

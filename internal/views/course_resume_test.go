@@ -294,7 +294,7 @@ func TestCourseLessonResumesAndMarksDone(t *testing.T) {
 			a.courseCurrent, a.courseDetailScroll.Y, before)
 	}
 	if y, ok := a.courseStepAbs["test:s2"]; ok {
-		want := y - 8
+		want := max(0, y-courseJumpLead)
 		if d := a.courseDetailScroll.Y - want; d < -2 || d > 2 {
 			t.Fatalf("jump is off by %v (y=%v want=%v)", d, a.courseDetailScroll.Y, want)
 		}
@@ -407,6 +407,55 @@ func TestCourseOutlineSlidesFromTheLeft(t *testing.T) {
 	}
 	if open := a.courseSideOpen(); open > 0.01 {
 		t.Fatalf("the outline did not settle shut: %v", open)
+	}
+}
+
+// TestCourseOutlineKeepsItsOwnSpace pins the layout rule: the outline is a
+// column beside the lesson and puts itself away when the window has no room
+// for both, then comes back by itself when the window is widened.
+func TestCourseOutlineKeepsItsOwnSpace(t *testing.T) {
+	a, tt := newTestApp(t)
+	a.screen = ScreenCourse
+	a.courseView = 1
+	a.courseCatalog = courseTestCatalog()
+	a.courseCatalogLoaded = true
+	a.courseSlug = "test"
+	a.courseLesson = speecher.CourseLesson{
+		Slug: "test", Level: "a1", Title: "占位",
+		Steps: []speecher.CourseStep{
+			{ID: "s0", Title: "语法", Minutes: 5},
+			{ID: "s1", Title: "发音", Minutes: 5},
+			{ID: "s2", Title: "练习", Minutes: 5},
+		},
+	}
+	a.courseLessonLoaded = true
+	a.courseDone = map[string]bool{}
+	a.courseEnsureState()
+	a.courseSidePinned = true
+	a.courseSideAt = time.Time{}
+	a.courseSideFrom, a.courseSideTo = 1, 1
+	tt.Frame()
+	if !a.courseSideFit {
+		t.Fatalf("a 1180 window has no room for the outline")
+	}
+	tt.SetSize(900, 820)
+	for i := 0; i < 120 && a.courseSideOpen() > 0.01; i++ {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+	if open := a.courseSideOpen(); open > 0.01 {
+		t.Fatalf("the outline stayed open in a 900 window: %v", open)
+	}
+	if a.courseSideFit {
+		t.Fatalf("the page still believes it has room")
+	}
+	tt.SetSize(1180, 820)
+	for i := 0; i < 120 && a.courseSideOpen() < 0.99; i++ {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+	if open := a.courseSideOpen(); open < 0.99 {
+		t.Fatalf("the outline did not return when the window widened: %v", open)
 	}
 }
 

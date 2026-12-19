@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.91"
+const Version = "0.1.92"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,17 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.92",
+		Date:    "2026-12-20",
+		Changes: []Change{
+			{"优化", "课程页滚动明显更顺：侧栏不再是浮层，也不再给正文整体加位移变换，而是页面里真实的一列，正文在旁边排版，滚动与悬停不再让整页重绘。"},
+			{"优化", "侧栏改成和「本组词」一样的样式：整幅面板、标题与完成进度、发丝分隔线、统一行高；手绘主题带铅笔边与纸面质感。"},
+			{"修复", "目录跳转不再偏移：按滚动视口换算正文坐标，跳到「发音」这类步骤时正好把该步骤的一级标题露在顶部，目标一次锁定后平滑滑过去，不再中途被落点拉扯。"},
+			{"优化", "窗口变窄放不下两侧时侧栏自动收起，变宽后自动回来；侧栏展开时正文会让出位置，不再被盖住。"},
+			{"优化", "新增窗口尺寸与跳转精度的测试，以及课程页在侧栏打开时的帧预算测试。"},
+		},
+	},
 	{
 		Version: "0.1.91",
 		Date:    "2026-12-20",
