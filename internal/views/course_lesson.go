@@ -114,11 +114,14 @@ func (a *App) courseLessonPage(c *ui.Context, tk design.Palette) {
 				if viewportH <= 0 {
 					_, viewportH = c.Size()
 				}
+				jumpStep := a.courseNoteJumpStep()
 				for i, step := range l.Steps {
 					key := courseStepKey(l.Slug, step, i)
-					if h, hidden := a.courseStepHidden(key, viewportH); hidden {
-						a.courseStepGhost(c, key, h)
-						continue
+					if key != jumpStep {
+						if h, hidden := a.courseStepHidden(key, viewportH); hidden {
+							a.courseStepGhost(c, key, h)
+							continue
+						}
 					}
 					a.courseSection(c, tk, ink, l, step, i)
 				}
@@ -131,16 +134,22 @@ func (a *App) courseLessonPage(c *ui.Context, tk design.Palette) {
 		})
 		a.courseTrackSteps(scroll)
 	})
+	a.courseNoteJumpScroll(c)
+	a.courseFlashDecay()
 	moving := a.scrollMoved(a.courseDetailScroll.Y) || a.courseAudioPlaying()
 	a.liveClock(c, liveCourse, moving)
 	a.courseNoteProgress(c)
 
-	if a.courseDetailScroll.Scrolling() || a.courseJump != "" {
+	if a.courseDetailScroll.Scrolling() || a.courseJump != "" || a.courseNoteJump != "" {
+		c.AnimationFrame()
+	}
+	if a.courseFlashLine != "" {
 		c.AnimationFrame()
 	}
 	if !a.courseSideAt.IsZero() && time.Since(a.courseSideAt) < 360*time.Millisecond {
 		c.AnimationFrame()
 	}
+	a.courseMarksLayer(c, tk, ink)
 	a.courseFilterSheet(c, tk, ink)
 	if a.courseFilterOpen {
 		c.AnimationFrame()
@@ -377,6 +386,8 @@ func (a *App) courseHead(c *ui.Context, tk design.Palette, ink listenInk,
 			if len(l.Steps) > 0 {
 				pill(c, tk, itoa(len(l.Steps))+" 个步骤", lucide.ListChecks(), tk.Muted, tk.Well)
 			}
+			ui.Spacer(c).Grow(1)
+			a.courseMarksButton(c, tk, ink, l)
 		})
 		text(c, l.Title, design.SizeTitle, 700, tk.Text).LineHeight(1.2)
 		if l.Goal != "" {
@@ -775,11 +786,15 @@ func (a *App) courseBlocks(c *ui.Context, tk design.Palette, ink listenInk,
 // of separate word boxes.
 func (a *App) courseInline(c *ui.Context, tk design.Palette, ink listenInk,
 	spans []speecher.Span, size float32, weight int, key string, say bool) ui.Element {
+	row := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Start).AlignContent(ui.Start).Gap(1.5)
 	atoms := parseProseAtoms(spans)
 	if len(atoms) == 0 {
-		return ui.Box(c)
+		return row
 	}
-	return a.courseProseLine(c, tk, ink, atoms, size, weight, key, say, false)
+	row.Children(func() {
+		a.courseProseAtoms(c, tk, ink, atoms, size, weight, key, say, "")
+	})
+	return row
 }
 
 // courseSpans adds one run of spans to the element being built right now.

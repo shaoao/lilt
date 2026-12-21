@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.94"
+const Version = "0.1.95"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,17 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.95",
+		Date:    "2026-12-21",
+		Changes: []Change{
+			{"优化", "课程正文恢复原有样式：英文例句回到原来的墨色文字，句首仍是小喇叭朗读按钮，中英交界留白、圆角高亮与行距保持不变，只保留分句、小标题与均衡折行的排版效果。"},
+			{"优化", "导入文章页按 Apple 设计美学重做：统一按钮尺寸与圆角、只留一个主按钮不再重复，空状态改成整卡拖放区并列出支持的格式，行列表与弹层按钮样式同步，入场有过渡动画。"},
+			{"新功能", "课程新增「高亮与笔记」：点任意一句正文选中，底部浮出工具条可一键四色高亮、写句子笔记（⌘↵ 保存、Esc 收起）或二次确认清除；左侧留出小标记显示这句已有标记或笔记。"},
+			{"新功能", "课程头部新增「高亮与笔记」抽屉：按高亮、笔记筛选，列出引用原文、笔记、所属步骤与时间，点任意一条跳回原文并闪光定位；删除标记同样需要再点一次确认。"},
+			{"优化", "高亮与笔记的每个环节都有弹簧与淡入淡出过渡（选中描边、底色切换、笔记卡与工具条开合、抽屉滑入与退场）；手绘主题用铅笔描边、圆点与回形针标记，圣诞主题用金边、小彩灯与彩色雪花。"},
+		},
+	},
 	{
 		Version: "0.1.94",
 		Date:    "2026-12-21",

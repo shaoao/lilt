@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"lilt/internal/design"
 	"lilt/internal/listening"
 	"lilt/internal/speecher"
 )
@@ -197,4 +198,75 @@ func (a *App) pasteImportClipboard(c *ui.Context) {
 	a.listenImportHint = "已从剪贴板粘贴 · " + itoa(len(speecher.SplitSentences(txt))) + " 句"
 	a.listenImportLoadedAt = time.Now()
 	a.listenImportFocus = false
+}
+
+// importAction is the import page and its sheet's one button shape: a
+// 36-point control with a 12-point radius, a 15-point mark and a compact
+// label. The solid form is kept for the one action that moves forward;
+// the soft form is for the asides beside it, so a page never shows two
+// equally loud pills or a giant button next to a small tag.
+func importAction(c *ui.Context, tk design.Palette, key, label string,
+	icon *ui.SVG, solid, enabled bool) (ui.Element, bool) {
+	b := ui.ButtonBase(c).Key(key).Height(36).PaddingX(15).Radius(12).
+		Row().AlignItems(ui.Center).Justify(ui.Center).Gap(7).
+		Cursor(ui.CursorPointer)
+	bg, fg := tk.Well, tk.Text
+	if solid {
+		bg, fg = tk.Accent, tk.AccentText
+	}
+	if !enabled {
+		bg, fg = tk.Well, tk.Faint
+	}
+	hot := b.Hovered() || b.Pressed()
+	if hot && enabled {
+		if solid {
+			bg = withAlpha(tk.Accent, 0.88)
+		} else {
+			bg = hoverWash(tk)
+		}
+	}
+	b.Background(b.AnimateColor("bg", bg, design.Cross)).Disabled(!enabled)
+	if solid && tk.Festive && enabled {
+		b.Border(1, withAlpha(tk.Gold, 0.62))
+		if !tk.Dark {
+			b.Shadow(0, 2, 10, -3, ui.RGBA(122, 90, 32, 0.14))
+		}
+	}
+	if tk.Sketch {
+		if solid && enabled {
+			b.Shadow(2.5, 3, 0, 0, ui.RGBA(43, 43, 43, 0.22))
+			line := withAlpha(tk.Ink, 0.88)
+			b.Draw(func(p *ui.Painter, r ui.Rect) {
+				skStrokeOutline(p, r, 11, line, 1.8, skSeed(label))
+			})
+		} else {
+			col := withAlpha(tk.Ink, 0.34)
+			if hot && enabled {
+				col = withAlpha(tk.Ink, 0.56)
+			}
+			skOutline(b, 10, col, 1.35, skSeed(key)+1.7)
+		}
+	}
+	pressPose(b)
+	b.Children(func() {
+		if icon != nil {
+			ui.Icon(c, icon).FontSize(15).TextColor(fg).Shrink(0)
+		}
+		text(c, label, 14, 600, fg)
+	})
+	return b, b.Clicked()
+}
+
+// formatPill is the small quiet tag used in the empty state's supported
+// format line: a well, a hairline and a micro label, never a button.
+func formatPill(c *ui.Context, tk design.Palette, label string) ui.Element {
+	p := ui.Row(c).Height(22).PaddingX(7).Radius(6).AlignItems(ui.Center).
+		Background(tk.Well)
+	if tk.Festive {
+		p.Border(1, withAlpha(tk.Gold, 0.22))
+	}
+	p.Children(func() {
+		text(c, label, 10, 500, tk.Faint)
+	})
+	return p
 }

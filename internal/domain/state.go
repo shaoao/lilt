@@ -366,6 +366,22 @@ type CourseRecord struct {
 	At       int64    `json:"at,omitempty"`
 }
 
+// CourseMark is a highlight, a note, or both, left on one sentence of a
+// course lesson. It is keyed by the sentence's line id in Progress; the
+// step key lets a notes drawer jump back to the right step, Quote keeps the
+// sentence readable before layout, and Color picks one highlighter tone
+// (0 means no highlight, 1–4 the four tones). A mark with neither note nor
+// colour is deleted rather than stored.
+type CourseMark struct {
+	Slug  string `json:"slug,omitempty"`
+	Step  string `json:"step,omitempty"`
+	Quote string `json:"quote,omitempty"`
+	Note  string `json:"note,omitempty"`
+	Color int    `json:"color,omitempty"`
+	At    int64  `json:"at,omitempty"`
+	UpAt  int64  `json:"up_at,omitempty"`
+}
+
 // ReadingRecord is where one passage was left, as a fraction of its scroll,
 // and when it was last read. A fraction survives a different window width;
 // an absolute offset does not.
@@ -442,6 +458,7 @@ type Progress struct {
 	// offers as 继续, so opening Lilt again lands on the work in progress.
 	Courses     map[string]CourseRecord  `json:"courses,omitempty"`
 	Readings    map[string]ReadingRecord `json:"readings,omitempty"`
+	CourseMarks map[string]CourseMark    `json:"course_marks,omitempty"`
 	LastCourse  string                   `json:"last_course,omitempty"`
 	LastReading string                   `json:"last_reading,omitempty"`
 	Settings    Settings                 `json:"settings"`
@@ -477,14 +494,15 @@ func (p *Progress) Touch() { p.touch() }
 // NewProgress is a clean slate.
 func NewProgress(now time.Time) *Progress {
 	return &Progress{
-		Version:  1,
-		Created:  now.Unix(),
-		Cards:    map[string]Card{},
-		Lessons:  map[string]LessonRecord{},
-		Days:     map[string]DayStat{},
-		Courses:  map[string]CourseRecord{},
-		Readings: map[string]ReadingRecord{},
-		Settings: DefaultSettings(),
+		Version:     1,
+		Created:     now.Unix(),
+		Cards:       map[string]Card{},
+		Lessons:     map[string]LessonRecord{},
+		Days:        map[string]DayStat{},
+		Courses:     map[string]CourseRecord{},
+		Readings:    map[string]ReadingRecord{},
+		CourseMarks: map[string]CourseMark{},
+		Settings:    DefaultSettings(),
 	}
 }
 
@@ -1027,6 +1045,62 @@ func (p *Progress) PutCourseRecord(slug string, r CourseRecord, now time.Time) {
 	p.Courses[slug] = r
 	p.LastCourse = slug
 	p.touch()
+}
+
+// CourseMarkOf reads the highlight and note on one course sentence.
+func (p *Progress) CourseMarkOf(lineID string) (CourseMark, bool) {
+	if p == nil || p.CourseMarks == nil {
+		return CourseMark{}, false
+	}
+	m, ok := p.CourseMarks[lineID]
+	return m, ok
+}
+
+// PutCourseMark stores a highlight or note on one course sentence. A mark
+// with nothing left in it is deleted so the record never keeps empty rows.
+func (p *Progress) PutCourseMark(lineID string, m CourseMark, now time.Time) {
+	if lineID == "" {
+		return
+	}
+	if m.Note == "" && m.Color == 0 {
+		p.DeleteCourseMark(lineID)
+		return
+	}
+	if p.CourseMarks == nil {
+		p.CourseMarks = map[string]CourseMark{}
+	}
+	if m.At == 0 {
+		m.At = now.Unix()
+	}
+	m.UpAt = now.Unix()
+	p.CourseMarks[lineID] = m
+	p.touch()
+}
+
+// DeleteCourseMark removes a sentence's highlight and note.
+func (p *Progress) DeleteCourseMark(lineID string) {
+	if p == nil || p.CourseMarks == nil {
+		return
+	}
+	if _, ok := p.CourseMarks[lineID]; !ok {
+		return
+	}
+	delete(p.CourseMarks, lineID)
+	p.touch()
+}
+
+// CourseMarksOf lists the marks left in one lesson, keyed by line id.
+func (p *Progress) CourseMarksOf(slug string) map[string]CourseMark {
+	out := map[string]CourseMark{}
+	if p == nil || slug == "" {
+		return out
+	}
+	for lineID, m := range p.CourseMarks {
+		if m.Slug == slug {
+			out[lineID] = m
+		}
+	}
+	return out
 }
 
 // ReadingRecordOf is how far a passage was read, as a fraction.

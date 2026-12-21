@@ -103,7 +103,7 @@ func TestImportSheetRenders(t *testing.T) {
 	a.listenImportAt = time.Now()
 	a.listenImportFocus = true
 	tt.Frame()
-	for _, want := range []string{"导入文章", "英文正文", "生成朗读并打开", "选择文件…", "粘贴剪贴板", "支持 txt / md / srt"} {
+	for _, want := range []string{"导入新文章", "英文正文", "生成朗读并打开", "选择文件…", "粘贴剪贴板", "支持 txt · md · 字幕"} {
 		if !tt.HasText(want) {
 			t.Fatalf("import sheet missing %q", want)
 		}

@@ -330,77 +330,90 @@ func (a *App) listenImportPage(c *ui.Context, tk design.Palette) {
 			c.Invalidate()
 		}
 		over := scroll.FileDragOver()
-		ui.Column(c).FillWidth().MaxWidth(780).PaddingX(28).PaddingTop(12).PaddingBottom(64).
+		ui.Column(c).FillWidth().MaxWidth(780).PaddingX(28).PaddingTop(16).PaddingBottom(64).
 			Gap(18).AlignSelf(ui.Center).Children(func() {
 
 			if over {
-				banner := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Padding(12).Radius(12).
+				banner := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Padding(12, 14).Radius(14).
 					Background(ink.tint).Border(1, withAlpha(ink.bright, 0.55))
 				design.Enter(c, banner, "imp-drop-banner", ui.Pose{Y: -6, Fade: 1}, design.Cross)
 				banner.Children(func() {
 					ui.Icon(c, lucide.FileUp()).FontSize(18).TextColor(ink.text(tk))
 					ui.Column(c).Grow(1).Basis(0).Gap(1).Children(func() {
 						text(c, "松开即可导入文件", design.SizeCallout, 650, ink.text(tk))
-						text(c, "txt、md、html、srt、vtt、lrc、csv、tsv、json、docx、xlsx、epub、rtf",
+						text(c, "文章、字幕、词表或 Word / Excel / EPUB 都可以",
 							design.SizeMicro, 400, tk.Muted)
 					})
 				})
 			}
 
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(16).Children(func() {
-				ui.Box(c).Size(54, 54).Radius(15).Center().Shrink(0).Background(ink.tint).
+			// One clean header: the title and its promise on the left, one
+			// solid action on the right. The file picker, clipboard and drop
+			// live inside the editor, so no second button competes here.
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(14).Children(func() {
+				ui.Box(c).Size(38, 38).Radius(11).Center().Shrink(0).Background(ink.tint).
 					Children(func() {
-						ui.Icon(c, lucide.FileText()).FontSize(26).TextColor(ink.text(tk))
+						ui.Icon(c, lucide.FileText()).FontSize(19).TextColor(ink.text(tk))
 					})
 				ui.Column(c).Grow(1).Basis(0).Gap(2).Children(func() {
 					text(c, "导入文章", design.SizeTitle, 700, tk.Text)
-					text(c, "粘贴英文、导入文件或拖入字幕与词表，自动分句、生成翻译并朗读。",
+					text(c, "粘贴英文、导入文件或拖入字幕与词表，自动分句、翻译并朗读。",
 						design.SizeCallout, 400, tk.Muted)
 				})
-				ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
-					pickLabel := "导入文件"
-					if a.listenFilePicking {
-						pickLabel = "正在选择文件…"
-					}
-					fb, fclicked := tagButton(c, tk, "imp-files", pickLabel, lucide.FolderOpen())
-					_ = fb
-					if fclicked {
-						a.pickImportFiles()
-						c.Invalidate()
-					}
-					btn, clicked := primary(c, tk, "导入文章", true)
-					_ = btn
-					if clicked {
-						a.openImportSheet(c)
-					}
-				})
+				btn, clicked := importAction(c, tk, "imp-open", "导入新文章",
+					lucide.FilePlus(), true, true)
+				_ = btn
+				if clicked {
+					a.openImportSheet(c)
+					c.Invalidate()
+				}
 			})
 
 			if len(a.listenImports) == 0 {
-				box := card(c, tk).FillWidth().Padding(28).Center().Gap(10)
-				box.Children(func() {
-					ui.Box(c).Size(52, 52).Radius(15).Center().Background(ink.tint).
-						Children(func() {
-							ui.Icon(c, lucide.ClipboardPaste()).FontSize(24).
-								TextColor(ink.text(tk))
-						})
-					text(c, "还没有导入的文章", design.SizeHeadline, 600, tk.Text)
-					text(c, "粘贴一段英文，或把 txt / md / 字幕 / 词表 / Word / EPUB 文件拖到窗口里，Lilt 会切成句子并准备中文翻译和朗读语音。",
-						design.SizeCaption, 400, tk.Faint)
-					ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-						btn, clicked := primary(c, tk, "导入第一篇", true)
-						_ = btn
-						if clicked {
-							a.openImportSheet(c)
-						}
-						fb, fclicked := tagButton(c, tk, "imp-first-file", "从文件导入", lucide.FolderOpen())
-						_ = fb
-						if fclicked {
-							a.pickImportFiles()
-							c.Invalidate()
+				// The empty state is one quiet drop surface. It reads as a
+				// place to put a file, not as another card of buttons.
+				drop := ui.ButtonBase(c).Key("imp-empty-drop").FillWidth().Radius(16).
+					Padding(32, 24).Column().AlignItems(ui.Center).Gap(10).
+					Cursor(ui.CursorPointer)
+				hot := drop.Hovered() || drop.Pressed()
+				bg := pick(tk.Surface, withAlpha(ink.bright, 0.055), hot)
+				if hot && tk.Dark {
+					bg = withAlpha(ink.bright, 0.09)
+				}
+				drop.Background(drop.AnimateColor("bg", bg, design.Cross))
+				switch {
+				case tk.Sketch:
+					drop = skFrame(drop, tk, 16)
+				case tk.Festive:
+					drop.Border(1.5, withAlpha(tk.Gold, 0.46)).BorderStyle(ui.BorderDashed)
+				default:
+					bc := tk.Border
+					if hot {
+						bc = withAlpha(ink.bright, 0.55)
+					}
+					drop.Border(1.5, bc).BorderStyle(ui.BorderDashed)
+				}
+				pressPose(drop)
+				drop.Children(func() {
+					ui.Box(c).Size(46, 46).Radius(23).Center().Shrink(0).
+						Background(ink.tint).Children(func() {
+						ui.Icon(c, lucide.FileUp()).FontSize(21).TextColor(ink.text(tk))
+					})
+					text(c, "还没有导入的文章", design.SizeBody, 650, tk.Text)
+					text(c, "把文件拖到窗口里，或点这里粘贴英文、选择文件，自动分句并生成翻译与朗读。",
+						design.SizeCaption, 400, tk.Muted).MaxLines(2).TextAlign(ui.Center)
+					ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Wrap().Gap(5).
+						PaddingTop(2).MaxWidth(430).Children(func() {
+						for _, f := range []string{"TXT", "MD", "SRT", "VTT", "CSV", "XLSX", "DOCX", "EPUB"} {
+							formatPill(c, tk, f)
 						}
 					})
 				})
+				design.Enter(c, drop, "imp-empty", ui.Pose{Y: 10, Fade: 1}, design.Settle)
+				if drop.Clicked() {
+					a.openImportSheet(c)
+					c.Invalidate()
+				}
 			} else {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).PaddingX(2).Children(func() {
 					text(c, "全部文章", design.SizeHeadline, 600, tk.Text)
@@ -434,7 +447,7 @@ func (a *App) listenImportPage(c *ui.Context, tk design.Palette) {
 				})
 				order := a.sortedImports()
 				if len(order) == 0 && strings.TrimSpace(a.listenImpQuery) != "" {
-					box := card(c, tk).FillWidth().Padding(20).Center().Gap(6)
+					box := card(c, tk).FillWidth().Padding(24).Center().Gap(6)
 					box.Children(func() {
 						text(c, "没有找到匹配的文章", design.SizeBody, 600, tk.Text)
 						text(c, "换个关键词试试。", design.SizeCaption, 400, tk.Faint)
@@ -532,13 +545,10 @@ func (a *App) listenImportPage(c *ui.Context, tk design.Palette) {
 				}
 			}
 
-			ui.Column(c).Gap(3).PaddingTop(2).Children(func() {
-				text(c, "朗读语音与中文翻译由 speecher.org 提供，首次打开一篇文章时会合成并保存到本地。",
-					design.SizeMicro, 400, tk.Faint)
-				text(c, "支持粘贴、选择文件与拖放：txt、md、html、字幕（srt / vtt / lrc）、词表（csv / tsv / xlsx / json）、docx、epub、rtf。",
-					design.SizeMicro, 400, tk.Faint)
-				text(c, "播放器与四册课程一致：可点句、跟读、单句循环，并支持语速与字幕模式。",
-					design.SizeMicro, 400, tk.Faint)
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).PaddingTop(2).Children(func() {
+				ui.Icon(c, lucide.Info()).FontSize(12).TextColor(tk.Faint).Shrink(0)
+				text(c, "语音与中文翻译来自 speecher.org，首次打开文章时合成并缓存在本地。",
+					design.SizeMicro, 400, tk.Faint).MaxLines(1).Ellipsis("…")
 			})
 		})
 	})
@@ -687,13 +697,15 @@ func (a *App) listenImportSheet(c *ui.Context, tk design.Palette) {
 					if a.listenFilePicking {
 						pickLabel = "正在选择文件…"
 					}
-					fb, fc := tagButton(c, tk, "import-pick", pickLabel, lucide.FolderOpen())
+					fb, fc := importAction(c, tk, "import-pick", pickLabel,
+						lucide.FolderOpen(), false, true)
 					_ = fb
 					if fc {
 						a.pickImportFiles()
 						c.Invalidate()
 					}
-					cb, cc := tagButton(c, tk, "import-clip", "粘贴剪贴板", lucide.ClipboardPaste())
+					cb, cc := importAction(c, tk, "import-clip", "粘贴剪贴板",
+						lucide.ClipboardPaste(), false, true)
 					_ = cb
 					if cc {
 						a.pasteImportClipboard(c)
@@ -704,10 +716,11 @@ func (a *App) listenImportSheet(c *ui.Context, tk design.Palette) {
 				})
 
 				if a.listenImportHint != "" {
-					info := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).PaddingX(2)
+					info := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).
+						Padding(7, 9).Radius(9).Background(withAlpha(ink.bright, 0.08))
 					design.Enter(c, info, "imp-hint:"+a.listenImportSource, ui.Pose{Y: 6, Fade: 1}, design.Cross)
 					info.Children(func() {
-						ui.Icon(c, lucide.FileCheck()).FontSize(12).TextColor(ink.text(tk))
+						ui.Icon(c, lucide.FileCheck()).FontSize(13).TextColor(ink.text(tk))
 						text(c, a.listenImportHint, design.SizeMicro, 500, ink.text(tk)).
 							MaxLines(1).Ellipsis("…")
 					})
@@ -741,7 +754,7 @@ func (a *App) listenImportSheet(c *ui.Context, tk design.Palette) {
 					area := ui.TextArea(c, &a.listenImportBody).FillWidth().Grow(1).Basis(0).
 						MinHeight(140).FontSize(14).LineHeight(1.46).Padding(12).
 						Radius(12).Background(tk.Well).Border(1, tk.Border).Label("英文正文")
-					area.Placeholder("粘贴英文文章，或点上方「选择文件…」/ 把文件拖到这里，例如：\n\nLast summer I visited a small town by the sea…\n\n支持 txt、md、html、srt、vtt、lrc、csv、tsv、json、docx、xlsx、epub、rtf")
+					area.Placeholder("粘贴英文文章，或点上方「选择文件…」，也可以把文件拖到这里…\n\nLast summer I visited a small town by the sea…")
 					if tk.Sketch {
 						area = skField(area, tk, 12)
 					}
@@ -752,26 +765,30 @@ func (a *App) listenImportSheet(c *ui.Context, tk design.Palette) {
 				})
 
 				if a.listenImportErr != "" {
-					errRow := ui.Row(c).Gap(6).AlignItems(ui.Center)
+					errRow := ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).
+						Padding(7, 9).Radius(9).Background(tk.ErrorTint)
 					design.Enter(c, errRow, "imp-err", ui.Pose{Y: 4, Fade: 1}, design.Cross)
 					errRow.Children(func() {
 						ui.Icon(c, lucide.AlertCircle()).FontSize(13).TextColor(tk.Error)
-						text(c, a.listenImportErr, design.SizeCaption, 500, tk.Error)
+						text(c, a.listenImportErr, design.SizeCaption, 500, tk.Error).
+							Grow(1).Basis(0)
 					})
 				}
 
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-					text(c, "支持 txt / md / srt / vtt / csv / docx / xlsx / epub 等",
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+					text(c, "支持 txt · md · 字幕 · 词表 · Word · EPUB",
 						design.SizeMicro, 400, tk.Faint)
 					ui.Spacer(c).Grow(1)
-					cancel, clicked := tagButton(c, tk, "import-cancel", "取消", nil)
+					cancel, clicked := importAction(c, tk, "import-cancel", "取消",
+						nil, false, true)
 					_ = cancel
 					if clicked {
 						a.closeImportSheet()
 						return
 					}
 					ok := strings.TrimSpace(a.listenImportBody) != ""
-					btn, submitted := primary(c, tk, "生成朗读并打开", ok)
+					btn, submitted := importAction(c, tk, "import-submit", "生成朗读并打开",
+						lucide.Sparkles(), true, ok)
 					_ = btn
 					if submitted && ok {
 						it, err := listening.AddImportSource(a.listenImportTitle, a.listenImportBody, a.listenImportSource)

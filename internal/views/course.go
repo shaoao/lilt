@@ -222,6 +222,7 @@ func (a *App) applyCourseLesson(l speecher.CourseLesson) {
 	a.courseStepH = nil
 	a.courseStepW = 0
 	a.courseStepKey = l.Slug
+	a.courseMarksResetUI()
 	a.courseCurrent = 0
 	a.courseStepEnterIdx = 0
 	a.courseStepEnter = time.Now()
@@ -272,6 +273,7 @@ func (a *App) courseUnloadLesson() {
 	a.courseSlug = ""
 	a.courseDone = nil
 	a.courseDoneN = 0
+	a.courseMarksResetUI()
 	a.courseComplete = false
 	a.courseResumeAsk = false
 	a.courseResumeOut = time.Time{}

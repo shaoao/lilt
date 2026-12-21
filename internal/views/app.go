@@ -1163,6 +1163,43 @@ type App struct {
 	courseStepW   float32
 	courseStepKey string
 
+	// Course highlights and notes. A sentence line is selected by clicking
+	// it; the floating bar edits that sentence's highlight colour and note.
+	// The drawer lists every mark in the open lesson and jumps back to its
+	// line. All times are kept so each state change can play its own
+	// transition without a frame ever jumping straight to the end.
+	courseSelLine      string
+	courseSelAt        time.Time
+	courseSelClosing   bool
+	courseSelCloseAt   time.Time
+	courseClearArm     string
+	courseClearArmAt   time.Time
+	courseNoteLine     string
+	courseNoteOpen     bool
+	courseNoteAt       time.Time
+	courseNoteDraft    string
+	courseNoteFocus    bool
+	courseNotePending  string
+	courseNoteClosing  bool
+	courseNoteCloseAt  time.Time
+	courseNoteArm      string
+	courseNoteArmAt    time.Time
+	courseMarksOpen    bool
+	courseMarksAt      time.Time
+	courseMarksClosing bool
+	courseMarksCloseAt time.Time
+	courseMarksFilter  int
+	courseMarksArm     string
+	courseMarksArmAt   time.Time
+	courseMarksScroll  ui.ScrollState
+	courseLineMeta     map[string]courseLineMeta
+	courseLineAbs      map[string]float32
+	courseNoteJump     string
+	courseNoteJumpY    float32
+	courseNoteJumpAt   time.Time
+	courseFlashLine    string
+	courseFlashAt      time.Time
+
 	// 主题筛选面板 (1 在线精听, 2 阅读): the site's subject chips, and the
 	// clock for its entrance. moreAt staggers rows revealed by 加载剩余 N 条.
 	topicOpen   int

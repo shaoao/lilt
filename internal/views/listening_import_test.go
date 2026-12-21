@@ -67,9 +67,9 @@ func TestImportSheetLoadsDroppedFileAndSubmits(t *testing.T) {
 	a.listenImports = nil
 	tt.Frame()
 	tt.Advance(200 * time.Millisecond)
-	// Open the editor from the empty state's main action.
-	if err := tt.Click("导入第一篇"); err != nil {
-		t.Fatalf("click 导入第一篇: %v", err)
+	// Open the editor from the page header's single action.
+	if err := tt.Click("导入新文章"); err != nil {
+		t.Fatalf("click 导入新文章: %v", err)
 	}
 	tt.Frame()
 	if !a.listenImportOpen {

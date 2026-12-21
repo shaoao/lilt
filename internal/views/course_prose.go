@@ -468,8 +468,11 @@ func (a *App) prosePlanFor(key string, spans []speecher.Span) prosePlan {
 }
 
 // courseProse draws one paragraph with the reading layout above. Each
-// sentence is its own RichText, so the eye returns to the left margin after
-// every complete thought instead of facing a wall of text.
+// sentence is its own row, so the eye returns to the left margin after every
+// complete thought instead of facing a wall of text. Styling stays exactly
+// as the rest of the course page has always drawn it: English in the
+// course's teal ink with a quiet round speaker, words that take a soft
+// rounded wash under the pointer, and rounded error/success chips.
 func (a *App) courseProse(c *ui.Context, tk design.Palette, ink listenInk,
 	spans []speecher.Span, size float32, weight int, key string, say bool) ui.Element {
 	plan := a.prosePlanFor(key, spans)
@@ -479,18 +482,21 @@ func (a *App) courseProse(c *ui.Context, tk design.Palette, ink listenInk,
 	box := ui.Column(c).FillWidth().Gap(8)
 	box.Children(func() {
 		if len(plan.label) > 0 {
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).PaddingTop(1).Children(func() {
-				ui.Box(c).Width(3).Height(14).Radius(2).Shrink(0).
-					Background(withAlpha(ink.bright, 0.72))
-				a.courseProseLine(c, tk, ink, plan.label, size+0.5, 700,
-					key+":lb", false, true)
+			ui.Column(c).FillWidth().Gap(6).PaddingTop(1).Children(func() {
+				a.courseProseLine(c, tk, ink, plan.label, size+0.5, 700, key, false, "")
 			})
 		}
 		if len(plan.lines) > 0 {
 			ui.Column(c).FillWidth().Gap(6).Children(func() {
 				for i, line := range plan.lines {
-					a.courseProseLine(c, tk, ink, line, size, weight,
-						key+":l"+itoa(i), say, false)
+					lineID := key + ":l" + itoa(i)
+					a.courseRegisterLine(lineID, proseAtomsQuote(line))
+					ui.Column(c).Key("cpline:" + lineID).FillWidth().Gap(3).Children(func() {
+						a.courseProseLine(c, tk, ink, line, size, weight, key, say, lineID)
+						if m, ok := a.courseLineMark(lineID); ok && strings.TrimSpace(m.Note) != "" {
+							a.courseProseNoteRow(c, tk, ink, lineID, m)
+						}
+					})
 				}
 			})
 		}
@@ -498,182 +504,259 @@ func (a *App) courseProse(c *ui.Context, tk design.Palette, ink listenInk,
 	return box
 }
 
-// courseProseLine is one RichText paragraph: Chinese and English flow in one
-// line with shared wrapping, unlike a Row of word boxes that breaks at every
-// gap.
-func (a *App) courseProseLine(c *ui.Context, tk design.Palette, ink listenInk,
-	atoms []proseAtom, size float32, weight int, key string, say, strong bool) ui.Element {
-	rt := ui.RichText(c).FillWidth().FontSize(size).LineHeight(1.78).
-		FontWeight(weight).TextColor(tk.Text)
-	if tr := design.Tracking(size); tr != 0 {
-		rt = rt.LetterSpacing(tr)
+// courseProseSelectable makes one run of a sentence take the click that
+// selects its line. Word lookup keeps its own click on the Latin words; the
+// Chinese prose, the arrows, the phonetics and the rounded correction chips
+// all select the sentence. Inline prose (tables, dialogue, prompts) passes
+// lineID "" and keeps its old, purely readable behaviour.
+func (a *App) courseProseSelectable(c *ui.Context, e ui.Element, lineID string) ui.Element {
+	if lineID == "" {
+		return e
 	}
-	rt.Children(func() {
-		a.courseProseAtoms(c, tk, ink, atoms, weight, key, say, strong)
-	})
-	return rt
+	e.OnClick(func() {})
+	if e.Clicked() {
+		a.courseSelectLine(c, lineID)
+	}
+	return e
 }
 
+// courseProseLine is one sentence or folded line: Chinese and English flow
+// and wrap together in a single row, sharing the page's baseline. The old
+// course styling is kept — no tint at rest, the small speaker, the word
+// washes — and a learner's highlight or selection is painted over it as a
+// rounded wash that animates between colours.
+func (a *App) courseProseLine(c *ui.Context, tk design.Palette, ink listenInk,
+	atoms []proseAtom, size float32, weight int, key string, say bool, lineID string) ui.Element {
+	mark, hasMark := a.courseLineMark(lineID)
+	selected := lineID != "" && a.courseSelLine == lineID
+	selectedVisual := selected && !a.courseSelClosing
+	flashing := lineID != "" && a.courseFlashLine == lineID && !a.courseFlashAt.IsZero() &&
+		time.Since(a.courseFlashAt) < courseFlashDur
+
+	base := ui.Transparent
+	if hasMark && mark.Color > 0 {
+		_, soft := courseMarkTone(tk, mark.Color)
+		base = soft
+	}
+	if selectedVisual {
+		if base == ui.Transparent {
+			base = courseSelWash(tk)
+		} else {
+			base = mixColor(base, courseSelWash(tk), 0.5)
+		}
+	}
+	row := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Start).AlignContent(ui.Start).Gap(1.5).
+		Padding(0, 6).Margin(0, -6).Radius(8)
+	if lineID != "" {
+		row = row.Key("course-line:" + lineID)
+		row.OnClick(func() {})
+	}
+	row.Background(row.AnimateColor("mark-bg", base, design.Spring))
+	row.Children(func() {
+		if flashing {
+			ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Radius(8).
+				Background(courseFlashCol(tk, time.Since(a.courseFlashAt))).IgnoreInput(true)
+		}
+		a.courseProseAtoms(c, tk, ink, atoms, size, weight, key, say, lineID)
+		if lineID != "" {
+			ring := ui.Box(c).Key("sel-ring:" + lineID).Absolute().Left(0).Top(0).
+				Right(0).Bottom(0).Radius(8).IgnoreInput(true)
+			if tk.Sketch {
+				skOutline(ring, 8, withAlpha(tk.Ink, 0.55), 1.3, skSeed("sel"+lineID))
+			} else if tk.Festive {
+				ring.Border(1, withAlpha(tk.Gold, 0.55))
+			} else {
+				ring.Border(1, courseSelRing(tk))
+			}
+			on := float32(0)
+			if selectedVisual {
+				on = 1
+			}
+			ring.Opacity(ring.AnimateTo("sel-on", on, design.Cross))
+			a.courseProseGutter(c, tk, ink, lineID, mark, hasMark, selected, row.Hovered())
+		}
+	})
+	if row.Clicked() && lineID != "" && !a.courseSelClosing {
+		a.courseSelectLine(c, lineID)
+	}
+	if lineID != "" {
+		if b := row.Bounds(); b.H > 0 {
+			if a.courseLineAbs == nil {
+				a.courseLineAbs = map[string]float32{}
+			}
+			a.courseLineAbs[lineID] = b.Y - a.courseScrollTop + a.courseDetailScroll.Y
+		}
+	}
+	return row
+}
+
+// courseFlashCol is the short pulse a line plays when the notes drawer
+// jumps back to it.
+func courseFlashCol(tk design.Palette, age time.Duration) ui.Color {
+	t := float32(age) / float32(courseFlashDur)
+	if t < 0 {
+		t = 0
+	}
+	if t > 1 {
+		t = 1
+	}
+	k := (1 - t) * (1 - t)
+	if tk.Festive {
+		return withAlpha(tk.Gold, 0.30*k)
+	}
+	if tk.Sketch {
+		return withAlpha(tk.Warm, 0.30*k)
+	}
+	return withAlpha(tk.Accent, 0.20*k)
+}
+
+// courseProseAtoms adds one line's styled runs to the row being built.
+// Words resolve their dictionary entry only when clicked, so laying out a
+// lesson does not walk the dictionary over every English word in it.
 func (a *App) courseProseAtoms(c *ui.Context, tk design.Palette, ink listenInk,
-	atoms []proseAtom, weight int, key string, say, strong bool) {
+	atoms []proseAtom, size float32, weight int, key string, say bool, lineID string) {
 	var prev rune
-	prevEN := false
+	prevSpace := false
 	for _, at := range atoms {
 		if at.en {
 			phrase := strings.TrimSpace(at.text)
+			if phrase == "" {
+				continue
+			}
 			fields := strings.Fields(phrase)
 			if len(fields) == 0 {
 				continue
 			}
-			wgt := weight
+			if say && at.say {
+				a.courseSayIcon(c, tk, ink, "say:"+key+":s"+itoa(at.src), phrase, 12, 0.62)
+			}
+			w := weight
 			if at.bold {
-				wgt = 650
-			} else if wgt < 450 {
-				wgt = 500
+				w = 650
+			} else if len(fields) > 1 && w < 450 {
+				w = 500
 			}
 			first := proseFirstRune(fields[0])
-			if say && at.say {
-				lead := ""
-				if prev != 0 && prev != '“' && prev != '‘' && prev != '「' && prev != '（' && prev != '(' {
-					lead = " "
-				}
-				// The whole-phrase speaker is a real inline text target, so
-				// it joins the paragraph's baseline and wrap like a word.
-				markKey := "say:" + key + ":s" + itoa(at.src)
-				_, busy, playing := a.courseAudioState(markKey)
-				mark := "▸"
-				markCol := ink.text(tk)
-				markBG := ink.tint
-				switch {
-				case busy:
-					mark = "…"
-				case playing:
-					mark = "Ⅱ"
-					markBG = withAlpha(ink.bright, 0.20)
-				}
-				var mel ui.Element
-				mel = ui.Text(c, lead+mark).Key(markKey).FontWeight(600).
-					TextColor(markCol).Background(markBG)
-				if mel.Hovered() {
-					mel = mel.Background(withAlpha(ink.bright, 0.18))
-				}
-				mel = mel.Label("朗读 " + phrase)
-				playPhrase := phrase
-				mel = mel.OnClick(func() {
-					a.courseToggleAudio(markKey, playPhrase)
-					c.Invalidate()
-				})
-				_ = mel
-				prev = '▸'
-				// A space separates the marker from the phrase it introduces.
-				first = 0
+			if prev != 0 && !prevSpace && !(say && at.say) && proseNeedsGap(prev, first) {
+				text(c, " ", size, weight, tk.Text).LineHeight(1.72)
 			}
 			for wi, word := range fields {
 				label := word
-				if wi < len(fields)-1 {
-					label += " "
+				if wi > 0 {
+					label = " " + word
 				}
-				wkey := key + ":en" + itoa(at.src) + ":" + itoa(wi)
-				prefix := ""
-				if wi == 0 {
-					if prev != 0 && (prev == '▸' || proseNeedsGap(prev, first) ||
-						prevEN && proseIsLatin(prev) && proseIsLatin(first)) {
-						prefix = " "
-					}
+				e := text(c, label, size, w, ink.text(tk)).LineHeight(1.72)
+				if hasLatinLetters(word) {
+					e = a.courseProseWord(c, tk, word,
+						key+":en"+itoa(at.src)+":"+itoa(wi), e)
 				}
-				col := ink.text(tk)
-				bg := withAlpha(ink.bright, 0.075)
-				if at.bold {
-					col = ink.text(tk)
-				}
-				active := a.lookupOn && a.lookupKey == wkey
-				if active {
-					col = tk.Warm
-					bg = withAlpha(tk.Accent, 0.24)
-				}
-				var el ui.Element
-				el = ui.Text(c, prefix+label).Key(wkey).FontWeight(wgt).
-					TextColor(col).Background(bg).Cursor(ui.CursorPointer)
-				if !active && el.Hovered() {
-					el = el.Background(withAlpha(ink.bright, 0.16))
-				}
-				el = el.Label(word)
-				clickKey, clickWord := wkey, word
-				el = el.OnClick(func() {
-					a.courseProseWordClick(c, el, clickKey, clickWord)
-				})
-				_ = el
 				prev = proseLastRune(word)
+				prevSpace = false
 			}
-			prevEN = true
 			continue
 		}
-
-		txt := at.text
-		if strings.TrimSpace(txt) == "" {
+		if at.arrow {
+			a.courseProseSelectable(c, text(c, "→", size, 500, tk.Faint).LineHeight(1.72), lineID)
+			prev = '→'
+			prevSpace = false
 			continue
 		}
-		if prev != 0 {
-			first := proseFirstRune(txt)
-			if proseNeedsGap(prev, first) {
-				txt = " " + txt
+		if at.ipa {
+			lead := ""
+			if prev != 0 && !prevSpace && proseNeedsGap(prev, proseFirstRune(at.text)) {
+				lead = " "
 			}
+			a.courseProseSelectable(c, text(c, lead+at.text, size-1.5, 400, tk.Faint).Italic().LineHeight(1.72), lineID)
+			prev = proseLastRune(at.text)
+			prevSpace = false
+			continue
 		}
-		col := tk.Text
-		wgt := weight
-		bg := ui.Transparent
+		if strings.TrimSpace(at.text) == "" {
+			continue
+		}
+		lead := ""
+		if prev != 0 && !prevSpace && proseNeedsGap(prev, proseFirstRune(at.text)) {
+			lead = " "
+		}
+		var e ui.Element
 		switch {
 		case at.bad:
-			col, bg = tk.Error, tk.ErrorTint
+			e = text(c, lead+at.text, size, weight, tk.Error).
+				LineHeight(1.72).Radius(4).Padding(0, 2).Background(tk.ErrorTint)
+			if at.italic {
+				e = e.Italic()
+			}
 		case at.good:
-			col, bg = tk.Success, tk.SuccessTint
-		case at.arrow:
-			col = tk.Faint
-		case at.ipa:
-			col = tk.Faint
-		case strong:
-			col = ink.text(tk)
-		}
-		if at.bold && !at.bad && !at.good {
-			wgt = 650
-			col = tk.Text
-			if strong {
-				col = ink.text(tk)
+			e = text(c, lead+at.text, size, weight, tk.Success).
+				LineHeight(1.72).Radius(4).Padding(0, 2).Background(tk.SuccessTint)
+			if at.italic {
+				e = e.Italic()
+			}
+		default:
+			w := weight
+			if at.bold {
+				w = 650
+			}
+			e = text(c, lead+at.text, size, w, tk.Text).LineHeight(1.72)
+			if at.italic {
+				e = e.Italic()
 			}
 		}
-		style := ui.Text(c, txt).FontWeight(wgt).TextColor(col)
-		if at.italic || at.ipa {
-			style = style.Italic()
-		}
-		if bg.A > 0 {
-			style = style.Background(bg)
-		}
-		_ = style
+		a.courseProseSelectable(c, e, lineID)
 		prev = proseLastRune(at.text)
-		prevEN = false
+		prevSpace = strings.HasSuffix(at.text, " ")
 	}
 }
 
-// courseProseWordClick resolves and toggles a lookup only when the learner
-// presses a word, so laying out a lesson does not run the dictionary over
-// every word in it.
-func (a *App) courseProseWordClick(c *ui.Context, anchor ui.Element, key, token string) {
-	hit, ok := domain.Resolve(token)
-	if !ok || hit.Word.EN == "" {
-		return
-	}
-	if a.lookupOn && a.lookupClick && a.lookupKey == key {
-		a.lookupOn, a.lookupClick = false, false
-		a.hoverKey, a.hoverSaid = "", ""
-	} else {
-		a.lookupOn, a.lookupClick = true, true
-		a.lookupHit, a.lookupKey = hit, key
-		a.lookupAnchor = anchor.Bounds()
-		a.lookupUntil = time.Now().Add(6 * time.Second)
-		a.hoverKey, a.hoverSaid = "", ""
-		if a.Voice != nil && a.Prog.Settings.SpeakOnHover() {
-			a.Voice.Say(hit.Display)
+// courseProseWord hangs the lookup interaction on one word with the page's
+// long-standing style: no fill at rest, a soft accent wash on hover, a
+// stronger rounded wash and warm ink while its card is open.
+func (a *App) courseProseWord(c *ui.Context, tk design.Palette, token, key string, e ui.Element) ui.Element {
+	if a.sess == nil && !a.dictAll && !a.findOpen {
+		switch a.screen {
+		case ScreenListening:
+			if a.listenText == listenTextBlur {
+				return e
+			}
+		case ScreenReading:
+			if a.readView != 1 || !a.readLessonLoaded {
+				return e
+			}
+		case ScreenCourse:
+			if a.courseView != 1 || !a.courseLessonLoaded {
+				return e
+			}
+		default:
+			return e
 		}
 	}
-	c.Invalidate()
+	open := a.lookupOn && a.lookupClick && a.lookupKey == key
+	wash := ui.Transparent
+	if open {
+		wash = withAlpha(tk.Accent, 0.24)
+	} else if e.Hovered() {
+		wash = withAlpha(tk.Accent, 0.14)
+	}
+	e = e.Cursor(ui.CursorPointer).Radius(5).
+		Background(e.AnimateColor("word-wash", wash, design.Cross))
+	if open {
+		e = a.emphasize(e, tk)
+	}
+	if e.Clicked() {
+		if a.lookupOn && a.lookupClick && a.lookupKey == key {
+			a.lookupOn, a.lookupClick = false, false
+			a.hoverKey, a.hoverSaid = "", ""
+		} else if hit, ok := domain.Resolve(token); ok && hit.Word.EN != "" {
+			a.lookupOn, a.lookupClick = true, true
+			a.lookupHit, a.lookupKey = hit, key
+			a.lookupAnchor = e.Bounds()
+			a.lookupUntil = time.Now().Add(6 * time.Second)
+			a.hoverKey, a.hoverSaid = "", ""
+			if a.Voice != nil && a.Prog.Settings.SpeakOnHover() {
+				a.Voice.Say(hit.Display)
+			}
+		}
+		c.Invalidate()
+	}
+	return e
 }
