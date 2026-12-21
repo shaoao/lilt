@@ -218,6 +218,10 @@ func (a *App) applyCourseLesson(l speecher.CourseLesson) {
 	a.courseSel = map[string]*string{}
 	a.courseOrder = map[string][]int{}
 	a.courseStepAbs = map[string]float32{}
+	a.courseProseCache = nil
+	a.courseStepH = nil
+	a.courseStepW = 0
+	a.courseStepKey = l.Slug
 	a.courseCurrent = 0
 	a.courseStepEnterIdx = 0
 	a.courseStepEnter = time.Now()
@@ -289,6 +293,10 @@ func (a *App) courseUnloadLesson() {
 	a.courseSel = nil
 	a.courseOrder = nil
 	a.courseStepAbs = nil
+	a.courseProseCache = nil
+	a.courseStepH = nil
+	a.courseStepW = 0
+	a.courseStepKey = ""
 	a.courseCurrent = 0
 }
 

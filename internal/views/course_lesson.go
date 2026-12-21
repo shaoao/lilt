@@ -74,6 +74,16 @@ func (a *App) courseLessonPage(c *ui.Context, tk design.Palette) {
 	// never lie over the text being read. A window too narrow to seat it
 	// puts it away on its own and brings it back when there is room again.
 	winW, _ := c.Size()
+	if a.courseStepKey != l.Slug {
+		a.courseStepKey = l.Slug
+		a.courseStepH = nil
+		a.courseProseCache = nil
+		a.courseStepW = 0
+	}
+	if a.courseStepW != float32(winW) {
+		a.courseStepW = float32(winW)
+		a.courseStepH = nil
+	}
 	if fit := winW >= courseSideFitW; fit != a.courseSideFit {
 		a.courseSideFit = fit
 		if fit && a.courseSidePinned {
@@ -100,7 +110,16 @@ func (a *App) courseLessonPage(c *ui.Context, tk design.Palette) {
 			col.Children(func() {
 				a.courseHead(c, tk, ink, l)
 				a.courseRail(c, tk, ink, l)
+				viewportH := scroll.Bounds().H
+				if viewportH <= 0 {
+					_, viewportH = c.Size()
+				}
 				for i, step := range l.Steps {
+					key := courseStepKey(l.Slug, step, i)
+					if h, hidden := a.courseStepHidden(key, viewportH); hidden {
+						a.courseStepGhost(c, key, h)
+						continue
+					}
 					a.courseSection(c, tk, ink, l, step, i)
 				}
 				a.courseFinish(c, tk, ink, l)
@@ -548,6 +567,41 @@ func (a *App) courseRail(c *ui.Context, tk design.Palette, ink listenInk, l spee
 	})
 }
 
+// courseStepHidden reports whether a step sits far enough outside the
+// viewport that it can stand in as its last-frame height. Laying out and
+// rasterising off-screen prose every scroll frame is what made long lessons
+// stutter. A jump target is never hidden, so the rail always has a real
+// section to land on.
+func (a *App) courseStepHidden(key string, viewportH float32) (float32, bool) {
+	if a.courseStepH == nil || viewportH <= 0 || key == a.courseJump {
+		return 0, false
+	}
+	h, ok := a.courseStepH[key]
+	if !ok || h <= 0 {
+		return 0, false
+	}
+	top, ok := a.courseStepAbs[key]
+	if !ok {
+		return 0, false
+	}
+	sy := float32(a.courseDetailScroll.Y)
+	// Only what is near the viewport earns a real tree: mygo still walks
+	// and rasterises laid-out blocks that sit just outside the clip, so a
+	// generous margin would put the cost back.
+	const margin = float32(120)
+	if top+h < sy-margin || top > sy+viewportH+margin {
+		return h, true
+	}
+	return 0, false
+}
+
+// courseStepGhost holds the place of a step left off-screen; the scroll
+// extent and the outline keep their geometry, and the real blocks return
+// as soon as the step nears the viewport.
+func (a *App) courseStepGhost(c *ui.Context, key string, h float32) {
+	ui.Column(c).FillWidth().Height(h).Key("coursestep-ghost:" + key)
+}
+
 // courseSection is one numbered step. Its section is where the rail's jump
 // lands, so its last-frame top is kept in courseStepAbs.
 func (a *App) courseSection(c *ui.Context, tk design.Palette, ink listenInk,
@@ -589,7 +643,23 @@ func (a *App) courseSection(c *ui.Context, tk design.Palette, ink listenInk,
 		if a.courseStepAbs == nil {
 			a.courseStepAbs = map[string]float32{}
 		}
+		if a.courseStepH == nil {
+			a.courseStepH = map[string]float32{}
+		}
 		a.courseStepAbs[key] = b.Y - a.courseScrollTop + a.courseDetailScroll.Y
+		oldH, hadH := a.courseStepH[key]
+		a.courseStepH[key] = b.H
+		// A revealed answer changes this step's height; shift the cached
+		// tops of the steps below it so their ghosts stay in place.
+		if hadH && absf(b.H-oldH) > 0.5 {
+			delta := b.H - oldH
+			for j := i + 1; j < len(l.Steps); j++ {
+				k := courseStepKey(l.Slug, l.Steps[j], j)
+				if y, ok := a.courseStepAbs[k]; ok {
+					a.courseStepAbs[k] = y + delta
+				}
+			}
+		}
 	}
 }
 
@@ -663,9 +733,9 @@ func (a *App) courseBlocks(c *ui.Context, tk design.Palette, ink listenInk,
 		bi, b := bi, b
 		switch b.Kind {
 		case "p":
-			a.courseInline(c, tk, ink, b.Spans, 16, 400, key+":p"+itoa(bi), true)
+			a.courseProse(c, tk, ink, b.Spans, 16, 400, key+":p"+itoa(bi), true)
 		case "heading":
-			a.courseInline(c, tk, ink, b.Spans, 17, 700, key+":h"+itoa(bi), true)
+			a.courseProse(c, tk, ink, b.Spans, 17, 700, key+":h"+itoa(bi), true)
 		case "table":
 			a.courseTable(c, tk, ink, b, key+":tb"+itoa(bi))
 		case "dialogue":
@@ -687,8 +757,8 @@ func (a *App) courseBlocks(c *ui.Context, tk design.Palette, ink listenInk,
 					row.Children(func() {
 						ui.Box(c).Size(4, 4).Radius(2).Background(ink.text(tk)).
 							MarginTop(9).Shrink(0)
-						a.courseInline(c, tk, ink, item, 15.5, 400,
-							key+":li"+itoa(bi)+":"+itoa(ii), true)
+						a.courseProse(c, tk, ink, item, 15.5, 400,
+							key+":li"+itoa(bi)+":"+itoa(ii), true).Grow(1).Basis(0)
 					})
 				}
 			})
@@ -698,16 +768,18 @@ func (a *App) courseBlocks(c *ui.Context, tk design.Palette, ink listenInk,
 	}
 }
 
-// courseInline sets a run of spans as wrapped prose. Chinese text keeps the
-// page's ink; English is set in the course's teal, each word a lookup
-// target, with one small speaker for the phrase it belongs to.
+// courseInline sets a run of spans as one flowing paragraph, for the tight
+// places — table cells, dialogue bubbles and exercise prompts — where every
+// sentence does not need a line of its own. RichText lets Chinese and
+// English share a baseline and wrap together instead of laying out as a row
+// of separate word boxes.
 func (a *App) courseInline(c *ui.Context, tk design.Palette, ink listenInk,
 	spans []speecher.Span, size float32, weight int, key string, say bool) ui.Element {
-	row := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Start).AlignContent(ui.Start).Gap(1.5)
-	row.Children(func() {
-		a.courseSpans(c, tk, ink, spans, size, weight, key, say)
-	})
-	return row
+	atoms := parseProseAtoms(spans)
+	if len(atoms) == 0 {
+		return ui.Box(c)
+	}
+	return a.courseProseLine(c, tk, ink, atoms, size, weight, key, say, false)
 }
 
 // courseSpans adds one run of spans to the element being built right now.
@@ -1034,11 +1106,11 @@ func (a *App) courseFix(c *ui.Context, tk design.Palette, ink listenInk,
 				text(c, itoa(f.No), 10, 700, tk.Error)
 			})
 			ui.Column(c).Grow(1).Basis(0).Children(func() {
-				a.courseInline(c, tk, ink, f.Head, 15, 600, key+":h", true)
+				a.courseProse(c, tk, ink, f.Head, 15, 600, key+":h", true)
 			})
 		})
 		ui.Box(c).PaddingLeft(29).Children(func() {
-			a.courseInline(c, tk, ink, f.Why, 14, 400, key+":w", true)
+			a.courseProse(c, tk, ink, f.Why, 14, 400, key+":w", true)
 		})
 	})
 }
@@ -1055,7 +1127,7 @@ func (a *App) courseNote(c *ui.Context, tk design.Palette, ink listenInk,
 			text(c, b.Note, design.SizeMicro, 600, ink.text(tk))
 		})
 		for i, para := range b.Items {
-			a.courseInline(c, tk, ink, para, 14.5, 400, key+":p"+itoa(i), true)
+			a.courseProse(c, tk, ink, para, 14.5, 400, key+":p"+itoa(i), true)
 		}
 	})
 }

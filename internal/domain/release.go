@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.93"
+const Version = "0.1.94"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,17 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.94",
+		Date:    "2026-12-21",
+		Changes: []Change{
+			{"优化", "课程正文重新排版：段首短粗体提成小标题，按中英文句末标点分句，每句一行留出呼吸；过长的句子在逗号、分号、破折号处按视觉宽度均衡折行，不拆开引号里的内容和英文例句。"},
+			{"优化", "中英混排更顺眼：英文例句带淡色底、逐词可点查词，句首三角可朗读整句；中英文交界自动留白，全文统一 1.8 倍行距，段落排版只算一次并缓存。"},
+			{"优化", "语法/课程页滚动大幅提速：离屏步骤用等高占位（ghost）代替真实节点，只渲染视口附近的步骤；缓存各步骤高度，展开答案导致高度变化时自动移动后续占位，跳转目标始终真实绘制。"},
+			{"新功能", "听力「导入文章」支持文件导入：可选择或直接拖入 txt、md、html、srt、vtt、lrc、ass、csv、tsv、json、docx、xlsx、epub、rtf，自动提取英文正文、清洗字幕时间轴、识别词表的单词与释义列，并兼容 UTF-16 与 GBK 编码。"},
+			{"新功能", "导入文章页与编辑弹层新增「选择文件…」「导入文件」「粘贴剪贴板」：可一次选多个文件，整页支持拖放并显示「松开即可导入」提示；读入的文件显示来源与句数，新导入的文章行有滑入动画。"},
+		},
+	},
 	{
 		Version: "0.1.93",
 		Date:    "2026-12-20",

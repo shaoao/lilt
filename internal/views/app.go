@@ -933,18 +933,27 @@ type App struct {
 	// 听力 extras: the imported articles and the online listening library
 	// live in the same player as the four NCE volumes, under virtual book
 	// numbers 5 and 6. listenAccent picks the online recording's accent.
-	listenAccent            string
-	listenAccentBusy        bool
-	listenAccentGen         int
-	listenAccentCh          chan listenAccentResult
-	listenImports           []listening.Imported
-	listenImportsReady      bool
-	listenImportOpen        bool
-	listenImportAt          time.Time
-	listenImportTitle       string
-	listenImportBody        string
-	listenImportErr         string
-	listenImportFocus       bool
+	listenAccent       string
+	listenAccentBusy   bool
+	listenAccentGen    int
+	listenAccentCh     chan listenAccentResult
+	listenImports      []listening.Imported
+	listenImportsReady bool
+	listenImportOpen   bool
+	listenImportAt     time.Time
+	listenImportTitle  string
+	listenImportBody   string
+	listenImportErr    string
+	listenImportFocus  bool
+	// File import for articles: the source file of the form, a short hint
+	// shown after a file is read, the title an earlier file filled so a
+	// second file replaces it, and the native picker's pending answer.
+	listenImportSource      string
+	listenImportHint        string
+	listenImportAuto        string
+	listenImportLoadedAt    time.Time
+	listenFilePicking       bool
+	listenFileCh            chan listenFilePickResult
 	listenImportScrolled    bool
 	listenImportArm         string
 	listenImportArmAt       time.Time
@@ -1143,6 +1152,16 @@ type App struct {
 	courseFilterAnchor ui.Rect
 	courseHideDone     bool
 	courseOnlyReview   bool
+	// courseProseCache keeps each paragraph's typography plan between frames,
+	// so scrolling does not re-split every sentence on every draw.
+	courseProseCache map[string]courseProseCacheEntry
+	// courseStepH map holds each step's measured height, and courseStepW the
+	// lesson width it was measured at. Off-screen steps are drawn as
+	// placeholders of that height while scrolling, then filled back in before
+	// they enter the viewport, which is what keeps a long lesson at frame rate.
+	courseStepH   map[string]float32
+	courseStepW   float32
+	courseStepKey string
 
 	// 主题筛选面板 (1 在线精听, 2 阅读): the site's subject chips, and the
 	// clock for its entrance. moreAt staggers rows revealed by 加载剩余 N 条.

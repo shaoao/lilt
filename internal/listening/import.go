@@ -23,11 +23,14 @@ import (
 // translation file and its synthesised audio side by side, so the learner
 // can see and manage the files in 离线内容 and the folder stays readable.
 type Imported struct {
-	ID        string    `json:"id"`
-	Title     string    `json:"title"`
-	Body      string    `json:"body"`
-	Sentences []string  `json:"sentences"`
-	Chinese   []string  `json:"chinese,omitempty"`
+	ID        string   `json:"id"`
+	Title     string   `json:"title"`
+	Body      string   `json:"body"`
+	Sentences []string `json:"sentences"`
+	Chinese   []string `json:"chinese,omitempty"`
+	// Source remembers the file an article came from, so the list can show
+	// where it was imported from; pasted articles leave it empty.
+	Source    string    `json:"source,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -186,6 +189,12 @@ func ImportedByID(id string) (Imported, bool) {
 // The title falls back to the first sentence when the learner leaves it
 // blank.
 func AddImport(title, body string) (Imported, error) {
+	return AddImportSource(title, body, "")
+}
+
+// AddImportSource is AddImport for an article read from a file: source is
+// the file's name, kept with the article for display.
+func AddImportSource(title, body, source string) (Imported, error) {
 	body = strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n"))
 	if body == "" {
 		return Imported{}, errors.New("文章内容是空的")
@@ -214,6 +223,7 @@ func AddImport(title, body string) (Imported, error) {
 		Body:      body,
 		Sentences: sentences,
 		Chinese:   make([]string, len(sentences)),
+		Source:    strings.TrimSpace(source),
 		CreatedAt: now,
 	}
 	dir := filepath.Join(root, id)
