@@ -108,16 +108,21 @@ func (p *Progress) Achievements(now time.Time) []Achievement {
 			best = d.XP
 		}
 	}
+	// The profile asks for this list on every frame; read each count once
+	// instead of walking the lesson table three times for the same number.
+	done := p.DoneCount()
+	perfect := p.PerfectCount()
+	known := p.KnownCount()
 	return []Achievement{
-		{ID: "first", Title: "第一课", Hint: "学完第一课", At: p.DoneCount(), Of: 1},
-		{ID: "ten", Title: "十课", Hint: "学完十课", At: p.DoneCount(), Of: 10},
-		{ID: "fifty", Title: "五十课", Hint: "学完五十课", At: p.DoneCount(), Of: 50},
+		{ID: "first", Title: "第一课", Hint: "学完第一课", At: done, Of: 1},
+		{ID: "ten", Title: "十课", Hint: "学完十课", At: done, Of: 10},
+		{ID: "fifty", Title: "五十课", Hint: "学完五十课", At: done, Of: 50},
 		{ID: "streak3", Title: "三日不断", Hint: "连续学三天", At: p.BestStreak, Of: 3},
 		{ID: "streak7", Title: "一周不断", Hint: "连续学七天", At: p.BestStreak, Of: 7},
 		{ID: "streak30", Title: "一月不断", Hint: "连续学三十天", At: p.BestStreak, Of: 30},
-		{ID: "words50", Title: "五十个词", Hint: "认识五十个词", At: p.KnownCount(), Of: 50},
-		{ID: "words500", Title: "五百个词", Hint: "认识五百个词", At: p.KnownCount(), Of: 500},
-		{ID: "perfect5", Title: "五次全对", Hint: "五课没有错一次", At: p.PerfectCount(), Of: 5},
+		{ID: "words50", Title: "五十个词", Hint: "认识五十个词", At: known, Of: 50},
+		{ID: "words500", Title: "五百个词", Hint: "认识五百个词", At: known, Of: 500},
+		{ID: "perfect5", Title: "五次全对", Hint: "五课没有错一次", At: perfect, Of: 5},
 		{ID: "day100", Title: "一天一百", Hint: "一天挣到一百经验", At: best, Of: 100},
 		{ID: "reviews200", Title: "答题二百", Hint: "累计答题二百次", At: p.TotalReviews(), Of: 200},
 		{ID: "level5", Title: "五级", Hint: "升到第五级", At: level, Of: 5},

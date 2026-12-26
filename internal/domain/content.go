@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"lilt/internal/cache"
 )
@@ -151,7 +152,7 @@ var (
 	// byID maps a headword to its index in words. Indices rather than
 	// pointers keep the table half the size and the heap free of 14 000
 	// interior pointers for the collector to scan.
-	byID = map[string]uint16{}
+	byID = map[string]uint32{}
 
 	// wordBookMask is which books teach a word, as one bit per book in
 	// bookIDs order. The books share most of their vocabulary, so this is
@@ -164,13 +165,13 @@ var (
 	// words, which is the order its lessons walk. Sixteen-bit indices
 	// hold thirty-five thousand entries in seventy kilobytes where the
 	// old string slices spent three megabytes.
-	bookList    = map[string][]uint16{}
+	bookList    = map[string][]uint32{}
 	bookIDCache = map[string][]string{}
 
 	// The pools are indices as well: a distractor is copied out when it
 	// is picked, not kept in seven duplicate copies of the vocabulary.
-	poolsByLevel [7][]uint16
-	poolsByPOS   [7]map[string][]uint16
+	poolsByLevel [7][]uint32
+	poolsByPOS   [7]map[string][]uint32
 
 	Units    []Unit
 	dicts    []Dict
@@ -180,7 +181,7 @@ var (
 	// one table rather than a second copy of its lessons.
 	allLessonsVals    []Lesson
 	lessonsByBookVals = map[string][]Lesson{}
-	allWordIdx        []uint16
+	allWordIdx        []uint32
 
 	// bookBytes is how big each book's file is, so the shelf can say what a
 	// book costs before it is opened — the same fact for a built-in book, a
@@ -208,6 +209,9 @@ const (
 // on the shelf.
 func BookOrigin(id string) string { return bookOrigin[id] }
 
+// reloadMu serialises the two setters that rebuild the shelf at runtime.
+var reloadMu sync.Mutex
+
 // userBookDir is the folder a learner can drop their own book files into. It
 // is empty in tests and when the app has no data directory.
 var userBookDir string
@@ -224,6 +228,8 @@ var onlineBookDir string
 // id. The shelf is then rebuilt, because a folder nobody loaded is a folder
 // the learner cannot see.
 func SetUserBookDir(dir string) {
+	reloadMu.Lock()
+	defer reloadMu.Unlock()
 	userBookDir = dir
 	load()
 }
@@ -232,6 +238,8 @@ func SetUserBookDir(dir string) {
 // kept in. It is rebuilt like any other folder: opening a new book online is
 // a file appearing there.
 func SetOnlineBookDir(dir string) {
+	reloadMu.Lock()
+	defer reloadMu.Unlock()
 	onlineBookDir = dir
 	load()
 }
@@ -409,12 +417,16 @@ func init() {
 // The tables are rebuilt from scratch rather than added to, so a reload can
 // never leave a word from a folder that is no longer read behind.
 func load() {
+	// Every derived lookup table is rebuilt from the new shelf; the
+	// search index and the resolve caches must not outlive the words they
+	// were built from.
+	defer resetLookup()
 	words = make([]Word, 0, 15000)
-	byID = make(map[string]uint16, 15000)
+	byID = make(map[string]uint32, 15000)
 	wordBookMask = make([]uint64, 0, 15000)
 	bookIDs, bookIndex = nil, map[string]int{}
-	bookList, bookIDCache = map[string][]uint16{}, map[string][]string{}
-	poolsByLevel, poolsByPOS = [7][]uint16{}, [7]map[string][]uint16{}
+	bookList, bookIDCache = map[string][]uint32{}, map[string][]string{}
+	poolsByLevel, poolsByPOS = [7][]uint32{}, [7]map[string][]uint32{}
 	Units, dicts = nil, nil
 	byLesson = map[string]*Lesson{}
 	allLessonsVals, lessonsByBookVals = nil, map[string][]Lesson{}
@@ -487,8 +499,8 @@ func loadWords(order []string, sources map[string][]bookSource) []bookDoc {
 			bit = uint64(1) << uint(bitIdx)
 		}
 
-		list := make([]uint16, 0, len(doc.Words))
-		seen := make(map[uint16]bool, len(doc.Words))
+		list := make([]uint32, 0, len(doc.Words))
+		seen := make(map[uint32]bool, len(doc.Words))
 		for _, bw := range doc.Words {
 			en := strings.ToLower(strings.TrimSpace(bw.W))
 			if en == "" || strings.TrimSpace(bw.ZH) == "" {
@@ -517,10 +529,7 @@ func loadWords(order []string, sources map[string][]bookSource) []bookDoc {
 				}
 				continue
 			}
-			if len(words) >= 65535 {
-				break
-			}
-			i := uint16(len(words))
+			i := uint32(len(words))
 			words = append(words, Word{
 				EN: en, IPA: bw.IPA, ZH: strings.TrimSpace(bw.ZH), POS: bw.POS,
 				Level: clampLevel(doc.Level), Example: bw.EX, ExampleZH: bw.EXZH,
@@ -825,7 +834,7 @@ func BookWordIDs(id string) []string {
 }
 
 // bookTeaches reports whether book id holds the word at index i.
-func bookTeaches(book string, i uint16) bool {
+func bookTeaches(book string, i uint32) bool {
 	bi, ok := bookIndex[book]
 	if !ok {
 		return false
@@ -1007,16 +1016,16 @@ func Tokens(sentence string) []string {
 // buildPools fills the indexes the distractors are drawn from.
 func buildPools() {
 	for lv := range poolsByPOS {
-		poolsByPOS[lv] = map[string][]uint16{}
+		poolsByPOS[lv] = map[string][]uint32{}
 		poolsByLevel[lv] = poolsByLevel[lv][:0]
 	}
-	allWordIdx = make([]uint16, len(words))
+	allWordIdx = make([]uint32, len(words))
 	for i := range words {
-		allWordIdx[i] = uint16(i)
+		allWordIdx[i] = uint32(i)
 		w := words[i]
 		lv := clampLevel(w.Level)
-		poolsByLevel[lv] = append(poolsByLevel[lv], uint16(i))
-		poolsByPOS[lv][w.POS] = append(poolsByPOS[lv][w.POS], uint16(i))
+		poolsByLevel[lv] = append(poolsByLevel[lv], uint32(i))
+		poolsByPOS[lv][w.POS] = append(poolsByPOS[lv][w.POS], uint32(i))
 	}
 }
 
@@ -1031,7 +1040,7 @@ func buildPools() {
 // the learner's hand.
 func Distractors(w Word, n int, seed int) []Word {
 	lv := clampLevel(w.Level)
-	tries := [][]uint16{
+	tries := [][]uint32{
 		poolsByPOS[lv][w.POS],
 		poolsByLevel[lv],
 		allWordIdx,
@@ -1044,7 +1053,7 @@ func Distractors(w Word, n int, seed int) []Word {
 	// Nothing indexed was wide enough, which only happens at the very edges
 	// of the vocabulary; widen by level until something fits.
 	for _, delta := range []int{1, 2, 6} {
-		var pool []uint16
+		var pool []uint32
 		for l := max(1, lv-delta); l <= min(6, lv+delta); l++ {
 			pool = append(pool, poolsByLevel[l]...)
 		}
@@ -1057,7 +1066,7 @@ func Distractors(w Word, n int, seed int) []Word {
 
 // sample walks a pool of indices with a stride and keeps the first n words
 // that are not the answer itself and do not share its gloss.
-func sample(pool []uint16, w Word, n int, seed int) []Word {
+func sample(pool []uint32, w Word, n int, seed int) []Word {
 	size := len(pool)
 	if size < n {
 		return nil

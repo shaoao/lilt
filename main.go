@@ -7,11 +7,11 @@
 package main
 
 import (
+	_ "embed"
 	"encoding/json"
 	"log"
 	"os"
 	"path/filepath"
-	"runtime"
 	rdebug "runtime/debug"
 	"strconv"
 	"strings"
@@ -29,6 +29,12 @@ import (
 	"lilt/internal/speecher"
 	"lilt/internal/views"
 )
+
+// logoPNG is the app mark shown in the Dock when Lilt runs outside a
+// bundle; the .app carries the same artwork as Lilt.icns.
+//
+//go:embed assets/logo-512.png
+var logoPNG []byte
 
 // Memory discipline: Lilt is a quiet study app, so its heap is kept small
 // between pages rather than left to drift up to twice what the last page
@@ -101,6 +107,9 @@ func main() {
 	prog, err := domain.Load(path, now)
 	if err != nil {
 		log.Printf("lilt: starting a fresh record: %v", err)
+		if prog == nil {
+			prog = domain.NewProgress(now)
+		}
 	}
 
 	sp := speech.New()
@@ -128,7 +137,8 @@ func main() {
 			stamp := app.ViewStamp()
 			if stamp != 0 && stamp != trimmed && app.IdleFor() >= idleAfter {
 				trimmed = stamp
-				runtime.GC()
+				// FreeOSMemory runs a collection itself; calling GC first
+				// collected the same heap twice.
 				rdebug.FreeOSMemory()
 			}
 		}
@@ -141,6 +151,9 @@ func main() {
 	})
 
 	mygo.App.WhenReady(func() {
+		if err := mygo.App.Dock.SetIcon(logoPNG); err != nil {
+			log.Printf("lilt: dock icon: %v", err)
+		}
 		w, h := 1180, 820
 		// The window opens where it was left: a learner who moved it to the
 		// side of the screen should not have to move it again every launch.
@@ -176,7 +189,11 @@ func main() {
 		rememberWindow(win)
 		// A field is only focused while the window is in front; leaving for
 		// another app must not leave the system on an English keyboard.
-		win.OnBlur(func() { app.ReleaseInput() })
+		win.OnBlur(func() {
+			app.ReleaseInput()
+			app.PauseSession()
+		})
+		win.OnFocus(func() { app.ResumeSession() })
 		debug(win, app)
 	})
 

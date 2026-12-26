@@ -25,16 +25,55 @@ type findEntry struct {
 }
 
 var (
-	findOnce  sync.Once
+	findMu    sync.RWMutex
+	findReady bool
 	findIndex []findEntry
 	// rootIndex groups headwords by the base word they are built on, so the
 	// "同根词" list is one map lookup rather than a walk of the shelf.
 	rootIndex map[string][]string
 )
 
-// buildFindIndex walks every word the dictionary holds once. It is called
-// lazily, so a process that never searches pays nothing for it.
-func buildFindIndex() {
+// ensureFindIndex builds the search index on first use. It is a lock rather
+// than a sync.Once because the shelf can be reloaded at runtime when a book
+// is downloaded or opened from the online library, and the index must be
+// rebuilt from the new words instead of keeping the old ones forever.
+func ensureFindIndex() {
+	findMu.RLock()
+	ready := findReady
+	findMu.RUnlock()
+	if ready {
+		return
+	}
+	findMu.Lock()
+	defer findMu.Unlock()
+	if findReady {
+		return
+	}
+	buildFindIndexLocked()
+	findReady = true
+}
+
+// resetLookup drops every index and cache derived from the word shelf. It is
+// called after load() rebuilds the shelf, so a newly added book is visible
+// to search, study cards and sentence resolution at once.
+func resetLookup() {
+	findMu.Lock()
+	findIndex = nil
+	rootIndex = nil
+	findReady = false
+	findMu.Unlock()
+	lookupMu.Lock()
+	resolveCache = make(map[string]hitResult, 512)
+	phraseCache = make(map[string]phraseResult, 256)
+	lookupMu.Unlock()
+	studyMu.Lock()
+	studyCache = map[string]Study{}
+	studyMu.Unlock()
+}
+
+// buildFindIndexLocked walks every word the dictionary holds once. The
+// caller holds findMu for writing.
+func buildFindIndexLocked() {
 	entries := make([]findEntry, 0, len(words)+len(extraWords)+len(commonWords)+len(phrases)+32)
 	seen := make(map[string]bool, cap(entries))
 	add := func(w Word) {
@@ -101,10 +140,12 @@ type findScored struct {
 // contains q, best match first. It is the fast half of Find, shared with the
 // whole-word list, and it never allocates a lower-cased copy of the shelf.
 func searchSpelling(q string, limit int) []findScored {
-	findOnce.Do(buildFindIndex)
 	if q == "" || limit <= 0 {
 		return nil
 	}
+	ensureFindIndex()
+	findMu.RLock()
+	defer findMu.RUnlock()
 	out := make([]findScored, 0, 48)
 	for i := range findIndex {
 		e := &findIndex[i]
@@ -119,10 +160,12 @@ func searchSpelling(q string, limit int) []findScored {
 
 // searchMeaning returns the entries whose lower-cased meaning contains q.
 func searchMeaning(q string, limit int) []findScored {
-	findOnce.Do(buildFindIndex)
 	if q == "" || limit <= 0 {
 		return nil
 	}
+	ensureFindIndex()
+	findMu.RLock()
+	defer findMu.RUnlock()
 	out := make([]findScored, 0, 48)
 	for i := range findIndex {
 		e := &findIndex[i]
@@ -145,7 +188,7 @@ func Find(query string, limit int) []Word {
 	if q == "" || limit <= 0 {
 		return nil
 	}
-	findOnce.Do(buildFindIndex)
+	ensureFindIndex()
 	scored := make([]findScored, 0, 48)
 	seen := make(map[string]bool, 48)
 	add := func(w Word, score int) {
@@ -158,23 +201,27 @@ func Find(query string, limit int) []Word {
 
 	if hasHan(q) {
 		lower := strings.ToLower(q)
+		findMu.RLock()
 		for i := range findIndex {
 			e := &findIndex[i]
 			if s, ok := zhScore(e.zh, lower); ok {
 				add(e.w, s)
 			}
 		}
+		findMu.RUnlock()
 	} else {
 		lower := strings.ToLower(q)
 		if hit, ok := Resolve(lower); ok {
 			add(hit.Word, -1)
 		}
+		findMu.RLock()
 		for i := range findIndex {
 			e := &findIndex[i]
 			if s, ok := enScore(e.en, lower); ok {
 				add(e.w, s)
 			}
 		}
+		findMu.RUnlock()
 	}
 
 	sort.SliceStable(scored, func(i, j int) bool {
@@ -198,7 +245,9 @@ func Find(query string, limit int) []Word {
 
 // eachWord walks every entry the dictionary floor holds, once.
 func eachWord(fn func(Word)) {
-	findOnce.Do(buildFindIndex)
+	ensureFindIndex()
+	findMu.RLock()
+	defer findMu.RUnlock()
 	for i := range findIndex {
 		fn(findIndex[i].w)
 	}
@@ -322,7 +371,6 @@ var (
 // call for a root because the index is built once, and the finished card is
 // remembered so drawing a page never repeats the look-alike scan.
 func StudyOf(w Word) Study {
-	findOnce.Do(buildFindIndex)
 	var st Study
 	en := strings.ToLower(strings.TrimSpace(w.EN))
 	if en == "" {
@@ -334,6 +382,9 @@ func StudyOf(w Word) Study {
 		return hit
 	}
 	studyMu.RUnlock()
+	ensureFindIndex()
+	findMu.RLock()
+	defer findMu.RUnlock()
 	if root, pre, suf := splitAffixes(en); root != "" {
 		if pre != "" {
 			st.Parts = append(st.Parts, pre)

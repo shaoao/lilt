@@ -270,8 +270,24 @@ func (c Card) NextInterval() float64 {
 	ivl = math.Max(ivl, minIntervalFloor)
 	ivl = math.Min(ivl, beginnerCap(c.Reps))
 	ivl = math.Min(ivl, maxIntervalDays)
-	// A little jitter keeps two items learned on the same day from
-	// landing together forever.
+	// A small deterministic jitter keeps two items learned on the same day
+	// from landing together forever. It is derived from the card's own
+	// history, so the same card always gets the same schedule, and it only
+	// applies after the beginner ramp, where the cap already decides.
+	if c.State == StateReview && c.Reps > 4 {
+		h := uint64(c.Last)*0x9e3779b97f4a7c15 ^ uint64(c.Reps)*0xbf58476d1ce4e5b9 ^ math.Float64bits(c.Stability)
+		h ^= h >> 30
+		h *= 0xbf58476d1ce4e5b9
+		h ^= h >> 27
+		frac := float64(h%1000) / 1000.0
+		ivl *= 0.96 + 0.08*frac
+		// A successful review never schedules an item sooner than the gap
+		// it just served; the jitter only spreads the growth around.
+		if c.Interval > 0 && ivl < c.Interval {
+			ivl = c.Interval
+		}
+		ivl = math.Min(ivl, maxIntervalDays)
+	}
 	return math.Round(ivl)
 }
 

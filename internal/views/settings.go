@@ -1,6 +1,7 @@
 package views
 
 import (
+	"os"
 	"path/filepath"
 	"time"
 
@@ -744,6 +745,10 @@ func (a *App) takeData(r dataResult) {
 	}
 	if r.kind == dataExport {
 		a.noteNow("已导出到 " + filepath.Base(r.path))
+		return
+	}
+	if st, err := os.Stat(r.path); err != nil || st.IsDir() {
+		a.noteNow("这份记录不存在或读不出来")
 		return
 	}
 	prog, err := domain.Load(r.path, time.Now())

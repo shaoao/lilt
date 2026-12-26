@@ -254,7 +254,13 @@ type Session struct {
 
 	Started time.Time
 	ShownAt time.Time
-	Answers []Answer
+	// pausedAt, pausedTotal and shownPaused keep the answer clock honest
+	// while the window is in the background. pausedTotal is the whole
+	// sitting, shownPaused the current question.
+	pausedAt    time.Time
+	pausedTotal time.Duration
+	shownPaused time.Duration
+	Answers     []Answer
 	// Recorded is what the last Submit is worth to the schedule: the
 	// answer itself, or one answer per pair for a board. The view folds
 	// exactly these into the record.
@@ -333,8 +339,8 @@ func (s *Session) Accuracy() float32 {
 // it actually gets is drawn at random, so two sittings over the same words
 // do not ask the same questions in the same order.
 var tierKinds = map[int][]Kind{
-	0: {KindChooseZH, KindListen, KindSentenceZH, KindBuild},
-	1: {KindChooseEN, KindListen, KindFill, KindSentenceZH, KindBuild},
+	0: {KindChooseZH, KindListen, KindSentenceZH},
+	1: {KindChooseEN, KindListen, KindFill, KindSentenceZH},
 	2: {KindFill, KindTypeEN, KindBuild, KindSentenceZH, KindChooseEN},
 	3: {KindTypeEN, KindBuild, KindSentenceZH, KindFill},
 }
@@ -637,22 +643,6 @@ func planMatch(words []string, seed int) (Exercise, bool) {
 	}, true
 }
 
-// spread reorders a lesson so that the same word never comes twice in a
-// row, which is what makes repetition feel like practice rather than a
-// stuck record.
-func spread(in []Exercise) []Exercise {
-	out := make([]Exercise, 0, len(in))
-	var rest []Exercise
-	for _, ex := range in {
-		if len(out) > 0 && out[len(out)-1].WordID == ex.WordID && ex.WordID != "" {
-			rest = append(rest, ex)
-			continue
-		}
-		out = append(out, ex)
-	}
-	return append(out, rest...)
-}
-
 // buildExercise makes one exercise for a word, or reports that the word
 // cannot carry that kind of question.
 func buildExercise(k Kind, w Word, seed int) (Exercise, bool) {
@@ -705,22 +695,38 @@ func buildExercise(k Kind, w Word, seed int) (Exercise, bool) {
 		// A sentence the word lives in, and four Chinese sentences to
 		// choose from. The other three are real translations of other
 		// entries, never invented: a made-up wrong sentence would be a
-		// grammar lesson hiding inside a vocabulary question.
+		// grammar lesson hiding inside a vocabulary question. They are
+		// drawn from examples of similar length and the same part of speech
+		// so the question tests comprehension rather than counting words.
 		if !ExampleFits(w) {
 			return ex, false
 		}
 		ex.Head = w.Example
-		ex.Body = w.ExampleZH
 		ex.AnswerText = w.ExampleZH
 		ex.Say = w.Example
 		opts := []Option{{Text: w.ExampleZH, WordID: w.EN}}
-		for _, d := range Distractors(w, 9, seed) {
-			if d.ExampleZH == "" || d.ExampleZH == w.ExampleZH {
-				continue
-			}
+		for _, d := range ExampleDistractors(w, 3, seed) {
 			opts = append(opts, Option{Text: d.ExampleZH, WordID: d.EN})
-			if len(opts) >= 4 {
-				break
+		}
+		if len(opts) < 4 {
+			for _, d := range Distractors(w, 12, seed) {
+				if d.ExampleZH == "" || d.ExampleZH == w.ExampleZH {
+					continue
+				}
+				dup := false
+				for _, o := range opts {
+					if o.Text == d.ExampleZH {
+						dup = true
+						break
+					}
+				}
+				if dup {
+					continue
+				}
+				opts = append(opts, Option{Text: d.ExampleZH, WordID: d.EN})
+				if len(opts) >= 4 {
+					break
+				}
 			}
 		}
 		if len(opts) < 3 {
@@ -736,16 +742,30 @@ func buildExercise(k Kind, w Word, seed int) (Exercise, bool) {
 		if !ExampleFits(w) {
 			return ex, false
 		}
-		blanked, ok := blank(w.Example, w.EN)
+		blanked, answer, ok := blank(w.Example, w.EN)
 		if !ok {
 			return ex, false
 		}
 		ex.Head = blanked
 		ex.Body = w.ExampleZH
-		ex.AnswerText = w.EN
-		opts := []Option{{Text: w.EN, WordID: w.EN}}
+		ex.AnswerText = answer
+		opts := []Option{{Text: answer, WordID: w.EN}}
+		if !strings.EqualFold(answer, w.EN) {
+			// The sentence uses an inflected form: the base form is the
+			// most instructive wrong option, so it takes one slot.
+			opts = append(opts, Option{Text: w.EN, WordID: w.EN + "·base"})
+		}
 		for _, d := range distractorsWithLookalike(w, 3, seed) {
+			if len(opts) >= 4 {
+				break
+			}
+			if strings.EqualFold(d.EN, answer) {
+				continue
+			}
 			opts = append(opts, Option{Text: d.EN, WordID: d.EN})
+		}
+		if len(opts) < 3 {
+			return ex, false
 		}
 		ex.Options, ex.Answer = shuffleOptions(opts, seed)
 		ex.Say = w.Example
@@ -767,12 +787,18 @@ func buildExercise(k Kind, w Word, seed int) (Exercise, bool) {
 	return ex, true
 }
 
-// blank replaces the headword in a sentence with a gap, keeping the
-// punctuation that follows it.
-func blank(sentence, term string) (string, bool) {
+// blank replaces the headword (or one of its inflected forms) in a
+// sentence with a gap, keeping the punctuation that follows it. It returns
+// the surface form the sentence actually uses, which is the answer for an
+// inflected example: "She ___ English" wants "studies", not "study".
+func blank(sentence, term string) (string, string, bool) {
 	fields := Tokens(sentence)
 	for i, f := range fields {
-		if strings.EqualFold(strings.Trim(f, ".,?!;:"), term) {
+		if TokenMatchesWord(f, term) {
+			surface := strings.Trim(f, ".,?!;:'\"“”")
+			if strings.EqualFold(surface, term) {
+				surface = term
+			}
 			fields[i] = "▁▁▁▁"
 			out := strings.Join(fields, " ")
 			// The pieces carry no punctuation, so the sentence's own full
@@ -780,10 +806,10 @@ func blank(sentence, term string) (string, bool) {
 			if r := []rune(sentence); len(r) > 0 && strings.ContainsRune(".!?", r[len(r)-1]) {
 				out += string(r[len(r)-1])
 			}
-			return out, true
+			return out, surface, true
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
 // exampleFits is the sentence gate: an example is only used for a sentence
@@ -812,7 +838,10 @@ func ExampleFits(w Word) bool {
 }
 
 // hasHeadword reports whether the sentence actually uses the word, rather
-// than merely containing its letters inside another word.
+// than merely containing its letters inside another word. Inflected forms
+// count: "She studies English" is an example of study, and excluding it
+// used to hide a large share of the shelf's sentences from the sentence
+// questions.
 func hasHeadword(sentence, word string) bool {
 	word = strings.TrimSpace(word)
 	if word == "" {
@@ -822,11 +851,75 @@ func hasHeadword(sentence, word string) bool {
 		return strings.Contains(strings.ToLower(sentence), strings.ToLower(word))
 	}
 	for _, tok := range Tokens(sentence) {
-		if strings.EqualFold(strings.Trim(tok, ".,?!;:'\"“”"), word) {
+		if TokenMatchesWord(tok, word) {
 			return true
 		}
 	}
 	return false
+}
+
+// TokenMatchesWord reports whether one token of a sentence is the word or
+// one of its inflected forms. The lookup table already knows the irregular
+// and regular forms, so the sentence gate and the sentence highlight share
+// one answer instead of keeping a second list of endings.
+func TokenMatchesWord(token, word string) bool {
+	word = strings.TrimSpace(word)
+	if word == "" {
+		return false
+	}
+	if strings.Contains(word, " ") {
+		return strings.Contains(strings.ToLower(token), strings.ToLower(word))
+	}
+	clean := CleanToken(token)
+	if clean == "" {
+		return false
+	}
+	if strings.EqualFold(clean, word) {
+		return true
+	}
+	if hit, ok := Resolve(clean); ok && strings.EqualFold(hit.Word.EN, word) {
+		return true
+	}
+	return false
+}
+
+// ExampleDistractors picks the wrong Chinese sentences for a sentence
+// question. They come from the same part of speech and level as the answer
+// and are ordered by how close their length is to the right translation, so
+// a learner cannot pick the answer by counting characters.
+func ExampleDistractors(w Word, n, seed int) []Word {
+	if n <= 0 || w.ExampleZH == "" {
+		return nil
+	}
+	target := len([]rune(w.ExampleZH))
+	pool := Distractors(w, max(24, n*8), seed)
+	if len(pool) < n {
+		pool = append(pool, Distractors(w, 12, seed)...)
+	}
+	seen := map[string]bool{w.ExampleZH: true}
+	cands := make([]Word, 0, len(pool))
+	for _, d := range pool {
+		if d.ExampleZH == "" || d.EN == w.EN || seen[d.ExampleZH] {
+			continue
+		}
+		if !ExampleFits(d) {
+			continue
+		}
+		seen[d.ExampleZH] = true
+		cands = append(cands, d)
+	}
+	sort.SliceStable(cands, func(i, j int) bool {
+		di := absInt(len([]rune(cands[i].ExampleZH)) - target)
+		dj := absInt(len([]rune(cands[j].ExampleZH)) - target)
+		if di != dj {
+			return di < dj
+		}
+		return cands[i].EN < cands[j].EN
+	})
+	if len(cands) > n {
+		cands = cands[:n]
+	}
+	return cands
 }
 
 // literalTranslation checks that the Chinese sentence is about one of the

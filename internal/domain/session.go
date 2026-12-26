@@ -135,7 +135,7 @@ func NewJumpSession(words []string, prog *Progress, now time.Time, seed int) *Se
 		ID:         fmt.Sprintf("J%d", now.UnixNano()),
 		LessonID:   "jump",
 		Title:      "跳级测试",
-		Subtitle:   fmt.Sprintf("%d 个词 · 正确率 80%% 即可跳级", len(words)),
+		Subtitle:   fmt.Sprintf("从 %d 个词中抽 %d 题 · 正确率 80%% 即可跳级", len(words), len(queue)),
 		Jump:       true,
 		Queue:      queue,
 		Total:      len(queue),
@@ -403,8 +403,16 @@ func (s *Session) Submit(now time.Time) (Answer, bool) {
 		return Answer{}, false
 	}
 	correct := s.CorrectNow()
-	elapsed := now.Sub(s.ShownAt)
+	elapsed := now.Sub(s.ShownAt) - s.shownPaused - s.pausedNow(now)
+	if elapsed < 0 {
+		elapsed = 0
+	}
 	first := !ex.Retry && !s.expected[ex.WordID]
+	if ex.Kind == KindMatch && s.MatchMiss > 0 {
+		// A board cleared after a miss is still a pass, but it is not a
+		// first-try recall: it earns the smaller experience share too.
+		first = false
+	}
 	rating := GradeFor(correct, elapsed, ex.Kind.Expected(), first)
 	// Pairing by elimination is not recall: a board finished after a miss
 	// earns the next review sooner than one cleared without a stumble,
@@ -519,6 +527,7 @@ func (s *Session) DropWord(id string) {
 	s.MatchBad = -1
 	s.MatchBadSide = -1
 	s.Recorded = s.Recorded[:0]
+	s.shownPaused = 0
 }
 
 // next moves to the exercise after the current one, or finishes.
@@ -535,6 +544,15 @@ func (s *Session) next(now time.Time) {
 	s.MatchBad = -1
 	s.MatchBadSide = -1
 	s.Recorded = s.Recorded[:0]
+	// A pause that spans the move belongs to the old question; the new
+	// question starts its own clock from now.
+	if !s.pausedAt.IsZero() {
+		if d := now.Sub(s.pausedAt); d > 0 {
+			s.pausedTotal += d
+		}
+		s.pausedAt = now
+	}
+	s.shownPaused = 0
 	s.ShownAt = now
 	if s.At >= len(s.Queue) {
 		s.Phase = PhaseDone
@@ -551,8 +569,42 @@ func (s *Session) Advance(now time.Time) {
 	s.next(now)
 }
 
-// Elapsed is how long the session has run.
-func (s *Session) Elapsed(now time.Time) time.Duration { return now.Sub(s.Started) }
+// Pause stops the answer clock while the window is not in front, so a
+// phone call or another app does not turn a quick recall into a slow one.
+func (s *Session) Pause(now time.Time) {
+	if s.pausedAt.IsZero() {
+		s.pausedAt = now
+	}
+}
+
+// Resume restarts the answer clock after a pause.
+func (s *Session) Resume(now time.Time) {
+	if s.pausedAt.IsZero() {
+		return
+	}
+	if d := now.Sub(s.pausedAt); d > 0 {
+		s.pausedTotal += d
+		s.shownPaused += d
+	}
+	s.pausedAt = time.Time{}
+}
+
+// pausedNow is the part of the current pause that has already elapsed.
+func (s *Session) pausedNow(now time.Time) time.Duration {
+	if s.pausedAt.IsZero() || !now.After(s.pausedAt) {
+		return 0
+	}
+	return now.Sub(s.pausedAt)
+}
+
+// Elapsed is how long the session has run, away time excluded.
+func (s *Session) Elapsed(now time.Time) time.Duration {
+	d := now.Sub(s.Started) - s.pausedTotal - s.pausedNow(now)
+	if d < 0 {
+		return 0
+	}
+	return d
+}
 
 // Words lists the vocabulary the session touched, in first-seen order.
 func (s *Session) Words() []string {

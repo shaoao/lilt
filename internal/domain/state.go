@@ -594,9 +594,12 @@ func (p *Progress) RecordTyping(wordID string, clean bool, now time.Time) bool {
 		ExerciseID: "typing:" + wordID,
 		WordID:     wordID,
 		Correct:    clean,
-		FirstTry:   clean,
-		Rating:     rating,
-		At:         now,
+		// Typing is practice rather than a first retrieval, so a clean
+		// pass earns the smaller experience share and cannot be farmed by
+		// repeating an easy round.
+		FirstTry: false,
+		Rating:   rating,
+		At:       now,
 	}, now)
 	return true
 }
@@ -648,6 +651,13 @@ func (p *Progress) CompleteDay(now time.Time) {
 		if p.LastDay == DayKey(now.AddDate(0, 0, -1)) {
 			p.Streak++
 		} else {
+			// The app can stay open across midnight, so a missed day is
+			// noticed here as well as at launch. Keep the broken count so
+			// the restore path is offered instead of silently starting over.
+			if p.Streak > 0 && p.LostStreak == 0 {
+				p.LostStreak = p.Streak
+				p.RestoreCount = 0
+			}
 			p.Streak = 1
 		}
 		if p.Streak > p.BestStreak {
@@ -694,6 +704,7 @@ func (p *Progress) CheckStreak(now time.Time) int {
 // FinishLesson records the outcome of a lesson.
 func (p *Progress) FinishLesson(id string, accuracy float32, perfect bool, now time.Time) {
 	rec := p.Lessons[id]
+	first := rec.Done == 0
 	rec.Done++
 	rec.LastAt = now.Unix()
 	if accuracy > rec.Best {
@@ -703,18 +714,20 @@ func (p *Progress) FinishLesson(id string, accuracy float32, perfect bool, now t
 		rec.Perfect = true
 	}
 	p.Lessons[id] = rec
-	p.XP += 20
+	// The completion bonus belongs to the first time a lesson is finished.
+	// Replaying a lesson still earns the per-answer experience, but not a
+	// second completion bonus, so repeating an easy lesson cannot farm XP.
+	bonus := 0
+	if first {
+		bonus = 20
+	}
+	p.XP += bonus
 	day := DayKey(now)
 	st := p.Days[day]
-	st.XP += 20
+	st.XP += bonus
 	st.Lessons++
 	p.Days[day] = st
 	p.touch()
-}
-
-func addXP(d DayStat, xp int) DayStat {
-	d.XP += xp
-	return d
 }
 
 // LessonDone reports whether a lesson has been finished at least once.
@@ -892,8 +905,8 @@ func (p *Progress) SkipTo(book string, unit int, accuracy float32, now time.Time
 		}
 	}
 	if n > 0 {
-		p.XP += n * 20
-		p.Days[DayKey(now)] = addXP(p.Days[DayKey(now)], n*20)
+		// Skipped lessons are marked done so the path can move on, but they
+		// were not studied: no completion bonus is minted for them.
 		p.touch()
 	}
 	return n
@@ -1150,9 +1163,6 @@ func (p *Progress) Accuracy() float32 {
 	return float32(ok) / float32(rev)
 }
 
-// Dirty reports changes not yet written.
-func (p *Progress) Dirty() bool { return p.dirty }
-
 // Saved marks everything written.
 func (p *Progress) Saved() { p.dirty = false }
 
@@ -1160,22 +1170,47 @@ func (p *Progress) Saved() { p.dirty = false }
 // last few answers, but never the file. The file that was there is kept as
 // a .bak before it is replaced, so one bad save is never the end of a
 // learner's history.
+//
+// The record is written compactly and synced before the rename. The backup
+// is a hard link to the previous inode when the filesystem allows it, which
+// costs no bytes and no copy; a copy is the fallback.
 func (p *Progress) Save(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	buf, err := json.MarshalIndent(p, "", "  ")
+	buf, err := json.Marshal(p)
 	if err != nil {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, buf, 0o644); err != nil {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
 		return err
 	}
-	if old, err := os.ReadFile(path); err == nil && len(old) > 0 {
-		_ = os.WriteFile(path+".bak", old, 0o644)
+	if _, err := f.Write(buf); err != nil {
+		f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if _, err := os.Stat(path); err == nil {
+		_ = os.Remove(path + ".bak")
+		if err := os.Link(path, path+".bak"); err != nil {
+			if old, rerr := os.ReadFile(path); rerr == nil {
+				_ = os.WriteFile(path+".bak", old, 0o644)
+			}
+		}
 	}
 	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
 	p.Saved()
@@ -1189,7 +1224,10 @@ func Load(path string, now time.Time) (*Progress, error) {
 		return NewProgress(now), nil
 	}
 	if err != nil {
-		return nil, err
+		// A record that cannot be read is not a reason to hand the caller a
+		// nil pointer: the app still needs a usable record to open with, and
+		// the error tells it the file was not loaded.
+		return NewProgress(now), err
 	}
 	var p Progress
 	if err := json.Unmarshal(buf, &p); err != nil {
@@ -1377,29 +1415,3 @@ func (p *Progress) ensureRetention(s *snapshot, now time.Time) {
 
 // StageCounts counts the learned words in the four buckets.
 func (p *Progress) StageCounts(now time.Time) [4]int { return p.ensure(now).stages }
-
-// Ease marks a word as too easy for the learner. The card's stability is
-// doubled and its next review pushed out, which is the same thing a clean
-// recall after a long gap would have done. It is what the 「太简单」 button
-// under a correct answer means: the schedule was wrong about this word, and
-// the learner is correcting it.
-func (p *Progress) Ease(id string, now time.Time) {
-	if id == "" {
-		return
-	}
-	c := p.Card(id)
-	if c.State == StateNew {
-		c.State = StateLearning
-	}
-	if c.Stability < 3 {
-		c.Stability = 3
-	} else {
-		c.Stability *= 2
-	}
-	c.Reps++
-	c.Interval = max(c.Interval*2, 4)
-	c.Last = now.Unix()
-	c.Due = now.AddDate(0, 0, int(c.Interval)).Unix()
-	p.Cards[id] = c
-	p.dirty = true
-}

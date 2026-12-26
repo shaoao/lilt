@@ -262,9 +262,10 @@ func (a *App) finish() {
 	// The rank is read after this run's experience is banked, so the screen
 	// can announce a level the learner has just reached rather than the one
 	// they were already standing on.
-	if !s.Test {
-		// A finished run is what lights the flame: one answer is not a day,
-		// and a typing set counts here too.
+	// A finished lesson, a passed placement test or a typing set lights the
+	// flame. A review is a sitting but not a new day's work, and a failed
+	// placement test is not a completion, so neither counts.
+	if !s.Test && s.LessonID != "review" && (!s.Jump || passedJump) {
 		a.Prog.CompleteDay(now)
 	}
 	level, into, need := domain.LevelForXP(a.Prog.XP)
@@ -280,7 +281,7 @@ func (a *App) finish() {
 		Total:     s.Correct + s.Wrong,
 		Accuracy:  s.Accuracy(),
 		XP:        a.Prog.XP - a.xpAtStart,
-		Spent:     time.Since(s.Started),
+		Spent:     s.Elapsed(now),
 		NewWords:  a.newAtStart,
 		Wrong:     missed,
 		Perfect:   perfect,
@@ -877,6 +878,43 @@ func (a *App) englishLine(c *ui.Context, tk design.Palette, s string, size float
 	return a.englishLineAt(c, tk, s, size, weight, col, key, true)
 }
 
+// englishLineTarget is englishLine with the question's own word marked in
+// the warm accent. A sentence question is about one word in a sentence, and
+// seeing which word is being asked keeps the learner reading for meaning
+// instead of guessing which word the question came from.
+func (a *App) englishLineTarget(c *ui.Context, tk design.Palette, s string, size float32, weight int, col ui.Color, key, target string) ui.Element {
+	row := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Start).AlignContent(ui.Start).Gap(size * 0.28)
+	row.Children(func() {
+		fields := strings.Fields(s)
+		for i := 0; i < len(fields); {
+			if n, hit, ok := domain.ResolvePhrase(fields[i:]); ok {
+				span := strings.Join(fields[i:i+n], " ")
+				mark := false
+				for _, f := range fields[i : i+n] {
+					if domain.TokenMatchesWord(f, target) {
+						mark = true
+						break
+					}
+				}
+				w := text(c, span, size, weight, col).LineHeight(design.Leading(size))
+				if mark {
+					w = w.TextColor(tk.Warm)
+				}
+				a.hoverHit(c, tk, hit, key+":"+itoa(i), w)
+				i += n
+				continue
+			}
+			w := text(c, fields[i], size, weight, col).LineHeight(design.Leading(size))
+			if domain.TokenMatchesWord(fields[i], target) {
+				w = w.TextColor(tk.Warm)
+			}
+			a.hoverWord(c, tk, fields[i], key+":"+itoa(i), w)
+			i++
+		}
+	})
+	return row
+}
+
 // englishLineLead is englishLine with a chosen line height, for long
 // paragraphs of prose where the measure of the lines is part of the reading.
 func (a *App) englishLineLead(c *ui.Context, tk design.Palette, s string, size float32, weight int, col ui.Color, key string, leading float32) ui.Element {
@@ -1079,7 +1117,7 @@ func (a *App) shSentence(c *ui.Context, tk design.Palette, ex domain.Exercise) {
 	box = skFrame(box, tk, 15)
 	box.Children(func() {
 		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Start).Children(func() {
-			line := a.englishLine(c, tk, ex.Head, design.SizeHeadline, 500, tk.Text, "sent:"+ex.ID)
+			line := a.englishLineTarget(c, tk, ex.Head, design.SizeHeadline, 500, tk.Text, "sent:"+ex.ID, ex.WordID)
 			line.Grow(1).Basis(0)
 			if ex.Say != "" {
 				if _, ok := speakerButton(c, tk, 30); ok {

@@ -2,6 +2,7 @@ package views
 
 import (
 	"context"
+	"log"
 	"sync/atomic"
 	"time"
 
@@ -378,6 +379,14 @@ type App struct {
 	// same Enter; an answer given during this frame must not also be
 	// skipped past in it.
 	frameAt time.Time
+	// dayKey is the calendar day the current frame belongs to, so a window
+	// left open across midnight still notices a broken streak.
+	dayKey string
+	// prewarmAsked is set by the startup timer and consumed on the drawing
+	// thread; readPrewarmAt delays the second catalogue so the two large
+	// pages never decode at the same time.
+	prewarmAsked  atomic.Bool
+	readPrewarmAt time.Time
 
 	// advanceHeld is whether Space or Enter was held in the last frame.
 	// Continue waits for a fresh press: the hold that submitted an answer
@@ -1446,6 +1455,10 @@ func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.S
 	}
 	sp.SetVoice(prog.Settings.Voice)
 	sp.SetRate(prog.Settings.Rate)
+	// Restore the app first: the save below writes LastScreen, and writing
+	// it before the restore would overwrite the very value being restored.
+	a.restoreLastScreen()
+	a.dayKey = domain.DayKey(time.Now())
 	// The flame is read once, on opening: a missed day puts it out, and the
 	// notice says so before the learner has settled into the page.
 	if lost := prog.CheckStreak(time.Now()); lost > 0 {
@@ -1453,7 +1466,6 @@ func New(prog *domain.Progress, path string, voices []speech.Voice, sp *speech.S
 		a.flameLostAt = time.Now()
 		a.save()
 	}
-	a.restoreLastScreen()
 	return a
 }
 
@@ -1466,6 +1478,38 @@ func (a *App) View(c *ui.Context) {
 	defer a.restoreInputMethod()
 	a.frameAt = time.Now()
 	a.viewNano.Store(a.frameAt.UnixNano())
+	// A window left open across midnight still notices a missed day.
+	if day := domain.DayKey(a.frameAt); day != a.dayKey {
+		a.dayKey = day
+		if lost := a.Prog.CheckStreak(a.frameAt); lost > 0 {
+			a.flameLost = lost
+			a.flameLostAt = a.frameAt
+			a.save()
+		}
+	}
+	// The startup timer only raises a flag; the catalogues are opened here
+	// on the drawing thread so no background goroutine touches App state.
+	if a.prewarmAsked.Swap(false) {
+		a.ensureOnline()
+		a.readPrewarmAt = a.frameAt.Add(1500 * time.Millisecond)
+	}
+	if !a.readPrewarmAt.IsZero() {
+		if a.frameAt.Before(a.readPrewarmAt) {
+			c.After(time.Until(a.readPrewarmAt))
+		} else {
+			a.readPrewarmAt = time.Time{}
+			a.ensureReadingCatalog()
+		}
+	}
+	// The answer clock stops while the window is not in front: a phone
+	// call must not turn a quick recall into a slow one.
+	if a.sess != nil {
+		if !c.WindowActive() || c.WindowHidden() {
+			a.sess.Pause(a.frameAt)
+		} else {
+			a.sess.Resume(a.frameAt)
+		}
+	}
 	sfx.SetEnabled(a.Prog.Settings.Sound)
 	sfx.SetKeyEnabled(a.Prog.Settings.TypingKeyOn())
 	sfx.SetKeyChoice(a.Prog.Settings.TypingKey)
@@ -2442,9 +2486,9 @@ func (a *App) restoreLastScreen() {
 }
 
 // save writes the learner's history.
-func (a *App) save() {
+func (a *App) save() error {
 	if a.Prog == nil || a.SavePath == "" {
-		return
+		return nil
 	}
 	// Which app was open is remembered; the page inside it is not. Coming
 	// back to 学习's path or 听力's shelf is what opening the app means.
@@ -2460,8 +2504,15 @@ func (a *App) save() {
 	if a.screen == ScreenCourse && a.courseLessonLoaded {
 		a.courseStoreSpot(time.Now())
 	}
-	_ = a.Prog.Save(a.SavePath)
+	err := a.Prog.Save(a.SavePath)
 	a.saveEvery = 0
+	if err != nil {
+		log.Printf("lilt: save: %v", err)
+		if a.noteAt.IsZero() || time.Since(a.noteAt) > 10*time.Second {
+			a.noteNow("保存失败：" + err.Error())
+		}
+	}
+	return err
 }
 
 // saveSoon writes the record after a short quiet, for a control that changes
@@ -2508,7 +2559,21 @@ func appearanceIcon(dark bool) *ui.SVG {
 }
 
 // Save writes the learner's history now, for the app's quit hook.
-func (a *App) Save() { a.save() }
+func (a *App) Save() { _ = a.save() }
+
+// PauseSession stops the answer clock when the window loses focus.
+func (a *App) PauseSession() {
+	if a.sess != nil {
+		a.sess.Pause(time.Now())
+	}
+}
+
+// ResumeSession restarts the answer clock when the window comes back.
+func (a *App) ResumeSession() {
+	if a.sess != nil {
+		a.sess.Resume(time.Now())
+	}
+}
 
 // DebugBook switches the path to a word list, for the screenshot harness.
 func (a *App) DebugBook(id string) {

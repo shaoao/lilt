@@ -8,7 +8,7 @@ package domain
 // last one is the build, which only ever goes up by one.
 
 // Version is the build the learner is running.
-const Version = "0.1.95"
+const Version = "0.1.96"
 
 // Change is one line of a release, tagged with what kind of work it was.
 type Change struct {
@@ -51,6 +51,17 @@ var ReleaseKinds = []string{"新功能", "优化", "修复"}
 // Releases is the whole list, newest first. Every entry stays here forever:
 // a new version is added at the top, and nothing below it is ever removed.
 var Releases = []Release{
+	{
+		Version: "0.1.96",
+		Date:    "2026-12-26",
+		Changes: []Change{
+			{"修复", "启动读取记录失败不再崩溃；导入不存在的记录不会覆盖当前进度；启动时火苗熄灭不再冲掉上次所在的应用。"},
+			{"修复", "火苗规则统一：复习和未通过的跳级测试不再点亮，跨天断档会保留可恢复的连续天数；重复完成课程、跳级跳过与打字练习不再重复刷经验。"},
+			{"优化", "判分计时在窗口失焦或隐藏时暂停；例句题支持词形变化，干扰项按词性与长度挑选，句意题会高亮目标词。"},
+			{"优化", "在线/用户词书热加载后查词与学习卡索引即时刷新；词表索引扩容；启动预取回到绘制线程；存档改为紧凑 JSON、fsync 与硬链接备份，保存失败会提示。"},
+			{"新功能", "全新应用图标：墨色底上的奶油色 L、鼠尾草叶片与暖橙圆点，Dock 与 .app 同步使用。"},
+		},
+	},
 	{
 		Version: "0.1.95",
 		Date:    "2026-12-21",
